@@ -49,6 +49,27 @@ test('KnowbookStore seeds baseline data and creates sibling documents with uniqu
   })
 })
 
+test('sibling numbering fills the first gap with SQLite NOCASE and literal punctuation, respecting parent and current ID', () => {
+  withStore(store => {
+    const create = (title: string, parentId: string | null = null) => store.createQuickNote({ title, parentId, content: 'Text' })
+    const title = 'A%_📝'
+    const parent = create(title)
+    create('a%_📝 1')
+    create('a%_📝 02')
+    create('a%_📝 3')
+    create('AZZ📝 2')
+    assert.equal(store.getDocumentDetail(create(title, parent))?.path, title + '/' + title)
+    const second = create(title)
+    const detail = store.getDocumentDetail(second)!
+    assert.equal(detail.title, title + ' 2')
+    store.updateDocument(second, { ...detail, title: 'a%_📝' })
+    assert.equal(store.getDocumentDetail(second)?.title, 'a%_📝 2')
+    assert.equal(store.getDocumentDetail(create(title))?.title, title + ' 4')
+    create('Ä')
+    assert.equal(store.getDocumentDetail(create('ä'))?.title, 'ä')
+  })
+})
+
 test('startup document index excludes database-only catalog fields', () => {
   withStore((store) => {
     const index = store.getDocumentIndex()

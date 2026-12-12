@@ -10,7 +10,11 @@ export function collectMarkdownDestinations(source: string): MarkdownDestination
 
 export function collectMarkdownSourceLinks(source: string, includeWiki = true): MarkdownSourceLink[] {
   if (!source.includes('[') && !source.includes('<') && !/file:/i.test(source)) return []
-  const headerEnd = extractMarkdownFrontmatter(source)?.end ?? 0
+  const header = extractMarkdownFrontmatter(source)
+  // Backup YAML contains arrays and the generated HTML comments start with
+  // "<". Neither requires Markdown parsing when the body is plain text.
+  if (header && !/\[|<(?!!-- knowbook:)|file:/i.test(header.body)) return []
+  const headerEnd = header?.end ?? 0
   const env: MarkdownEnvironment = { captureSourceLinks: true }
   // Metadata values are not Markdown content. Keep offsets while masking YAML.
   markdownEngine.parse(source.slice(0, headerEnd).replace(/[^\r\n]/g, ' ') + source.slice(headerEnd), env)

@@ -17,11 +17,29 @@ export type MarkdownBlockTransferReferenceInput = {
 }
 export type MarkdownBlockTransferReferenceUpdate = { documentId: string; blocks: DocumentBlockDraft[] }
 
+function prepareWikiLookup(db: Database.Database) {
+  type Target = { id: string; path: string }
+  const path = db.prepare<[string], Target>('SELECT id, path FROM documents WHERE path = ?')
+  const foldedPath = db.prepare<[string], Target>('SELECT id, path FROM documents WHERE path = ? COLLATE NOCASE LIMIT 1')
+  const title = db.prepare<[string], Target>('SELECT id, path FROM documents WHERE title = ? COLLATE NOCASE LIMIT 2')
+  return {
+    byPath: (name: string) => path.get(name) ?? foldedPath.get(name),
+    byTitle: (name: string) => title.all(name)
+  }
+}
+
 /** Derived source index. Keep it in the same SQLite transaction as document
  * edits so a crash cannot leave link maintenance using stale destinations. */
 export class MarkdownLinkIndex {
   private routesAvailable = false
+  private wikiStatements?: ReturnType<typeof prepareWikiLookup>
   constructor(private readonly db: Database.Database, private readonly beforeUpdate?: (documentId: string) => void) {}
+
+  // Store constructs the index before installing the schema. Prepare lazily
+  // and reuse statements, never results, across edits and rollbacks.
+  private get wikiLookup() {
+    return this.wikiStatements ??= prepareWikiLookup(this.db)
+  }
 
   /** Only a recorded path-and-ID route can resolve a former block owner. */
   private blockRoute(path: string, blockId: string): { id: string; path: string } | null {
@@ -40,12 +58,7 @@ export class MarkdownLinkIndex {
   }
 
   resolveWiki(token: string, sourcePath: string, headings = new Map<string, ReturnType<typeof getMarkdownHeadingTargets>>()) {
-    type Target = { id: string; path: string }
-    const resolved = resolveWikiDocument(token, sourcePath, {
-      byPath: (name) => (this.db.prepare('SELECT id, path FROM documents WHERE path = ?').get(name)
-        ?? this.db.prepare('SELECT id, path FROM documents WHERE path = ? COLLATE NOCASE LIMIT 1').get(name)) as Target | undefined,
-      byTitle: (name) => this.db.prepare('SELECT id, path FROM documents WHERE title = ? COLLATE NOCASE LIMIT 2').all(name) as Target[]
-    })
+    const resolved = resolveWikiDocument(token, sourcePath, this.wikiLookup)
     if (!resolved) {
       let reference = parseWikiReference(token)
       if (!reference.hasFragment) {
@@ -175,7 +188,7 @@ export class MarkdownLinkIndex {
           if (!target.exists) reason = target.kind === 'block' ? 'missing-block' : 'missing-heading'
         } else if (!reference.hasFragment && blockExists.get(documentId, reference.target)) {
           // A bare block ID is a valid local block reference.
-        } else if ((this.db.prepare('SELECT id FROM documents WHERE title = ? COLLATE NOCASE LIMIT 2').all(reference.path.replace(/\.md$/i, ''))).length > 1) {
+        } else if (this.wikiLookup.byTitle(reference.path.replace(/\.md$/i, '')).length > 1) {
           reason = 'ambiguous-reference'
         } else reason = 'missing-document'
       } else if (/^file:/i.test(link.url)) {
@@ -214,9 +227,15 @@ export class MarkdownLinkIndex {
   }
 
   maintain(changes: MarkdownIndexedPathChange[], changedSources: Iterable<string>, now: string, authoritativeSources: ReadonlySet<string> = new Set(), syncedSources: Set<string> = new Set()): string[] {
+    const sources = new Set(changedSources)
+    if (!changes.length) {
+      // No path or heading can need a rewrite. syncDocument reads the final
+      // blocks itself, so skip a second full read and the old Wiki bindings.
+      for (const id of sources) { this.syncDocument(id); syncedSources.add(id) }
+      return []
+    }
     const byOldPath = new Map(changes.map((change) => [change.before, change]))
     const oldSourcePaths = new Map(changes.map((change) => [change.id, change.before]))
-    const sources = new Set(changedSources)
     const incoming = this.db.prepare('SELECT DISTINCT source_document_id AS id FROM markdown_link_sources WHERE target_path = ?')
     const incomingHeadings = this.db.prepare(`SELECT DISTINCT source_document_id AS id FROM markdown_link_sources
       WHERE target_path = ? AND (kind = 'wiki-heading' OR (kind != 'wiki' AND fragment IN (SELECT value FROM json_each(?))))`)
@@ -240,7 +259,7 @@ export class MarkdownLinkIndex {
         WHERE source_document_id = ? AND kind IN ('wiki', 'wiki-heading')`).all(id) as Array<{ source_block_id: string; url: string; target_path: string | null; fragment: string | null; kind: string }>)
         .map((row) => [JSON.stringify([row.source_block_id, row.url]), row]))
       let wikiChanged = false
-      const rewritten = changes.length ? rewriteDocumentMarkdownLinks(document.blocks, (link) => {
+      const rewritten = rewriteDocumentMarkdownLinks(document.blocks, (link) => {
         if (link.kind === 'image') return null
         if (link.kind === 'wiki') {
           const binding = wikiBindings.get(JSON.stringify([link.blockId, link.url]))
@@ -261,7 +280,7 @@ export class MarkdownLinkIndex {
           return rewriteWikiReference(reference, path, fragment ?? reference.fragment)
         }
         return rewriteLocalMarkdownLink(link.url, oldSourcePaths.get(id) ?? document.path, document.path, byOldPath)
-      }) : document.blocks
+      })
       let changed = false
       for (let index = 0; index < rewritten.length; index++) {
         if (rewritten[index].content === document.blocks[index].content) continue

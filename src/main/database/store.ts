@@ -2,7 +2,9 @@ import { hasExistingNativeHeadingTextChange, type DocumentRenameAdmissionResult 
 import { readDocumentRenameAdmissionOwned2, OrdinaryRenameRequiresTitle2 } from './ordinary-title-rename-admission2'
 import { assertCanonicalRuntimeReadableOwned, hasCanonicalRuntimeDataOwned } from './canonical-runtime-read'
 import { attachInstalledRestoreRuntime } from './restore-knowledge-runtime-authority'
-import { readCanonicalBackupRevision } from './canonical-backup-revision'
+import { createBackupRevisionReader } from './canonical-backup-revision'
+import { nextSiblingTitle } from './document-sibling-title'
+import { prepareDocumentSuggestions } from './document-suggestions'
 import { readConfirmedSyncedBackupV3PublicationClaimOwned, readConfirmedSyncedBackupV3PublicationOwned } from './synced-backup-v3-publication-read'
 import { isTaskBlockType, isOrderedListBlockType, canBlockHaveParent, canBlockNestUnder, isListBlockType } from '@shared/blockTypes'
 import { assertColumnStructure } from '@shared/columns'
@@ -383,6 +385,11 @@ export interface ExportWorkspaceSnapshot {
 const canonicalRuntimeStartup = Symbol('KnowBook complete canonical runtime startup')
 const emptyReceiverStartup = Symbol('KnowBook initialize new synced receiver')
 
+// FTS5 trigrams count Unicode code points, not UTF-16 code units.
+function hasTrigram(value: string): boolean {
+  return /^.{3}/su.test(value)
+}
+
 function assertSupportedDatabase(db: SqliteDatabase, capability?: typeof canonicalRuntimeStartup): number {
   return db.transaction(() => {
     const schemaVersion = db.pragma('user_version', { simple: true }) as number
@@ -436,6 +443,8 @@ export class KnowbookStore {
     return new KnowbookStore(databasePath, emptyReceiverStartup)
   }
   private readonly canonicalRuntime: boolean
+  private readBackupRevision?: () => string
+  private suggestDocuments?: ReturnType<typeof prepareDocumentSuggestions>
   private readonly emptyReceiver: boolean
   private readonly db: SqliteDatabase
   private readonly markdownLinks: MarkdownLinkIndex
@@ -1304,7 +1313,7 @@ export class KnowbookStore {
       throw new Error('Parent document not found')
     }
 
-    const title = this.generateSiblingTitle(parentId, 'Untitled')
+    const title = nextSiblingTitle(this.db, parentId, 'Untitled')
     const id = randomUUID()
     // Preserve the ID's uniqueness; truncated UUIDs collide in large workspaces.
     const slug = `doc-${id}`
@@ -1427,7 +1436,7 @@ export class KnowbookStore {
     const createEmptyDocument = () => {
       const parent = parentId ? this.db.prepare('SELECT id, path FROM documents WHERE id = ?').get(parentId) as ParentDocumentRow | undefined : undefined
       if (parentId && !parent) throw new Error('Parent document not found.')
-      const title = this.generateSiblingTitle(parentId, this.normalizeDocumentTitle(requestedTitle))
+      const title = nextSiblingTitle(this.db, parentId, this.normalizeDocumentTitle(requestedTitle))
       const path = parent ? `${parent.path}/${title}` : title
       const id = randomUUID()
       const now = new Date().toISOString()
@@ -1494,7 +1503,7 @@ export class KnowbookStore {
       : null
 
     const requestedTitle = this.normalizeDocumentTitle(input.title)
-    const normalizedTitle = this.generateSiblingTitle(document.parent_id, requestedTitle, document.id)
+    const normalizedTitle = nextSiblingTitle(this.db, document.parent_id, requestedTitle, document.id)
     const normalizedSummary = input.summary.trim()
     const normalizedBlocks = this.normalizeBlocks(input.blocks)
     const persistedBlocks = this.buildPersistedBlocks(normalizedBlocks).map((block, index) => ({
@@ -1862,7 +1871,7 @@ export class KnowbookStore {
         if (this.db.prepare('SELECT 1 FROM blocks WHERE document_id <> ? AND id IN (SELECT value FROM json_each(?)) LIMIT 1')
           .get(documentId, JSON.stringify(ids))) throw new Error('回收站中的块已移到其他文档。请将此版本复制为新文档；不会覆盖其他文档，回收站副本已保留。')
         if (this.getDocumentSnapshot(documentId)) throw new Error('A document with this ID already exists. The trash copy has been kept.')
-        title = this.generateSiblingTitle(parent?.id ?? null, old.title)
+        title = nextSiblingTitle(this.db, parent?.id ?? null, old.title)
         path = parent ? `${parent.path}/${title}` : title
         this.db.prepare(`INSERT INTO documents (id, title, slug, parent_id, path, summary, sort_order, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(old.id, title, `doc-${old.id}`, parent?.id ?? null, path, '', old.sort_order, old.created_at, now)
@@ -2460,73 +2469,9 @@ export class KnowbookStore {
   }
 
   getDocumentSuggestions(query: string, excludeDocumentId: string | null = null): DocumentSuggestion[] {
-    const normalizedQuery = query.trim()
-    const ftsMatchQuery = this.buildFtsPhraseQuery(normalizedQuery)
-    const likeQuery = `%${this.escapeLikePattern(normalizedQuery)}%`
-    const prefixQuery = `${this.escapeLikePattern(normalizedQuery)}%`
-
-    if (!normalizedQuery) {
-      return this.db.prepare(`
-        SELECT id, title, path
-        FROM documents
-        WHERE (? IS NULL OR id != ?)
-        ORDER BY LENGTH(path) ASC, path ASC
-        LIMIT 8
-      `).all(excludeDocumentId, excludeDocumentId) as DocumentSuggestion[]
-    }
-
-    if (ftsMatchQuery) {
-      return this.db.prepare(`
-        SELECT d.id, d.title, d.path
-        FROM document_search AS ds
-        INNER JOIN documents AS d ON d.id = ds.document_id
-        WHERE document_search MATCH ?
-          AND (? IS NULL OR d.id != ?)
-        ORDER BY
-          CASE
-            WHEN d.title = ? THEN 0
-            WHEN d.path = ? THEN 1
-            WHEN d.title LIKE ? ESCAPE '\\' THEN 2
-            ELSE 3
-          END,
-          LENGTH(d.path) ASC,
-          d.path ASC
-        LIMIT 8
-      `).all(
-        ftsMatchQuery,
-        excludeDocumentId,
-        excludeDocumentId,
-        normalizedQuery,
-        normalizedQuery,
-        prefixQuery
-      ) as DocumentSuggestion[]
-    }
-
-    return this.db.prepare(`
-      SELECT d.id, d.title, d.path
-      FROM document_search AS ds
-      INNER JOIN documents AS d ON d.id = ds.document_id
-      WHERE (ds.title LIKE ? ESCAPE '\\' OR ds.path LIKE ? ESCAPE '\\')
-        AND (? IS NULL OR d.id != ?)
-      ORDER BY
-        CASE
-          WHEN d.title = ? THEN 0
-          WHEN d.path = ? THEN 1
-          WHEN d.title LIKE ? ESCAPE '\\' THEN 2
-          ELSE 3
-        END,
-        LENGTH(d.path) ASC,
-        d.path ASC
-      LIMIT 8
-    `).all(
-      likeQuery,
-      likeQuery,
-      excludeDocumentId,
-      excludeDocumentId,
-      normalizedQuery,
-      normalizedQuery,
-      prefixQuery
-    ) as DocumentSuggestion[]
+    const trimmed = query.trim()
+    this.suggestDocuments ??= prepareDocumentSuggestions(this.db)
+    return this.suggestDocuments(trimmed, excludeDocumentId, this.buildFtsPhraseQuery(trimmed), this.escapeLikePattern(trimmed) + '%')
   }
 
   searchWorkspace(input: WorkspaceSearchInput): WorkspaceSearchPage {
@@ -2599,56 +2544,31 @@ export class KnowbookStore {
     const likeQuery = `%${this.escapeLikePattern(normalizedQuery)}%`
     const prefixQuery = `${this.escapeLikePattern(normalizedQuery)}%`
 
-    const docMatches = ftsMatchQuery
-      ? this.db.prepare(`
-        SELECT d.id, d.title, d.path, d.summary
-        FROM document_search AS ds
-        INNER JOIN documents AS d ON d.id = ds.document_id
-        WHERE document_search MATCH ?
-        ORDER BY
-          CASE WHEN d.title LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END,
-          LENGTH(d.path) ASC
-        LIMIT 5
-      `).all(ftsMatchQuery, prefixQuery) as Array<{
-        id: string; title: string; path: string; summary: string
-      }>
-      : this.db.prepare(`
-        SELECT d.id, d.title, d.path, d.summary
-        FROM document_search AS ds
-        INNER JOIN documents AS d ON d.id = ds.document_id
-        WHERE ds.title LIKE ? ESCAPE '\\' OR ds.summary LIKE ? ESCAPE '\\'
-        ORDER BY
-          CASE WHEN ds.title LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END,
-          LENGTH(d.path) ASC
-        LIMIT 5
-      `).all(likeQuery, likeQuery, likeQuery) as Array<{
-        id: string; title: string; path: string; summary: string
-      }>
+    // The FTS triggers store the original searchable columns. Rank there,
+    // before looking up block metadata and parent documents for the top 20.
+    const docPredicate = ftsMatchQuery ? 'document_search MATCH @match'
+      : `title LIKE @match ESCAPE '\\' OR summary LIKE @match ESCAPE '\\'`
+    const docMatches = this.db.prepare(`
+      SELECT document_id AS id, title, path, summary FROM document_search
+      WHERE ${docPredicate}
+      ORDER BY CASE WHEN title LIKE @rank ESCAPE '\\' THEN 0 ELSE 1 END, length(path), rowid
+      LIMIT 5
+    `).all({ match: ftsMatchQuery ?? likeQuery, rank: ftsMatchQuery ? prefixQuery : likeQuery }) as Array<{
+      id: string; title: string; path: string; summary: string
+    }>
 
-    const blockMatches = ftsMatchQuery
-      ? this.db.prepare(`
-        SELECT b.id AS block_id, b.type AS block_type, b.content AS block_content,
-               d.id AS document_id, d.title AS document_title, d.path AS document_path
-        FROM block_search AS bs
-        INNER JOIN blocks AS b ON b.id = bs.block_id
-        INNER JOIN documents AS d ON d.id = b.document_id
-        WHERE block_search MATCH ?
-        ORDER BY LENGTH(b.content) ASC
-        LIMIT 20
-      `).all(ftsMatchQuery) as Array<{
-        block_id: string; block_type: string; block_content: string;
-        document_id: string; document_title: string; document_path: string
-      }>
-      : this.db.prepare(`
-        SELECT b.id AS block_id, b.type AS block_type, b.content AS block_content,
-               d.id AS document_id, d.title AS document_title, d.path AS document_path
-        FROM block_search AS bs
-        INNER JOIN blocks AS b ON b.id = bs.block_id
-        INNER JOIN documents AS d ON d.id = b.document_id
-        WHERE bs.content LIKE ? ESCAPE '\\'
-        ORDER BY LENGTH(b.content) ASC
-        LIMIT 20
-      `).all(likeQuery) as Array<{
+    const blockPredicate = ftsMatchQuery ? 'block_search MATCH ?' : `content LIKE ? ESCAPE '\\'`
+    const blockMatches = this.db.prepare(`
+      WITH hits AS MATERIALIZED (
+        SELECT block_id, length(content) AS size, rowid AS position
+        FROM block_search WHERE ${blockPredicate}
+        ORDER BY size, position LIMIT 20
+      )
+      SELECT b.id AS block_id, b.type AS block_type, b.content AS block_content,
+             d.id AS document_id, d.title AS document_title, d.path AS document_path
+      FROM hits JOIN blocks b ON b.id = hits.block_id JOIN documents d ON d.id = b.document_id
+      ORDER BY hits.size, hits.position
+    `).all(ftsMatchQuery ?? likeQuery) as Array<{
       block_id: string; block_type: string; block_content: string;
       document_id: string; document_title: string; document_path: string
     }>
@@ -2661,10 +2581,10 @@ export class KnowbookStore {
       snippet: doc.summary.slice(0, 120)
     }))
 
-    const seenDocs = new Set(docResults.map((r) => r.documentId))
     const blockResults: GlobalSearchResult[] = []
+    const lowerQuery = normalizedQuery.toLowerCase()
     for (const row of blockMatches) {
-      const idx = row.block_content.toLowerCase().indexOf(normalizedQuery.toLowerCase())
+      const idx = row.block_content.toLowerCase().indexOf(lowerQuery)
       const start = Math.max(0, idx - 40)
       const snippet = (start > 0 ? '…' : '') + row.block_content.slice(start, start + 120) + (row.block_content.length > start + 120 ? '…' : '')
       blockResults.push({
@@ -2676,7 +2596,6 @@ export class KnowbookStore {
         blockId: row.block_id,
         blockType: row.block_type
       })
-      seenDocs.add(row.document_id)
     }
 
     return [...docResults, ...blockResults].slice(0, 30)
@@ -2847,7 +2766,10 @@ export class KnowbookStore {
   }
 
   getBackupRevision(): string {
-    if (this.canonicalRuntime) return readCanonicalBackupRevision(this.db)
+    if (this.canonicalRuntime) {
+      this.readBackupRevision ??= createBackupRevisionReader(this.db)
+      return this.readBackupRevision()
+    }
     const revision = this.db.prepare(`
       SELECT
         (SELECT COUNT(*) FROM documents) AS document_count,
@@ -3394,22 +3316,10 @@ export class KnowbookStore {
 
   private buildFtsPhraseQuery(query: string): string | null {
     const trimmed = query.trim()
-    if (trimmed.length < 3) {
+    if (!hasTrigram(trimmed)) {
       return null
     }
     return `"${trimmed.replace(/"/g, '""')}"`
-  }
-
-  private generateSiblingTitle(parentId: string | null, baseTitle: string, excludeDocumentId?: string): string {
-    let candidate = baseTitle
-    let index = 1
-
-    while (this.documentTitleExists(parentId, candidate, excludeDocumentId)) {
-      candidate = `${baseTitle} ${index}`
-      index += 1
-    }
-
-    return candidate
   }
 
   private mapDocumentDatabaseColumnRow(row: DocumentDatabaseColumnRow): DocumentDatabaseColumn {
@@ -3897,8 +3807,7 @@ export class KnowbookStore {
     if (normalizedReferenceTokens.size > 0) {
       // Trigram FTS only matches needles of 3+ characters; shorter tokens
       // fall back to the full scan below so no reference is missed.
-      const indexedTokens = [...normalizedReferenceTokens].filter((token) => token.length >= 3)
-      const fallbackTokens = [...normalizedReferenceTokens].filter((token) => token.length < 3)
+      const indexedTokens = [...normalizedReferenceTokens].filter(hasTrigram)
 
       let candidateBlocks: BlockReferenceRow[]
       if (indexedTokens.length > 0) {
@@ -3910,7 +3819,7 @@ export class KnowbookStore {
           FROM block_search
           WHERE block_search MATCH ?
         `).all(matchExpression) as BlockReferenceRow[]
-        if (fallbackTokens.length > 0) {
+        if (indexedTokens.length < normalizedReferenceTokens.size) {
           candidateBlocks = candidateBlocks.concat(this.db.prepare(`
             SELECT document_id, content
             FROM blocks
@@ -4042,26 +3951,10 @@ export class KnowbookStore {
     return [...targets]
   }
 
-  private documentTitleExists(parentId: string | null, title: string, excludeDocumentId?: string): boolean {
-    if (parentId) {
-      const row = this.db.prepare(`
-        SELECT id
-        FROM documents
-        WHERE parent_id = ? AND title = ? COLLATE NOCASE AND (? IS NULL OR id != ?)
-        LIMIT 1
-      `).get(parentId, title, excludeDocumentId ?? null, excludeDocumentId ?? null) as { id: string } | undefined
-
-      return Boolean(row)
-    }
-
-    const row = this.db.prepare(`
-      SELECT id
-      FROM documents
-      WHERE parent_id IS NULL AND title = ? COLLATE NOCASE AND (? IS NULL OR id != ?)
-      LIMIT 1
-    `).get(title, excludeDocumentId ?? null, excludeDocumentId ?? null) as { id: string } | undefined
-
-    return Boolean(row)
+  private documentTitleExists(parentId: string | null, title: string, excludeDocumentId: string): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM documents
+      WHERE parent_id IS ? AND title = ? COLLATE NOCASE AND id != ? LIMIT 1`)
+      .get(parentId, title, excludeDocumentId))
   }
 
   private getAiConfig(): AiConfig {

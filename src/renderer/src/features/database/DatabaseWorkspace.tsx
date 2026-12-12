@@ -232,10 +232,7 @@ export function DatabaseWorkspace({
     ? adaptCatalogFields(columns, labels)
     : adaptCustomFields(columns, labels)).map(field => writable ? field : { ...field, editable: false }), [columns, currentSource?.kind, labels, writable])
   const records = useMemo(() => !currentSource ? [] : currentSource.kind === 'document-catalog'
-    ? [...adaptCatalogRecords(currentSource.id, catalogDocuments.filter(document => !entities.some(entity => entity.id === document.id && !entity.documentId))),
-      ...adaptCustomRecords(currentSource.id, entities.filter(entity => entity.databaseId === currentSource.id && !entity.documentId), catalogDocuments).map(record => ({ ...record,
-        fieldValues: { ...record.fieldValues, [DATABASE_SYSTEM_FIELD_IDS.path]: '', [DATABASE_SYSTEM_FIELD_IDS.parent]: null,
-          [DATABASE_SYSTEM_FIELD_IDS.blockCount]: 0, [DATABASE_SYSTEM_FIELD_IDS.linkCount]: 0, [DATABASE_SYSTEM_FIELD_IDS.childCount]: 0 } }))]
+    ? adaptCatalogRecords(currentSource.id, catalogDocuments, entities)
     : adaptCustomRecords(currentSource.id, entities, catalogDocuments), [catalogDocuments, currentSource, entities])
   useLayoutEffect(() => {
     if (currentSource) cellDrafts.prune(currentSource.id, new Set(records.map(record => record.id)),

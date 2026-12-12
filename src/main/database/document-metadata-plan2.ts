@@ -2,6 +2,7 @@
 // It performs no DML and accepts no caller rows, path mapper or SQL connection
 // locator. A returned plan/hash is never an editing session or commit permit.
 import type Database from 'better-sqlite3'
+import { nextSiblingTitle } from './document-sibling-title'
 
 function owned(db:Database.Database):void {
   if(!db.open||!db.inTransaction||db.pragma('main.user_version',{simple:true})!==27)throw new Error('Metadata2 planning requires the actual schema27 SQL snapshot.')
@@ -17,10 +18,7 @@ export function planStoredDocumentTitle2(db:Database.Database,documentId:string,
   if(requested===original.title)return{original,title:original.title}
   const base=requested.trim()||'Untitled'
   if(/[/\\\x00-\x1F]/.test(base)||base==='.'||base==='..')throw new Error('Document title cannot contain path separators, control characters, or dot segments')
-  const exists=db.prepare(`SELECT 1 FROM documents WHERE parent_id IS ? AND title=? COLLATE NOCASE AND id<>? LIMIT 1`)
-  let title=base,index=1
-  while(exists.get(original.parent_id,title,documentId))title=base+' '+index++
-  return{original,title}
+  return { original, title: nextSiblingTitle(db, original.parent_id, base, documentId) }
 }
 /** Parent identities define the subtree. No LIKE, path substrings, UTF16/code
  * point slicing or current-path homonym chooses a descendant. */

@@ -88,3 +88,28 @@ test('document suggestion ranking order is preserved', () => {
     assert.equal(suggestions[0]?.title, 'Alpha Report')
   })
 })
+
+test('short suggestions rank exact, prefix and infix matches together, including exclusions and literal wildcards', () => {
+  withStore(store => {
+    const folder = createNote(store, 'Home', '子', '')
+    const exact = createNote(store, 'Home/子', '子', '')
+    const prefix = createNote(store, 'Home', '子项', '')
+    const infix = createNote(store, 'Home', '原子项', '')
+    const pathOnly = createNote(store, 'Home/子', '内容', '')
+    const expected = [folder, exact, prefix, infix, pathOnly]
+    assert.deepEqual(store.getDocumentSuggestions(' 子 ').map(entry => entry.id), expected)
+    assert.deepEqual(store.getDocumentSuggestions('子', exact).map(entry => entry.id), expected.filter(id => id !== exact))
+    const wildcard = createNote(store, 'Home', '%_literal', '')
+    createNote(store, 'Home', 'XXliteral', '')
+    assert.deepEqual(store.getDocumentSuggestions('%_').map(entry => entry.id), [wildcard])
+    const supplementary = createNote(store, 'Home', '📝文档', '包含📝文')
+    assert.deepEqual(store.getDocumentSuggestions('📝文').map(entry => entry.id), [supplementary])
+    assert.deepEqual(store.searchDocuments('📝文').map(item => item.matchType), ['title', 'block'])
+    for (let i = 0; i < 12; i++) createNote(store, 'Home', '子类型' + i, '')
+    const matches = store.getDocumentSuggestions('子', folder)
+    assert.equal(matches.length, 8)
+    assert.equal(matches[0].id, exact)
+    assert.equal(new Set(matches.map(entry => entry.id)).size, 8)
+    assert.ok(matches.every(entry => entry.id !== folder && entry.title.startsWith('子')))
+  })
+})

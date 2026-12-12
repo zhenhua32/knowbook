@@ -80,6 +80,26 @@ test('catalog record adapter exposes document metadata through reserved field id
   assert.equal(record?.fieldValues.status, '待办')
 })
 
+test('the catalog replaces detached placeholders once, keeps document rows and appends only local records', () => {
+  const document: DocumentCatalogEntry = {
+    id: 'note', title: 'Note', path: 'Note', parentId: null, parentTitle: null, summary: '',
+    blockCount: 4, childCount: 0, linkCount: 1, updatedAt: '2', fieldValues: {}
+  }
+  const record: DatabaseEntity = {
+    id: 'detached', title: 'Record', documentId: null, databaseId: 'catalog', createdAt: '1', updatedAt: '3',
+    fieldValues: { status: 'Done' }
+  }
+  const entries = adaptCatalogRecords('catalog', [{ ...document, id: record.id }, document], [
+    { ...record, id: 'linked', documentId: document.id }, record, { ...record, id: 'other', databaseId: 'another' }
+  ])
+  assert.deepEqual(entries.map(row => [row.id, row.documentId, row.title]), [
+    ['note', 'note', 'Note'], ['detached', null, 'Record']
+  ])
+  assert.equal(entries[1].fieldValues.status, 'Done')
+  assert.equal(entries[1].fieldValues[DATABASE_SYSTEM_FIELD_IDS.blockCount], 0)
+  assert.equal(entries[1].fieldValues[DATABASE_SYSTEM_FIELD_IDS.path], '')
+})
+
 test('custom record adapter keeps the entity title and resolves the linked document path', () => {
   const entities: DatabaseEntity[] = [{
     id: 'record-1',

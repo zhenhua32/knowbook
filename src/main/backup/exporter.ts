@@ -346,10 +346,8 @@ class MarkdownBackupWriter {
   }
 
   private writeDocument(root: string, document: ExportDocument): void {
-    const segments = document.path
-      .split('/')
-      .map((segment, index) => this.toSafeDocumentPathSegment(segment, index))
-    const filePath = join(root, ...segments) + '.md'
+    const relativePath = this.documentFiles.get(document.path)!
+    const filePath = join(root, relativePath)
     this.assertPathInsideRoot(filePath, root)
     this.ensureDirectory(dirname(filePath))
     writeFileSync(
@@ -359,7 +357,7 @@ class MarkdownBackupWriter {
         const target = resolveMarkdownDocumentPath(document.path, url)
         const local = parseLocalMarkdownUrl(url)
         const targetFile = target && this.documentFiles.get(target.path)
-        return targetFile && local?.path ? relativeMarkdownPath(this.documentFiles.get(document.path)!, targetFile) + local.suffix : null
+        return targetFile && local?.path ? relativeMarkdownPath(relativePath, targetFile) + local.suffix : null
       })),
       'utf8'
     )

@@ -8,6 +8,9 @@ import type {
 } from '@shared/contracts'
 import { formatDatabaseRecordValueForSearch } from '@shared/database-workspace'
 
+// Keep the same natural order without constructing a collator per comparison.
+const naturalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
 export function applyDatabaseView(
   records: DatabaseRecord[],
   fields: DatabaseField[],
@@ -33,7 +36,7 @@ export function applyDatabaseView(
     return matchesFilterGroup(record, filters, fieldsById)
   })
 
-  return [...filtered].sort((left, right) => compareRecords(left, right, sorts))
+  return filtered.sort((left, right) => compareRecords(left, right, sorts))
 }
 
 export function groupDatabaseRecords(
@@ -160,7 +163,7 @@ function compareValue(left: unknown, right: unknown): number {
   if (typeof left === 'boolean' && typeof right === 'boolean') return Number(left) - Number(right)
   const leftText = Array.isArray(left) ? left.join('\u0000') : String(left)
   const rightText = Array.isArray(right) ? right.join('\u0000') : String(right)
-  return leftText.localeCompare(rightText, undefined, { numeric: true, sensitivity: 'base' })
+  return naturalOrder.compare(leftText, rightText)
 }
 
 function formatGroup(value: DatabaseRecordValue | undefined): { id: string; label: string } {

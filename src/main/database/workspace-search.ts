@@ -28,6 +28,7 @@ interface NormalizedSearch extends WorkspaceSearchInput {
 
 type SearchRow = Omit<CanonicalSearchOccurrenceRow,'block_id'|'block_type'|'instance_id'> & {
   match_type: 'title' | 'block'
+  page_tags_json: string
   block_id: string | null
   block_type: string | null
   instance_id: string | null
@@ -236,7 +237,10 @@ export class WorkspaceSearchRepository {
       }
     }
 
-    const selects: string[] = []
+    const sources: Array<{ kind: 'document' | 'block'; select: string; count: string }> = []
+    const addSource = (kind: 'document' | 'block', fields: string, from: string) => {
+      sources.push({ kind, select: `SELECT ${fields} FROM ${from}`, count: `(SELECT COUNT(*) FROM ${from})` })
+    }
     const hasBlockFilter = Boolean(input.tag || input.blockType)
     if (input.scope !== 'blocks') {
       const match = matches('document')
@@ -250,29 +254,22 @@ export class WorkspaceSearchRepository {
           OR EXISTS(SELECT 1 FROM canonical_occurrences fb WHERE fb.document_id=d.id AND ${canonicalFilters.join(' AND ')}))`)
       }
       if (match.where) filters.push(`(${match.where})`)
-      selects.push(`SELECT d.id AS document_id, d.title AS document_title, d.path AS document_path,
+      addSource('document', `d.id AS document_id, d.title AS document_title, d.path AS document_path,
         d.updated_at, 'title' AS match_type, NULL AS block_id, NULL AS block_type,
-        d.summary AS content,
-        (SELECT json_group_array(value) FROM (
-          SELECT DISTINCT tag.value AS value FROM blocks tb, json_each(tb.tags_json) tag
-          WHERE tb.document_id = d.id AND tag.type = 'text'
-          UNION SELECT DISTINCT tag.value AS value FROM canonical_occurrences tb,json_each(tb.tags_json) tag
-          WHERE tb.document_id=d.id AND tag.type='text'
-          ORDER BY value COLLATE NOCASE, value
-        )) AS tags_json,
+        d.summary AS content, NULL AS tags_json,
         ${hasBlockFilter ? '1' : `CASE WHEN d.title = :query COLLATE NOCASE THEN 0 WHEN d.title LIKE :prefix ESCAPE '\\' THEN 1 ELSE 2 END`} AS priority,
-        ${match.score} AS score, -1 AS block_order,-1 AS instance_order,${noOccurrence}
-        FROM documents d ${match.join} ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}`)
+        ${match.score} AS score, -1 AS block_order,-1 AS instance_order,${noOccurrence}`,
+        `documents d ${match.join} ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}`)
     }
     if (input.scope !== 'documents') {
       const match = matches('block')
       const filters = [...documentFilters, ...blockFilters('b'), "b.type<>'synced-block'"]
       if (match.where) filters.push(`(${match.where})`)
-      selects.push(`SELECT d.id AS document_id, d.title AS document_title, d.path AS document_path,
+      addSource('block', `d.id AS document_id, d.title AS document_title, d.path AS document_path,
         d.updated_at, 'block' AS match_type, b.id AS block_id, b.type AS block_type,
         b.content, b.tags_json, ${hasBlockFilter ? '0' : '3'} AS priority,
-        ${match.score} AS score, b.sort_order AS block_order,-1 AS instance_order,${noOccurrence}
-        FROM blocks b JOIN documents d ON d.id = b.document_id ${match.join}
+        ${match.score} AS score, b.sort_order AS block_order,-1 AS instance_order,${noOccurrence}`,
+        `blocks b JOIN documents d ON d.id = b.document_id ${match.join}
         ${filters.length ? `WHERE ${filters.join(' AND ')}` : ''}`)
       const canonicalFilters=[...documentFilters,...blockFilters('o','block_type')]
       const literal=shortTerms.map((term,index)=>{const key='canonicalShort'+index;parameters[key]='%'+escapeLike(term)+'%';return `c.content LIKE :${key} ESCAPE '\\'`})
@@ -283,23 +280,50 @@ export class WorkspaceSearchRepository {
       ctes.push(`canonical_hits AS MATERIALIZED (SELECT c.id,knowbook_canonical_snippet_v1(c.content,:canonicalTerms) AS snippet
         FROM synced_group_blocks c WHERE EXISTS(SELECT 1 FROM canonical_occurrences actual WHERE actual.block_id=c.id)
         ${literal.length?'AND ('+literal.join(input.matchMode==='any'?' OR ':' AND ')+')':''})`)
-      selects.push(`SELECT o.document_id,o.document_title,o.document_path,o.updated_at,'block' AS match_type,o.block_id,o.block_type,
+      addSource('block', `o.document_id,o.document_title,o.document_path,o.updated_at,'block' AS match_type,o.block_id,o.block_type,
         hit.snippet AS content,o.tags_json,${hasBlockFilter?'0':'3'} AS priority,0 AS score,o.block_order,o.instance_order,
-        ${occurrenceColumns.map(column=>'o.'+column).join(',')}
-        FROM canonical_occurrences o JOIN canonical_hits hit ON hit.id=o.block_id JOIN documents d ON d.id=o.document_id
+        ${occurrenceColumns.map(column=>'o.'+column).join(',')}`,
+        `canonical_occurrences o JOIN canonical_hits hit ON hit.id=o.block_id JOIN documents d ON d.id=o.document_id
         ${canonicalFilters.length?'WHERE '+canonicalFilters.join(' AND '):''}`)
     }
-    ctes.push(`results AS (${selects.join(' UNION ALL ')})`)
     const sql = `WITH RECURSIVE ${ctes.join(',\n')}`
     const order = input.sort === 'updated-desc' ? 'updated_at DESC'
       : input.sort === 'updated-asc' ? 'updated_at ASC' : 'priority ASC, score ASC, updated_at DESC'
-    const total = (this.db.prepare(`${sql} SELECT COUNT(*) AS count FROM results`).get(parameters) as { count: number }).count
+    const orderBy = `${order}, document_path COLLATE NOCASE, document_path, document_id, instance_order,instance_id,block_order,block_id`
+    const counts = this.db.prepare(`${sql} SELECT ${sources.map(source => source.count).join(', ')}`).raw().get(parameters) as number[]
+    const total = counts.reduce((sum, n) => sum + n, 0)
     // A delete or concurrent edit can make a previously valid page disappear.
     // Return the final remaining page so the UI never mistakes it for no hits.
     const page = Math.min(input.page, Math.max(1, Math.ceil(total / input.pageSize)))
-    const rows = this.db.prepare(`${sql} SELECT * FROM results
-      ORDER BY ${order}, document_path COLLATE NOCASE, document_path, document_id, instance_order,instance_id,block_order,block_id
-      LIMIT :limit OFFSET :offset`).all({ ...parameters, limit: input.pageSize, offset: (page - 1) * input.pageSize }) as SearchRow[]
+    let offset = (page - 1) * input.pageSize
+    let pageSources = sources.filter((_, index) => counts[index] > 0)
+    // Relevance puts every title before every block, reversed for block
+    // filters. A page inside one group need not sort the other group's hits.
+    // Date sorting and pages crossing the boundary still merge all sources.
+    if (input.sort === 'relevance' && input.scope === 'all') {
+      const firstKind = hasBlockFilter ? 'block' : 'document'
+      const boundary = sources.reduce((n, source, index) => n + (source.kind === firstKind ? counts[index] : 0), 0)
+      if (offset >= boundary) {
+        pageSources = pageSources.filter(source => source.kind !== firstKind)
+        offset -= boundary
+      } else if (offset + input.pageSize <= boundary) {
+        pageSources = pageSources.filter(source => source.kind === firstKind)
+      }
+    }
+    // Aggregate tags only for the title hits on this page. The count and
+    // page share exactly the same joins and predicates in one SQL snapshot.
+    const rows = !total ? [] : this.db.prepare(`${sql}, results AS (${pageSources.map(source => source.select).join(' UNION ALL ')}),
+      page AS MATERIALIZED (SELECT * FROM results ORDER BY ${orderBy} LIMIT :limit OFFSET :offset)
+      SELECT page.*, CASE WHEN match_type = 'title' THEN (
+        SELECT json_group_array(value) FROM (
+          SELECT tag.value AS value FROM blocks tb, json_each(tb.tags_json) tag
+          WHERE tb.document_id = page.document_id AND tag.type = 'text'
+          UNION SELECT tag.value AS value FROM canonical_occurrences tb, json_each(tb.tags_json) tag
+          WHERE tb.document_id = page.document_id AND tag.type = 'text'
+          ORDER BY value COLLATE NOCASE, value
+        )
+      ) ELSE tags_json END AS page_tags_json
+      FROM page ORDER BY ${orderBy}`).all({ ...parameters, limit: input.pageSize, offset }) as SearchRow[]
     validateCanonicalSearchPageOwned(this.db,rows.filter(isCanonicalRow),{kind:'snippet',terms})
     const items: WorkspaceSearchResult[] = rows.map((row) => ({
       documentId: row.document_id,
@@ -308,7 +332,7 @@ export class WorkspaceSearchRepository {
       matchType: row.match_type,
       snippet: isCanonicalRow(row)?row.content:snippet(row.content, terms),
       updatedAt: row.updated_at,
-      tags: safeTags(row.tags_json),
+      tags: safeTags(row.page_tags_json),
       ...(row.block_id ? { blockId: row.block_id, blockType: row.block_type! } : {}),
       ...(isCanonicalRow(row)?{canonicalOccurrence:occurrenceFromCanonicalSearchRow(row)}:{})
     }))
@@ -320,7 +344,7 @@ export class WorkspaceSearchRepository {
     assertCanonicalSearchSnapshotOwned(this.db)
     const tags = this.db.prepare(`SELECT DISTINCT tag.value AS value
       FROM blocks b JOIN documents d ON d.id = b.document_id, json_each(b.tags_json) tag
-      WHERE tag.type = 'text' AND b.type<>'synced-block'
+      WHERE tag.type = 'text' AND b.type<>'synced-block' AND b.tags_json <> '[]'
       UNION SELECT DISTINCT tag.value AS value FROM (${canonicalSearchOccurrencesSql}) c,json_each(c.tags_json) tag
       WHERE tag.type='text' ORDER BY value COLLATE NOCASE, value`).all() as Array<{ value: string }>
     const types = this.db.prepare(`SELECT DISTINCT b.type AS value FROM blocks b

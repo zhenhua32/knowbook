@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { KnowbookStore } from '../src/main/database/store.ts'
+import { WorkspaceSearchRepository as OriginalSearch } from './helpers/workspace-search-ordinary-256'
 import type { DocumentBlockDraft, WorkspaceSearchInput, SaveWorkspaceSearchInput } from '../src/shared/contracts.ts'
 
 function withStore(run: (store: KnowbookStore) => void): void {
@@ -25,6 +26,24 @@ function create(store: KnowbookStore, title: string, content: string, parent: st
 function ids(store: KnowbookStore, input: WorkspaceSearchInput): string[] {
   return store.searchWorkspace({ pageSize: 100, ...input }).items.map((item) => item.documentId)
 }
+
+test('title-only, block-only and mixed pages preserve ordering, tags and counts for both relevance priorities', () => {
+  withStore(store => {
+    const original = new OriginalSearch(store.getUnsafeDatabaseHandle())
+    for (let i = 0; i < 7; i++) {
+      create(store, '索引 ' + i, '', null, { blocks: [
+        { type: 'paragraph', content: '索引 first ' + i, checked: false, depth: 0, tags: ['zebra', 'shared'] },
+        { type: 'paragraph', content: '索引 second ' + i, checked: false, depth: 0, tags: ['Alpha', 'shared'] }
+      ] })
+    }
+    for (const filters of [{}, { tag: 'shared' }, { sort: 'updated-asc' as const }, { blockType: 'paragraph' }]) {
+      for (const page of [1, 2, 3, 4, 5, 6, 99]) {
+        const input = { query: '索引', pageSize: 3, page, ...filters }
+        assert.deepEqual(store.searchWorkspace(input), original.search(input))
+      }
+    }
+  })
+})
 
 test('workspace search counts and pages every metadata and block match beyond the legacy limits', () => {
   withStore((store) => {

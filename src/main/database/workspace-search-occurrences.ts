@@ -33,12 +33,14 @@ const instanceColumns=`d.id AS document_id,d.title AS document_title,d.path AS d
   w.workspace_scope,w.recovery_epoch,d.created_at AS host_created_at,i.instance_id,h.created_at AS instance_created_at,
   i.binding_version,i.parent_block_id,i.depth AS instance_depth,g.id AS group_id,g.creation_id,g.created_at AS group_created_at,
   g.revision,g.topology_revision`
+// SQLite may otherwise start with every ordinary block identity in the
+// workspace. Visit a registered instance before looking up its host identity.
 const instanceFrom=`FROM main.synced_groups g
   JOIN main.synced_group_lifecycle l ON l.group_id=g.id AND l.creation_id=g.creation_id AND l.state='active'
   JOIN main.synced_instances i ON i.group_id=g.id JOIN main.blocks h ON h.id=i.instance_id
   JOIN main.documents d ON d.id=i.host_document_id AND d.id=h.document_id
   JOIN main.synced_workspace_state w ON w.singleton=1
-  JOIN main.block_identities hi ON hi.id=h.id AND hi.last_owner_kind='document' AND hi.last_owner_id=d.id AND hi.state='live' AND hi.created_at=h.created_at`
+  CROSS JOIN main.block_identities hi ON hi.id=h.id AND hi.last_owner_kind='document' AND hi.last_owner_id=d.id AND hi.state='live' AND hi.created_at=h.created_at`
 const instanceWhere=`h.type='synced-block' AND h.parent_block_id IS i.parent_block_id AND h.depth=i.depth
   AND CASE WHEN json_valid(h.content) THEN json_extract(h.content,'$.groupId') ELSE NULL END=g.id
   AND NOT EXISTS(SELECT 1 FROM main.synced_operations o WHERE o.client_operation_id='${LOGICAL_DELETION_PREFIX}group:'||g.id||':'||g.creation_id)`

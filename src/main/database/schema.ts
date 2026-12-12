@@ -196,6 +196,9 @@ CREATE TABLE IF NOT EXISTS documents (
 CREATE INDEX IF NOT EXISTS idx_documents_parent_id ON documents(parent_id);
 CREATE INDEX IF NOT EXISTS idx_documents_path ON documents(path);
 CREATE INDEX IF NOT EXISTS idx_documents_title ON documents(title);
+CREATE INDEX IF NOT EXISTS idx_documents_title_nocase_parent ON documents(title COLLATE NOCASE, parent_id);
+CREATE INDEX IF NOT EXISTS idx_documents_path_nocase ON documents(path COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_documents_suggestion_order ON documents(length(path), path);
 
 CREATE TABLE IF NOT EXISTS blocks (
   id TEXT PRIMARY KEY,
@@ -215,6 +218,7 @@ CREATE TABLE IF NOT EXISTS blocks (
 
 CREATE INDEX IF NOT EXISTS idx_blocks_document_id ON blocks(document_id);
 CREATE INDEX IF NOT EXISTS idx_blocks_parent_block_id ON blocks(parent_block_id);
+CREATE INDEX IF NOT EXISTS idx_blocks_synced_document ON blocks(document_id) WHERE type = 'synced-block';
 
 CREATE TABLE IF NOT EXISTS document_block_routes (
   document_path TEXT NOT NULL,

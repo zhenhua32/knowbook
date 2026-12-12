@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { DatabaseField, DatabaseRecord, DatabaseSourceKind, DocumentCatalogEntry, DocumentDatabaseFieldValue } from '@shared/contracts'
 import { DATABASE_SYSTEM_FIELD_IDS } from '@shared/database-workspace'
 import { DatabaseValueEditor } from './DatabaseValueEditor'
@@ -7,6 +7,31 @@ import { formatDatabaseValueDisplay } from '../model/databaseValueDisplay'
 import { DatabaseTextDraftCache, type DatabaseValueCommitResult } from '../model/databaseTextDrafts'
 import { DatabaseMultiSelectCellCache } from '../model/databaseMultiSelectCells'
 import { revealDatabaseResizeFocus } from '../hooks/useDatabaseResizeFocus'
+
+function LinkedDocumentSelect({ documents, record, text, onUpdateDocument }: {
+  documents: DocumentCatalogEntry[]
+  record: DatabaseRecord
+  text: DatabaseWorkspaceText
+  onUpdateDocument: (record: DatabaseRecord, documentId: string | null) => Promise<void>
+}) {
+  const [focused, setFocused] = useState(false)
+  const path = record.fieldValues[DATABASE_SYSTEM_FIELD_IDS.document]
+  // Keep the native select and its current label in every visible row, but
+  // materialize the full catalog only for the one being edited. Pointer focus
+  // must happen before the browser opens the native menu on mousedown.
+  const choices = useMemo(() => focused
+    ? documents.map(document => <option key={document.id} value={document.id}>{document.path}</option>)
+    : null, [documents, focused])
+  return (
+    <select className="dbw-inline-select" aria-label={text.linkedDocument} value={record.documentId ?? ''}
+      onPointerDown={event => { if (event.button === 0) event.currentTarget.focus({ preventScroll: true }) }}
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      onChange={event => void onUpdateDocument(record, event.currentTarget.value || null)}>
+      <option value="">{text.noLinkedDocument}</option>
+      {choices ?? (record.documentId && typeof path === 'string' && <option value={record.documentId}>{path}</option>)}
+    </select>
+  )
+}
 
 export function DatabaseTableView({
   readOnly = false,
@@ -232,10 +257,7 @@ export function DatabaseTableView({
                       <small>{sourceKind === 'document-catalog' ? String(record.fieldValues[DATABASE_SYSTEM_FIELD_IDS.path] ?? '') : String(record.fieldValues[DATABASE_SYSTEM_FIELD_IDS.document] ?? '')}</small>
                     </button>
                   ) : !readOnly && field.id === DATABASE_SYSTEM_FIELD_IDS.document && sourceKind === 'custom' ? (
-                    <select className="dbw-inline-select" onChange={(event) => void onUpdateDocument(record, event.target.value || null)} value={record.documentId ?? ''}>
-                      <option value="">{text.noLinkedDocument}</option>
-                      {documents.map((document) => <option key={document.id} value={document.id}>{document.path}</option>)}
-                    </select>
+                    <LinkedDocumentSelect documents={documents} record={record} text={text} onUpdateDocument={onUpdateDocument} />
                   ) : !readOnly && field.editable && field.role === 'property' ? (
                     <DatabaseValueEditor
                       column={{ id: field.id, name: field.name, type: field.type, options: field.options, sortOrder: field.sortOrder }}

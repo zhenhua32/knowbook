@@ -72,9 +72,15 @@ export function adaptCustomFields(
 
 export function adaptCatalogRecords(
   databaseId: string,
-  documents: DocumentCatalogEntry[]
+  documents: DocumentCatalogEntry[],
+  entities: DatabaseEntity[] = []
 ): DatabaseRecord[] {
-  return documents.map((document) => ({
+  // A paged catalog can include placeholders for detached records. Match
+  // them once by ID, then append the actual records in their original order.
+  const detached = entities.filter(entity => !entity.documentId)
+  const detachedIds = new Set(detached.map(entity => entity.id))
+  const pages = detached.length ? documents.filter(document => !detachedIds.has(document.id)) : documents
+  const records: DatabaseRecord[] = pages.map((document) => ({
     id: document.id,
     databaseId,
     title: document.title,
@@ -92,6 +98,17 @@ export function adaptCatalogRecords(
       [DATABASE_SYSTEM_FIELD_IDS.updatedAt]: document.updatedAt
     }
   }))
+  for (const record of adaptCustomRecords(databaseId, detached.filter(entity => entity.databaseId === databaseId), [])) {
+    records.push({ ...record, fieldValues: {
+      ...record.fieldValues,
+      [DATABASE_SYSTEM_FIELD_IDS.path]: '',
+      [DATABASE_SYSTEM_FIELD_IDS.parent]: null,
+      [DATABASE_SYSTEM_FIELD_IDS.blockCount]: 0,
+      [DATABASE_SYSTEM_FIELD_IDS.linkCount]: 0,
+      [DATABASE_SYSTEM_FIELD_IDS.childCount]: 0
+    } })
+  }
+  return records
 }
 
 export function adaptCustomRecords(
@@ -99,7 +116,8 @@ export function adaptCustomRecords(
   entities: DatabaseEntity[],
   documents: DocumentCatalogEntry[]
 ): DatabaseRecord[] {
-  const documentById = new Map(documents.map((document) => [document.id, document]))
+  const documentById = new Map<string, DocumentCatalogEntry>()
+  for (const document of documents) documentById.set(document.id, document)
 
   return entities.map((entity) => {
     const document = entity.documentId ? documentById.get(entity.documentId) ?? null : null

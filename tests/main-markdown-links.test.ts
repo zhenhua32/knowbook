@@ -9,7 +9,23 @@ import { MarkdownRestoreService } from '../src/main/backup/importer.ts'
 import { MarkdownBackupService } from '../src/main/backup/exporter.ts'
 import { writeMarkdownFile } from '../src/main/backup/markdown-file.ts'
 import { buildDraftMarkdownExport } from '../src/renderer/src/utils/documentMarkdown.ts'
-import { collectMarkdownDestinations, parseLocalMarkdownUrl } from '../src/shared/markdownLinks.ts'
+import { collectMarkdownDestinations, collectMarkdownSourceLinks, parseLocalMarkdownUrl } from '../src/shared/markdownLinks.ts'
+
+test('backup comments and frontmatter do not hide body destinations or shift their source offsets', () => {
+  const header = ['---', 'title: "[ignore](metadata.md)"', 'columns: "[]"', '---',
+    '<!-- knowbook:backup v1 -->', '<!-- knowbook:block {"type":"paragraph","depth":0} -->', ''].join('\r\n')
+  assert.deepEqual(collectMarkdownSourceLinks(header + '普通正文'), [])
+  for (const [body, url] of [
+    ['[note](Next.md)', 'Next.md'], ['[[笔记]]', '笔记'], ['![image](pic.png)', 'pic.png'],
+    ['<https://example.org/test>', 'https://example.org/test'], ['file:///D:/Notes/file.txt', 'file:///D:/Notes/file.txt']
+  ]) {
+    const source = header + body
+    const links = collectMarkdownSourceLinks(source)
+    assert.equal(links.length, 1, body)
+    assert.equal(links[0].url, url)
+    assert.equal(source.slice(links[0].start, links[0].end), url)
+  }
+})
 
 test('ordinary relative images, attachments and document links survive import, standalone export and backup on a new workspace', async () => {
   const root = mkdtempSync(join(tmpdir(), 'knowbook-markdown-links-'))
