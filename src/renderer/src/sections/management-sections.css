@@ -109,6 +109,8 @@
 
 .page-dashboard > .stats-grid > .stat-card {
   min-width: 0;
+  position: relative;
+  container: metric / inline-size;
   min-height: 86px;
   padding: 14px 16px;
   gap: 6px;
@@ -171,9 +173,7 @@
   line-height: 22px;
 }
 
-.management-page .dashboard-events-empty {
-  min-height: 180px;
-}
+
 
 .management-page .meta-grid {
   gap: 20px 28px;
@@ -254,7 +254,11 @@
 }
 
 .settings-category-nav [role='tab'] {
-  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 40px;
   padding: 8px 12px;
   border: 1px solid transparent;
   border-radius: 10px;
@@ -267,6 +271,8 @@
   text-align: left;
 }
 
+.settings-category-nav [role='tab'] svg { flex: none; }
+
 .settings-category-nav [role='tab']:hover:not([aria-selected='true']) {
   background: var(--kb-canvas);
   color: var(--kb-text);
@@ -278,7 +284,7 @@
 }
 
 .settings-category-nav [aria-selected='true'] {
-  border-color: var(--kb-line);
+  border-color: transparent;
   background: var(--kb-accent-soft);
   color: var(--kb-accent-strong);
 }
@@ -537,7 +543,7 @@
   .settings-category-nav [role='tablist'] {
     display: flex;
     gap: 4px;
-    padding: 3px;
+    padding: 2px;
     overflow-x: auto;
     overscroll-behavior-inline: contain;
     scrollbar-width: thin;
@@ -545,8 +551,11 @@
 
   .settings-category-nav [role='tab'] {
     flex: 0 0 auto;
+    padding-inline: 9px;
     white-space: nowrap;
   }
+
+  .settings-category-nav [role='tab'] svg { display: none; }
 
   .management-page .settings-category-panel {
     padding: 20px;

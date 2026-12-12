@@ -218,7 +218,7 @@ for (const language of ['en-US', 'zh-CN'] as const) for (const widthPreference o
       emptyReadable(restored, widthPreference === 360 ? 210 : 260, true); invariant(restored, 1360, 'empty')
       expect(restored.state.aside!.box.width).toBeCloseTo(widthPreference, 1)
       await openDocument(page, 'owner')
-      const expected = [seed.owner.children.map(child => ({ ...child, label: 'child', contextSnippet: undefined })),
+      const expected = [seed.owner.children.map(child => ({ ...child, label: language === 'zh-CN' ? '打开子文档' : 'Open child document', contextSnippet: undefined })),
         seed.owner.outgoingLinks, seed.owner.backlinks]
       const assertPopulated = (result: Evidence) => {
         expect(result.state.groups).toHaveLength(3)

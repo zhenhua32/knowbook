@@ -1,4 +1,5 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { WorkspaceIcon } from '../../../components/WorkspaceIcon'
 import type { DatabaseField, DatabaseRecord, DatabaseSourceKind, DocumentCatalogEntry, DocumentDatabaseFieldValue } from '@shared/contracts'
 import { DATABASE_SYSTEM_FIELD_IDS } from '@shared/database-workspace'
 import { DatabaseValueEditor } from './DatabaseValueEditor'
@@ -87,6 +88,8 @@ export function DatabaseTableView({
   const resizeCleanup = useRef<() => void>(() => {})
   const columnWidths = resizePreview ? { ...committedColumnWidths, [resizePreview.fieldId]: resizePreview.width } : committedColumnWidths
   useLayoutEffect(() => () => resizeCleanup.current(), [fields, committedColumnWidths, readOnly])
+  const isCatalog = sourceKind === 'document-catalog'
+  const showPathInTitle = isCatalog && !fields.some(field => field.id === DATABASE_SYSTEM_FIELD_IDS.path)
   const rowHeight = 56
   const tableWidth = 44 + fields.reduce((width, field) => width + (columnWidths[field.id] ?? (field.role === 'title' ? 270 : 180)), 0)
   const overscan = 8
@@ -193,7 +196,7 @@ export function DatabaseTableView({
             const width = columnWidths[field.id] ?? (field.role === 'title' ? 270 : 180)
             return (
               <th className={field.role === 'title' ? 'dbw-title-column' : ''} key={field.id} style={{ minWidth: width, width }}>
-                <span className="dbw-column-label" title={field.name}>{field.name}{field.role === 'system' ? <span className="dbw-lock-mark">⌁</span> : null}</span>
+                <span className="dbw-column-label" title={field.name}>{field.name}{field.role === 'system' ? <span className="dbw-lock-mark"><WorkspaceIcon name="lock" size={12} /></span> : null}</span>
                 <span
                   role="separator" aria-orientation="vertical" tabIndex={readOnly ? -1 : 0}
                   aria-label={`${field.name} ${text.layout}`} aria-valuemin={80} aria-valuemax={1200} aria-valuenow={width}
@@ -241,6 +244,7 @@ export function DatabaseTableView({
         <tbody>
           {visibleIndices.map((recordIndex, index) => {
             const record = records[recordIndex], gap = recordIndex - (index ? visibleIndices[index - 1] + 1 : 0)
+            const path = String(record.fieldValues[isCatalog ? DATABASE_SYSTEM_FIELD_IDS.path : DATABASE_SYSTEM_FIELD_IDS.document] ?? '')
             return <Fragment key={record.id}>
             {gap > 0 ? <tr aria-hidden="true" className="dbw-virtual-spacer"><td colSpan={fields.length + 1} style={{ height: gap * rowHeight }} /></tr> : null}
             <tr className={selectedIds.has(record.id) ? 'is-selected' : ''} data-dbw-record-id={record.id} key="record">
@@ -252,9 +256,12 @@ export function DatabaseTableView({
               {fields.map((field) => (
                 <td className={field.role === 'title' ? 'dbw-title-column' : field.role === 'system' ? 'is-system' : ''} key={field.id} style={{ minWidth: columnWidths[field.id] ?? (field.role === 'title' ? 270 : 180), width: columnWidths[field.id] ?? (field.role === 'title' ? 270 : 180) }} tabIndex={-1}>
                   {field.role === 'title' ? (
-                    <button disabled={readOnly && !(sourceKind === 'document-catalog' && record.documentId)} className="dbw-record-title" onClick={() => sourceKind === 'document-catalog' && record.documentId ? onOpenDocument(record.documentId) : onOpenRecord(record)} type="button">
+                    <button className="dbw-record-title" type="button" title={path || record.title}
+                      disabled={readOnly && !(isCatalog && record.documentId)}
+                      onClick={() => isCatalog && record.documentId ? onOpenDocument(record.documentId) : onOpenRecord(record)}>
+                      {isCatalog ? <WorkspaceIcon name="document" /> : null}
                       <strong>{record.title}</strong>
-                      <small>{sourceKind === 'document-catalog' ? String(record.fieldValues[DATABASE_SYSTEM_FIELD_IDS.path] ?? '') : String(record.fieldValues[DATABASE_SYSTEM_FIELD_IDS.document] ?? '')}</small>
+                      {path && (!isCatalog || (showPathInTitle && path !== record.title)) ? <small>{path}</small> : null}
                     </button>
                   ) : !readOnly && field.id === DATABASE_SYSTEM_FIELD_IDS.document && sourceKind === 'custom' ? (
                     <LinkedDocumentSelect documents={documents} record={record} text={text} onUpdateDocument={onUpdateDocument} />

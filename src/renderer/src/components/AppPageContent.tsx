@@ -151,7 +151,11 @@ export function AppPageContent({
             recentEvents={shell.homeData.recentEvents}
             summary={shell.homeData.summary}
             ui={shell.ui}
-          />
+          >
+            <DashboardStorageOverview ui={shell.ui} loading={shell.loading}
+              summary={shell.homeData.summary} aiEndpoint={shell.homeData.aiConfig.baseUrl}
+              recentDocuments={shell.homeData.recentDocuments} onOpenDocument={documents.openDocumentInDocumentsPage} />
+          </WorkspaceDashboardSection>
           <PluginSlot contributions={pluginUiContributions} slot="workspace.dashboard" />
           </>
         ) : null}
@@ -220,9 +224,6 @@ export function AppPageContent({
 
         {shell.activePage === 'plugins' ? <PluginsSection {...features.plugins.sectionProps} /> : null}
 
-        {shell.activePage === 'dashboard' ? <DashboardStorageOverview ui={shell.ui} loading={shell.loading}
-          summary={shell.homeData.summary} aiEndpoint={shell.homeData.aiConfig.baseUrl}
-          recentDocuments={shell.homeData.recentDocuments} onOpenDocument={documents.openDocumentInDocumentsPage} /> : null}
       </Suspense>
     </main>
   )

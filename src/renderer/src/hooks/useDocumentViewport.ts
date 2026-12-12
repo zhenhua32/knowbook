@@ -18,6 +18,7 @@ export function useDocumentViewport({ documentId, reading, navigation, highlight
   const scrollRef = useRef<HTMLElement | null>(null)
   const headerRef = useRef<HTMLDivElement | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
+  const formatBarRef = useRef<HTMLDivElement | null>(null)
   const sessionRef = useRef<ViewportSession | null>(null)
   const modePositionRef = useRef<DocumentReadingPosition | null>(null)
   const consumedNavigationRef = useRef<typeof navigation>(null)
@@ -31,20 +32,44 @@ export function useDocumentViewport({ documentId, reading, navigation, highlight
   const [progress, setProgress] = useState(0)
   const [activeHeadingIndex, setActiveHeadingIndex] = useState<number | null>(null)
 
+  // The rich editor is lazy-loaded and can mount after the viewport observer.
+  // Measure its full sticky region, including the link form or color palette.
+  const observeFormatBar = useCallback((bar: HTMLDivElement | null) => {
+    formatBarRef.current = bar
+    const panel = bar?.closest<HTMLElement>('.preview-panel')
+    if (!bar || !panel) return
+    const observer = new ResizeObserver(([entry]) => {
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? bar.getBoundingClientRect().height
+      panel.style.setProperty('--document-tools-height', height + 'px')
+      scheduleRef.current?.()
+    })
+    observer.observe(bar, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      panel.style.removeProperty('--document-tools-height')
+      formatBarRef.current = null
+    }
+  }, [])
+
   const viewportTop = useCallback(() => (scrollRef.current?.getBoundingClientRect().top ?? 0)
-    + (headerRef.current?.getBoundingClientRect().height ?? 0) + 12, [])
+    + (headerRef.current?.getBoundingClientRect().height ?? 0)
+    + (formatBarRef.current?.getBoundingClientRect().height ?? 0) + 12, [])
 
   const readPosition = useCallback((): DocumentReadingPosition | null => {
     const container = scrollRef.current
     if (!container) return null
     const top = viewportTop()
     const rows = contentRef.current?.querySelectorAll<HTMLElement>('[data-block-id]') ?? []
+    // At fractional zoom a sliver of the preceding row can remain after a
+    // jump. Anchor on a row with at least one pixel left, so changing its
+    // predecessor's line height in reading mode won't shift the target.
+    const visibleTop = top + 1
     // Only measure log(n) rows while scrolling a long document.
     let low = 0
     let high = rows.length
     while (low < high) {
       const middle = (low + high) >>> 1
-      if (rows[middle].getBoundingClientRect().bottom <= top) low = middle + 1
+      if (rows[middle].getBoundingClientRect().bottom < visibleTop) low = middle + 1
       else high = middle
     }
     const row = rows[low]
@@ -203,6 +228,7 @@ export function useDocumentViewport({ documentId, reading, navigation, highlight
         restoring.until ??= Date.now() + 1500
       } else session.restoring = null
       session.position = readPosition()
+      container.toggleAttribute('data-document-scrolled', container.scrollTop > 40)
       const extent = container.scrollHeight - container.clientHeight
       setProgress(extent > 0 ? Math.round(container.scrollTop / extent * 100) : 100)
       const headings = content.querySelectorAll<HTMLElement>('[data-heading-level]')
@@ -236,13 +262,22 @@ export function useDocumentViewport({ documentId, reading, navigation, highlight
       if (!session.restoring) session.position = readPosition()
       persist()
     }
-    const observer = new ResizeObserver(() => {
+    // Find, section focus and wrapping controls all change the sticky header.
+    // Keep the formatting bar and the block navigation offset in sync.
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        if (entry.target === headerRef.current) {
+          const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height
+          container.style.setProperty('--document-header-height', height + 'px')
+        }
+      }
       if (content.clientWidth !== width) {
         width = content.clientWidth
         container.querySelectorAll<HTMLTextAreaElement>('.block-inline-textarea').forEach(scheduleTextareaResize)
       }
       schedule()
     })
+    if (headerRef.current) observer.observe(headerRef.current, { box: 'border-box' })
     observer.observe(container)
     observer.observe(content)
     container.addEventListener('scroll', onScroll, { passive: true })
@@ -267,5 +302,5 @@ export function useDocumentViewport({ documentId, reading, navigation, highlight
     }
   }, [documentId, reading, readPosition, scrollToElement, viewportTop])
 
-  return { scrollRef, headerRef, contentRef, progress, activeHeadingIndex, capturePosition, captureLayoutPosition }
+  return { scrollRef, headerRef, contentRef, formatBarRef: observeFormatBar, progress, activeHeadingIndex, capturePosition, captureLayoutPosition }
 }

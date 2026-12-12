@@ -24,7 +24,7 @@ function getTreeButton(page: Page, title: string): Locator {
 }
 
 function getWebClipUrlInput(page: Page): Locator {
-  return page.getByPlaceholder(uiText('Paste a webpage URL, for example https://example.com/article', '粘贴网页 URL，例如 https://example.com/article'))
+  return page.getByRole('textbox', { name: uiText('Webpage URL', '网页链接'), exact: true })
 }
 
 async function startClipSourceServer(articleTitle: string): Promise<ClipSourceServer> {

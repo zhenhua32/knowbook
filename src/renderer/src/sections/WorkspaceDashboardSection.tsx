@@ -1,10 +1,13 @@
+import type { ReactNode } from 'react'
 import type { PluginDashboardCard, WorkspaceEventRecord, WorkspaceSummary } from '@shared/contracts'
+import { WorkspaceIcon } from '../components/WorkspaceIcon'
 import type { UiText } from '../i18n'
 import { formatWorkspaceEvent, formatWorkspaceEventTime, type WorkspaceActivityIcon } from './workspace-event-presentation'
 import './management-sections.css'
 import './workspace-dashboard.css'
 
 type WorkspaceDashboardSectionProps = {
+  children?: ReactNode
   isAiEnabled: boolean
   hasAiApiKey: boolean
   onBackupNow: () => void
@@ -37,6 +40,7 @@ function ActivityIcon({ kind }: { kind: WorkspaceActivityIcon }) {
 }
 
 export function WorkspaceDashboardSection({
+  children,
   isAiEnabled,
   hasAiApiKey,
   onBackupNow,
@@ -57,9 +61,11 @@ export function WorkspaceDashboardSection({
         </div>
         <div className="settings-actions">
           <button className="secondary-button" onClick={onRestoreBackup} type="button">
+            <WorkspaceIcon name="restore" />
             {ui.restoreBackup}
           </button>
           <button className="primary-button" onClick={onBackupNow} type="button">
+            <WorkspaceIcon name="download" />
             {ui.runBackupNow}
           </button>
         </div>
@@ -69,18 +75,22 @@ export function WorkspaceDashboardSection({
         <article className="stat-card">
           <span className="stat-label">{ui.documentsLabel}</span>
           <strong>{summary.documents}</strong>
+          <span className="dashboard-metric-icon"><WorkspaceIcon name="document" size={20} /></span>
         </article>
         <article className="stat-card">
           <span className="stat-label">{ui.blocksLabel}</span>
           <strong>{summary.blocks}</strong>
+          <span className="dashboard-metric-icon"><WorkspaceIcon name="blocks" size={20} /></span>
         </article>
         <article className="stat-card">
           <span className="stat-label">{ui.linksLabel}</span>
           <strong>{summary.links}</strong>
+          <span className="dashboard-metric-icon"><WorkspaceIcon name="link" size={20} /></span>
         </article>
         <article className="stat-card stat-card-status">
           <span className="stat-label">{ui.aiLabel}</span>
           <strong>{ui.aiReadyState(isAiEnabled, hasAiApiKey)}</strong>
+          <span className="dashboard-metric-icon"><WorkspaceIcon name="sparkles" size={20} /></span>
         </article>
       </section>
 
@@ -122,10 +132,12 @@ export function WorkspaceDashboardSection({
               })}
             </ol>
           ) : (
-            <p className="dashboard-activity-empty">{ui.noAutomationEvents}</p>
+            <p className="dashboard-activity-empty"><WorkspaceIcon name="clock" size={18} />{ui.noAutomationEvents}</p>
           )}
         </article>
       </section>
+
+      {children}
 
       {pluginDashboardCards.length > 0 ? (
         <section className="plugin-dashboard-grid">

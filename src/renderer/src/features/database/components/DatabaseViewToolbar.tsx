@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { WorkspaceIcon } from '../../../components/WorkspaceIcon'
 import type {
   DatabaseField,
   DatabaseFilterOperator,
@@ -116,7 +117,7 @@ export function DatabaseViewToolbar({
   return (
     <div className="dbw-toolbar">
       <label className="dbw-search-field dbw-main-search">
-        <span aria-hidden="true">⌕</span>
+        <WorkspaceIcon name="search" size={16} />
         <input
           aria-label={text.search}
           ref={searchInputRef}
@@ -133,7 +134,7 @@ export function DatabaseViewToolbar({
       </label>
 
       <ToolbarMenu scopeKey={scopeKey} summaryClassName={filterRules.length > 0 ? 'is-active' : ''} popoverClassName="dbw-filter-popover"
-        summary={<><span aria-hidden="true">◇</span>{text.filter}{filterRules.length > 0 ? <b>{filterRules.length}</b> : null}</>}>
+        summary={<><WorkspaceIcon name="filter" size={15} />{text.filter}{filterRules.length > 0 ? <b>{filterRules.length}</b> : null}</>}>
           <div className="dbw-popover-heading">
             <strong>{text.filter}</strong>
             {filterRules.length > 0 ? (
@@ -182,7 +183,7 @@ export function DatabaseViewToolbar({
       </ToolbarMenu>
 
       <ToolbarMenu scopeKey={scopeKey} summaryClassName={config.sorts.length > 0 ? 'is-active' : ''}
-        summary={<><span aria-hidden="true">⇅</span>{text.sort}</>}>
+        summary={<><WorkspaceIcon name="sort" size={15} />{text.sort}</>}>
           <strong>{text.sort}</strong>
           {config.sorts.map((sort, index) => (
             <div className="dbw-config-row" key={`${sort.fieldId}-${index}`}>
@@ -222,7 +223,7 @@ export function DatabaseViewToolbar({
       </ToolbarMenu>
 
       <label className="dbw-toolbar-select">
-        <span aria-hidden="true">≡</span>
+        <WorkspaceIcon name="group" size={15} />
         <span>{text.group}</span>
         <select aria-label={text.group} title={selectedGroupName}
           onChange={(event) => onChange((current) => ({ ...current, groupBy: { fieldId: event.target.value || null } }))} value={config.groupBy.fieldId ?? ''}>
@@ -232,7 +233,7 @@ export function DatabaseViewToolbar({
       </label>
 
       <button className="dbw-toolbar-button" onClick={onOpenFields} type="button">
-        <span aria-hidden="true">☷</span>{text.fields}<b>{config.visibleFieldIds.length}</b>
+        <WorkspaceIcon name="controls" size={15} />{text.fields}<b>{config.visibleFieldIds.length}</b>
       </button>
 
       <div aria-label={text.layout} className="dbw-layout-switcher" role="group">
@@ -252,7 +253,7 @@ export function DatabaseViewToolbar({
         {dirty ? <button className="dbw-quiet-button" onClick={onReset} type="button">{text.resetView}</button> : null}
         <button aria-busy={saving} aria-disabled={saving || !dirty} className="dbw-save-button" disabled={!dirty && !saving}
           onClick={() => { if (!saving) onSave() }} type="button">{saving ? text.saving : dirty ? text.saveChanges : text.saved}</button>
-        <button aria-label={text.saveAsView} className="dbw-save-as-button" disabled={saving} onClick={(event) => onSaveAs(event.currentTarget)} type="button">⌄</button>
+        <button aria-label={text.saveAsView} className="dbw-save-as-button" disabled={saving} onClick={(event) => onSaveAs(event.currentTarget)} type="button"><WorkspaceIcon name="chevron" size={15} /></button>
       </div>}
     </div>
   )

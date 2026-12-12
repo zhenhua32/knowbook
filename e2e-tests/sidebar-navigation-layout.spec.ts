@@ -160,6 +160,16 @@ for (const { language, theme } of [{ language: 'en-US', theme: 'light' }, { lang
         for (const collapsed of [false, true]) {
           if (collapsed) { await page.locator('.rail-toggle-btn').click(); await settle(page) }
           await expect(page.locator('.sidebar-workspace-navigation [data-page-id]')).toHaveCount(7)
+          if (collapsed) {
+            const rail = page.locator('.sidebar-workspace-rail')
+            await expect(rail.locator('.brand-mini button')).toHaveCount(5)
+            expect(await rail.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+            for (const button of await page.locator('.sidebar-workspace-navigation button:visible').all()) {
+              const target = await geometry(button)
+              expect(target.full).toBe(true)
+              expect(target.box.height).toBeGreaterThanOrEqual(36)
+            }
+          }
           for (let index = 0; index < pageIds.length; index++) {
             const id = pageIds[index], button = page.locator(`.sidebar-workspace-navigation [data-page-id="${id}"]`)
             await expect(button).toHaveAttribute('aria-label', labels[language][index]); await expect(button).toHaveAttribute('title', labels[language][index])

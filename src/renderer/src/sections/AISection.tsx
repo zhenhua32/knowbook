@@ -2,6 +2,7 @@ import { useId, useRef, type ReactNode } from 'react'
 import type { DocumentDetail, SemanticSearchResult } from '@shared/contracts'
 import type { UiText } from '../i18n'
 import { AssistantConversation } from '../components/AssistantConversation'
+import { WorkspaceIcon } from '../components/WorkspaceIcon'
 import { AiTaskSwitcher } from '../components/AiTaskSwitcher'
 import { AiAnswerCard } from '../components/AiAnswerCard'
 import { AiRequestError } from '../components/AiRequestError'
@@ -73,7 +74,9 @@ export function AISection(props: AISectionProps) {
       <article className="panel ai-document-workspace">
         <div className="ai-context-bar">
           <div className="ai-context-picker">
-            <label htmlFor={contextId}>{isZh ? '文档上下文' : 'Document context'}</label>
+            <label htmlFor={contextId} title={isZh ? '文档上下文' : 'Document context'}>
+              <WorkspaceIcon name="document" /><span>{isZh ? '文档上下文' : 'Document context'}</span>
+            </label>
             <select id={contextId} className="editor-select" value={contextDocumentId ?? ''}
               onChange={event => { if (event.target.value) onSelectContextDocument(event.target.value) }}>
               <option value="" disabled>{isZh ? '选择一篇文档' : 'Choose a document'}</option>
@@ -82,7 +85,7 @@ export function AISection(props: AISectionProps) {
               </option>)}
             </select>
             {documentReady ? <button type="button" className="ai-context-open" onClick={() => onOpenDocument(selectedDocument!.id)}>
-              {isZh ? '打开文档' : 'Open document'} <span aria-hidden="true">↗</span>
+              {isZh ? '打开文档' : 'Open document'}<WorkspaceIcon name="open" size={14} />
             </button> : null}
             <button className="secondary-button ai-summary-action" disabled={!documentReady || aiAutomationsRunning || !canUseAi}
               onClick={onRunEnabledAutomations} type="button">{aiAutomationsRunning ? ui.generatingSummary : ui.runEnabledAutomations}</button>
@@ -96,7 +99,7 @@ export function AISection(props: AISectionProps) {
             busy={aiAsking} canRetry={documentReady && canUseAi} onRetry={onRetryAi} /> : null}
           {aiAnswer && !aiAnswerError && !aiAsking ? <AiAnswerCard content={aiAnswer} prompt={aiAnsweredPrompt} isZh={isZh} /> : null}
           {!aiAnswer && !aiAnswerError && !aiAsking ? <div className="ai-document-welcome">
-            <span className="ai-welcome-icon" aria-hidden="true">✦</span>
+            <span className="ai-welcome-icon"><WorkspaceIcon name="sparkles" size={24} /></span>
             <h3>{documentReady ? (isZh ? '从一个问题开始' : 'Start with a question') : (isZh ? '先选择一篇文档' : 'Choose a document first')}</h3>
             <p>{documentReady ? (isZh ? '总结要点、解释概念，或探索下一步。' : 'Summarize the key points, explain a concept, or explore next steps.')
               : (isZh ? '在上方选择文档，再围绕内容提问。' : 'Select a document above, then ask about its content.')}</p>
@@ -104,11 +107,11 @@ export function AISection(props: AISectionProps) {
               {suggestions.map(prompt => <button key={prompt} type="button" onClick={() => {
                 onAiPromptChange(prompt)
                 document.getElementById(promptId)?.focus({ preventScroll: true })
-              }}>{prompt}<span aria-hidden="true">↗</span></button>)}
+              }}>{prompt}<WorkspaceIcon name="arrow" size={14} /></button>)}
             </div> : null}
           </div> : null}
           <details className="ai-related-notes" key={contextDocumentId ?? 'none'}>
-            <summary>{isZh ? '相关笔记' : 'Related notes'}{aiContextResults.length > 0 ? <span>{aiContextResults.length}</span> : null}</summary>
+            <summary><WorkspaceIcon name="chevron" size={14} />{isZh ? '相关笔记' : 'Related notes'}{aiContextResults.length > 0 ? <span>{aiContextResults.length}</span> : null}</summary>
             <div className="ai-related-notes-content">
               <p>{isZh ? '按问题中的关键词检索本地笔记，打开后可查看原文。' : 'Search local notes using the keywords in your question, then open the source.'}</p>
               <button className="secondary-button" disabled={!documentReady || aiContextSearching || !aiPromptDraft.trim()} onClick={onFindRelatedNotes} type="button">
@@ -141,6 +144,7 @@ export function AISection(props: AISectionProps) {
             }} />
           <div className="ai-document-actions">
             <button className="primary-button" disabled={!canAsk} onClick={onAskAi} type="button" aria-keyshortcuts="Control+Enter Meta+Enter">
+              <WorkspaceIcon name="send" size={15} />
               {aiAsking ? ui.thinking : ui.askAiLabel}
             </button>
             <span className="ai-send-shortcut" id={promptHintId}>{isZh ? 'Enter 换行 · Ctrl / ⌘ + Enter 发送' : 'Enter for a new line · Ctrl / ⌘ + Enter to send'}</span>

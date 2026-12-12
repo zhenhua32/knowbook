@@ -161,7 +161,11 @@ async function recordToolbar(page: Page, app: ElectronApplication, tempRoot: str
           index += glyph.length
         }
       }
-      return { text: element.textContent, glyphs, whiteSpace: getComputedStyle(element).whiteSpace, textOverflow: getComputedStyle(element).textOverflow }
+      const icon = element.querySelector('svg[aria-hidden="true"]')
+      const bounds = icon && rectangle(icon)
+      const iconVisible = icon && bounds && bounds.width > 0 && bounds.height > 0 && bounds.left >= left - 1 && bounds.top >= top - 1
+        && bounds.right <= right + 1 && bounds.bottom <= bottom + 1 && getComputedStyle(icon).visibility === 'visible'
+      return { text: element.textContent, glyphs, iconVisible, whiteSpace: getComputedStyle(element).whiteSpace, textOverflow: getComputedStyle(element).textOverflow }
     }
     const groups = Array.from(toolbar.querySelectorAll<HTMLElement>(':scope > .dbw-main-search, :scope > .dbw-toolbar-menu > summary, :scope > .dbw-toolbar-select, :scope > .dbw-toolbar-button, :scope > .dbw-layout-switcher, :scope > .dbw-record-count, :scope > .dbw-save-actions'))
       .filter(visible).map(element => ({ className: element.className, box: rectangle(element) }))
@@ -210,8 +214,12 @@ async function recordToolbar(page: Page, app: ElectronApplication, tempRoot: str
   for (const label of layout.labels) { expect(label.glyphs.length).toBeGreaterThan(0); expect(label.glyphs.every(glyph => glyph.visible), `complete toolbar glyphs: ${label.text}`).toBe(true); expect(label.textOverflow).not.toBe('ellipsis') }
   const text = getDatabaseWorkspaceText(language)
   expect(layout.labels.map(label => label.text)).toContain(text.group)
-  expect(layout.labels[0].text).toBe(`◇${text.filter}`); expect(layout.labels[1].text).toBe(`⇅${text.sort}`)
-  expect(layout.labels.find(label => label.text?.startsWith('☷'))!.text).toMatch(new RegExp(`^☷${text.fields}\\d+$`))
+  expect(layout.labels[0].text).toBe(text.filter); expect(layout.labels[1].text).toBe(text.sort)
+  const fields = layout.labels.find(label => label.text?.startsWith(text.fields))
+  expect(fields?.text?.slice(text.fields.length)).toMatch(/^[0-9]+$/)
+  for (const label of [layout.labels[0], layout.labels[1], fields]) {
+    expect(label?.iconVisible, 'toolbar icon is visible for ' + label?.text).toBe(true)
+  }
   expect(layout.group.text).toBe(text.noGrouping); expect(layout.group.value).toBe(''); expect(layout.group.measuredTextWidth + 12).toBeLessThanOrEqual(layout.group.width)
   expect(layout.search.placeholder).toBe(text.search); expect(layout.search.available).toBeGreaterThanOrEqual(120)
   expect(layout.search.measuredTextWidth).toBeLessThanOrEqual(layout.search.available); expect(layout.search.scrollLeft).toBe(0)

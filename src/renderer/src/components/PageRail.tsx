@@ -45,7 +45,12 @@ export function PageRail(props: PageRailProps) {
   return (
     <div className="rail-horizontal sidebar-workspace-rail">
       <div className="brand-mini" title={brandEyebrow}>
-        <span className="brand-mark-mini">KB</span>
+        <svg aria-hidden="true" className="brand-mark-mini" viewBox="0 0 36 36" fill="none">
+          <path d="M7 10.3c3.5 0 7.1.9 10 3.2v14.1c-2.7-2.2-6.5-3.1-10-3.1V10.3Z" fill="currentColor" opacity=".72" />
+          <path d="M29 10.3c-3.5 0-7.1.9-10 3.2v14.1c2.7-2.2 6.5-3.1 10-3.1V10.3Z" fill="currentColor" />
+          <path d="M10.5 7.2c2.6.6 4.7 1.7 6.5 3.5v9.7a17 17 0 0 0-6.5-3.3Z" fill="currentColor" />
+          <path d="M23 9.7V17l1.8-1.7 1.7 1.1V8.9Z" fill="var(--kb-accent-strong)" />
+        </svg>
         <span className="brand-mini-copy">
           <strong>KnowBook</strong>
           <small>{pageTitle}</small>
@@ -99,12 +104,7 @@ export function PageNavigationItems({ activePage, items, onSelectPage, className
 
 function PageIcon({ pageId }: { pageId: string }) {
   const icons: Record<string, ReactNode> = {
-    search: (
-      <>
-        <circle cx="10" cy="10" r="6" />
-        <path d="m14.5 14.5 5 5" />
-      </>
-    ),
+    search: <path d="M3 5h17M3 10h5M3 15h3m13-1a5 5 0 1 1-10 0 5 5 0 1 1 10 0Zm-1.5 3.5L21 21" />,
     documents: (
       <>
         <path d="M5 4.5h4l1.5 1.8H19v10.2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2Z" />

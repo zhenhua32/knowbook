@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { lazy, Suspense, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from 'react'
 import { Slice, type Node as RichNode } from 'prosemirror-model'
 import { AllSelection, EditorState, NodeSelection, Plugin, Selection, TextSelection, type Command, type Transaction } from 'prosemirror-state'
 import { Decoration, DecorationSet, EditorView } from 'prosemirror-view'
@@ -51,6 +51,7 @@ import { copySyncedClipboardRange, readSyncedClipboardFragment } from '../featur
 import { getBlockSubtreeEndIndex } from '../utils/draftTreeMove'
 import { validateSyncedHostForest } from '@shared/syncedBlockValidation'
 import { isIndependentEditorIsland } from '../utils/editorIsland'
+import { WorkspaceIcon } from '../components/WorkspaceIcon'
 import './rich-text.css'
 import '../styles/inline-text-presentation.css'
 
@@ -80,6 +81,7 @@ type MediaHost = {
 type Props = {
   blocks: DocumentBlockDraft[]
   visibleIndices: number[]
+  formatBarRef?: Ref<HTMLDivElement>
   documentId: string
   isZh: boolean
   references?: MarkdownEnvironment['references']
@@ -191,6 +193,8 @@ export function ForestRichTextEditor(input: ForestProps) {
   const [compositionRevision, setCompositionRevision] = useState(0)
   const [message, setMessage] = useState('')
   const [linkUrl, setLinkUrl] = useState<string | null>(null)
+  const [linkError, setLinkError] = useState('')
+  const linkErrorId = useId()
   const [palette, setPalette] = useState<'textColor' | 'backgroundColor' | null>(null)
   const [tableHosts, setTableHosts] = useState<Array<{ id: string; dom: HTMLElement; node: () => RichNode; position: () => number | undefined }>>([])
   const [columnHosts, setColumnHosts] = useState<Array<{ id: string; dom: HTMLElement; grid: HTMLElement; position: () => number | undefined }>>([])
@@ -400,6 +404,40 @@ export function ForestRichTextEditor(input: ForestProps) {
     return button
   }
 
+  const taskCheckbox = (block: DocumentBlockDraft): HTMLInputElement => {
+    const checkbox = document.createElement('input')
+    checkbox.type = 'checkbox'
+    checkbox.checked = Boolean(block.checked)
+    checkbox.contentEditable = 'false'
+    checkbox.dataset.richTask = 'true'
+    checkbox.setAttribute('aria-label', latest.current.isZh ? '完成待办' : 'Complete task')
+    checkbox.addEventListener('change', () => {
+      const requested = checkbox.checked
+      const editor = viewRef.current
+      // A rejected transaction reuses this widget. Restore the accepted value
+      // before asking the owning forest to apply the change.
+      checkbox.checked = Boolean(block.checked)
+      if (!editor || !block.id) return
+      const entry = richBlockEntries(editor.state.doc).find(({ node }) => node.attrs.block?.id === block.id)
+      if (!entry || !['todo', 'numbered-todo'].includes(entry.node.attrs.block.type)) return
+      const { attrs } = entry.node
+      checkbox.checked = Boolean(attrs.block.checked)
+      latest.current.checkpoint()
+      boundary.current = true
+      const wasFocused = document.activeElement === checkbox
+      editor.dispatch(editor.state.tr.setNodeMarkup(entry.pos, undefined, { ...attrs, block: { ...attrs.block, checked: requested } }))
+      // Both a widget decoration and a rendered source preview can replace
+      // their input when checked. Keep keyboard navigation on the same task.
+      if (wasFocused && !checkbox.isConnected && !editor.isDestroyed && document.activeElement === document.body) {
+        const row = editor.nodeDOM(entry.pos)
+        if (row instanceof HTMLElement && row.dataset.blockId === block.id) {
+          row.querySelector<HTMLInputElement>('[data-rich-task]')?.focus({ preventScroll: true })
+        }
+      }
+    })
+    return checkbox
+  }
+
   const convert = (type: string, removeSlash = false): void => {
     const editor = viewRef.current
     if (!editor || editor.composing) return
@@ -472,10 +510,26 @@ export function ForestRichTextEditor(input: ForestProps) {
     finally { permission.dispose() }
   }
 
+  const openLink = (editor: EditorView) => {
+    const { selection, doc } = editor.state
+    linkSelection.current = { from: selection.from, to: selection.to, doc }
+    const link = selection.$from.marks().find(mark => mark.type === richTextSchema.marks.link)
+    setPalette(null)
+    setLinkError('')
+    setLinkUrl(link?.attrs.href ?? 'https://')
+  }
+
+  const closeLink = (focusEditor = true) => {
+    linkSelection.current = null
+    setLinkUrl(null)
+    setLinkError('')
+    if (focusEditor) viewRef.current?.focus()
+  }
+
   useLayoutEffect(() => {
     if (!mount.current) return
     setMediaHosts([]); setTableHosts([]); setColumnHosts([]); setDatabaseHosts([]); setSyncedHosts([])
-    setMessage(''); setLinkUrl(null); setPalette(null); linkSelection.current = null
+    setMessage(''); closeLink(false); setPalette(null)
     setSlashIndex(0); setSlashDismissed(null)
     const identities = new Plugin({
       appendTransaction(transactions, _old, state) {
@@ -517,9 +571,11 @@ export function ForestRichTextEditor(input: ForestProps) {
             }
             const indent = columnDepth !== null && node.type.name !== 'column_block'
               ? `padding-left:${Math.max(0, node.attrs.block.depth - columnDepth - 1) * 24}px;` : ''
+            const number = node.attrs.listNumber ?? node.attrs.block?.listStart
+            const marker = number >= 1000 ? `--list-digits:${String(number).length};` : ''
             decorations.push(Decoration.node(pos, pos + node.nodeSize, {
               'data-block-index': String(index), 'data-block-id': node.attrs.block?.id ?? '',
-              ...(highlight || !visible.has(index) || indent ? { style: `${indent}${highlight ? `background:var(--highlight-${highlight});` : ''}${visible.has(index) ? '' : 'display:none'}` } : {}),
+              ...(highlight || !visible.has(index) || indent || marker ? { style: `${indent}${marker}${highlight ? `background:var(--highlight-${highlight});` : ''}${visible.has(index) ? '' : 'display:none'}` } : {}),
               ...(visible.has(index) ? {} : { 'aria-hidden': 'true' })
             }))
             if (node.type === richTextSchema.nodes.text_block && visible.has(index) && latest.current.onOpenBlockActions) {
@@ -545,29 +601,12 @@ export function ForestRichTextEditor(input: ForestProps) {
                 return control
               }, { side: -1, key: `container:${block.id}:${presentation.icon}:${collapsed}:${latest.current.isZh}`, stopEvent: blockActionStopsEvent }))
             }
-            if (['todo', 'numbered-todo'].includes(node.attrs.block?.type) && visible.has(index)) {
-              decorations.push(Decoration.widget(pos + 1, () => {
-                const checkbox = document.createElement('input')
-                checkbox.type = 'checkbox'; checkbox.checked = Boolean(node.attrs.block.checked)
-                checkbox.contentEditable = 'false'; checkbox.setAttribute('aria-label', latest.current.isZh ? '完成待办' : 'Complete task')
-                checkbox.addEventListener('change', () => {
-                  const requested = checkbox.checked
-                  const editor = viewRef.current
-                  checkbox.checked = Boolean(node.attrs.block.checked)
-                  if (!editor) return
-                  richBlockEntries(editor.state.doc).forEach(({ node: current, pos: position }) => {
-                    if (current.attrs.block?.id === node.attrs.block.id) {
-                      // A rejected transaction reuses this widget. Restore its
-                      // accepted value before asking the owning forest to apply.
-                      checkbox.checked = Boolean(current.attrs.block.checked)
-                      latest.current.checkpoint()
-                      boundary.current = true
-                      editor.dispatch(editor.state.tr.setNodeMarkup(position, undefined, { ...current.attrs, block: { ...current.attrs.block, checked: requested } }))
-                    }
-                  })
-                })
-                return checkbox
-              }, { side: -1, key: `${node.attrs.block.id}:${node.attrs.block.checked}` }))
+            if (node.type === richTextSchema.nodes.text_block && ['todo', 'numbered-todo'].includes(node.attrs.block?.type) && visible.has(index)) {
+              // Native checkbox keys must never become editor input. In particular,
+              // ProseMirror treats Space as text when a source node is selected.
+              decorations.push(Decoration.widget(pos + 1, () => taskCheckbox(node.attrs.block), {
+                side: -1, key: `${node.attrs.block.id}:${node.attrs.block.checked}:${latest.current.isZh}`, stopEvent: () => true
+              }))
             }
           })
           return DecorationSet.create(state.doc, decorations)
@@ -883,9 +922,8 @@ export function ForestRichTextEditor(input: ForestProps) {
           if (event.key === 'Escape') { setSlashDismissed(editor.state.selection.$from.parent.textContent); return true }
         }
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-          linkSelection.current = { from: editor.state.selection.from, to: editor.state.selection.to, doc: editor.state.doc }
-          const link = editor.state.selection.$from.marks().find(mark => mark.type === richTextSchema.marks.link)
-          setLinkUrl(link?.attrs.href ?? 'https://'); return true
+          openLink(editor)
+          return true
         }
         return false
       },
@@ -1172,6 +1210,14 @@ export function ForestRichTextEditor(input: ForestProps) {
           const renderPreview = () => {
             if (!descriptor.alive) return
             preview.innerHTML = markdownEngine.render(serializeBlocksToMarkdown([current.attrs.block]), { references: { ...latest.current.references } })
+            // Source nodes are atomic. A widget at pos + 1 would sit after
+            // the preview, leaving a second, disconnected checkbox in the page.
+            if (['todo', 'numbered-todo'].includes(current.attrs.block.type)) {
+              const rendered = preview.querySelector('li input[type="checkbox"]')
+              const checkbox = taskCheckbox(current.attrs.block)
+              if (rendered) rendered.replaceWith(checkbox)
+              else (preview.querySelector('li') ?? preview).prepend(checkbox)
+            }
             const displays = planMarkdownImageDisplays(current.attrs.block.content, latest.current.references, preview.innerHTML)
             const occurrences = displays.flatMap(display => display.occurrence ? [display.occurrence] : [])
             const managed = new Set(displays.filter(display => display.occurrence).map(display => display.renderedIndex))
@@ -1213,7 +1259,7 @@ export function ForestRichTextEditor(input: ForestProps) {
             event.preventDefault(); event.stopPropagation()
             openContextBlockActions(current.attrs.block.id, event.clientX, event.clientY)
           })
-          return { dom, stopEvent: event => event.target === button || event.target instanceof HTMLElement && (mediaHost.contains(event.target) || Boolean(event.target.closest('.rich-text-block-actions')) && blockActionStopsEvent(event)),
+          return { dom, stopEvent: event => event.target === button || event.target instanceof HTMLElement && (mediaHost.contains(event.target) || event.target.matches('[data-rich-task]') || Boolean(event.target.closest('.rich-text-block-actions')) && blockActionStopsEvent(event)),
             update(next) {
               if (next.type !== current.type || next.attrs.block?.id !== current.attrs.block.id) return false
               current = next; renderPreview(); return true
@@ -1319,15 +1365,15 @@ export function ForestRichTextEditor(input: ForestProps) {
   const saveLink = () => {
     const editor = viewRef.current, selected = linkSelection.current
     if (!editor || !selected || linkUrl === null) return
-    if (!editor.state.doc.eq(selected.doc)) { setMessage(props.isZh ? '正文已变化，请重新选择链接文字。' : 'The text changed. Select the link text again.'); return }
+    if (!editor.state.doc.eq(selected.doc)) { setLinkError(props.isZh ? '正文已变化，请重新选择链接文字。' : 'The text changed. Select the link text again.'); return }
     let url: URL
-    try { url = new URL(linkUrl) } catch { setMessage(props.isZh ? '请输入完整链接地址。' : 'Enter a complete URL.'); return }
-    if (!['http:', 'https:', 'mailto:', 'file:'].includes(url.protocol)) { setMessage(props.isZh ? '不支持此链接类型。' : 'Unsupported link type.'); return }
+    try { url = new URL(linkUrl) } catch { setLinkError(props.isZh ? '请输入完整链接地址。' : 'Enter a complete URL.'); return }
+    if (!['http:', 'https:', 'mailto:', 'file:'].includes(url.protocol)) { setLinkError(props.isZh ? '不支持此链接类型。' : 'Unsupported link type.'); return }
     props.checkpoint(); boundary.current = true
     const tr = editor.state.tr
     if (selected.from === selected.to) tr.insertText(linkUrl, selected.from).addMark(selected.from, selected.from + linkUrl.length, richTextSchema.marks.link.create({ href: url.toString() }))
     else tr.addMark(selected.from, selected.to, richTextSchema.marks.link.create({ href: url.toString() }))
-    editor.dispatch(tr); setLinkUrl(null); setMessage(''); editor.focus()
+    editor.dispatch(tr); closeLink()
   }
   return <div ref={props.rootRef} className="rich-text-document"
     data-editor-island={props.binding.scope.owner.kind === 'synced-group' ? 'synced-group' : undefined}
@@ -1341,30 +1387,75 @@ export function ForestRichTextEditor(input: ForestProps) {
     }
   }}>
     {props.blocks.some(block => isContainerBlockType(block.type)) ? <Suspense fallback={null}><NativeContainerStyle /></Suspense> : null}
-    <div className="rich-text-toolbar" role="toolbar" aria-label={props.isZh ? '正文格式' : 'Body formatting'}>
-      <label><span className="sr-only">{props.isZh ? '块类型' : 'Block type'}</span><select aria-label={props.isZh ? '块类型' : 'Block type'} disabled={Boolean(view && richTextSelectionBlockIds(view.state).some(id => props.blocks.some(block => block.id === id && (block.type === 'database-view' || block.type === 'synced-block'))))} value={types.includes(currentType) ? currentType : 'paragraph'}
-        onChange={event => convert(event.target.value)}>{types.map((type, index) => <option key={type} value={type}>{(props.isZh ? labelsZh : labelsEn)[index]}</option>)}</select></label>
-      {([['strong', 'B', '加粗', 'Bold'], ['em', 'I', '斜体', 'Italic'], ['strike', 'S', '删除线', 'Strikethrough'],
-        ['underline', 'U', '下划线', 'Underline'], ['highlight', '▧', '高亮', 'Highlight'], ['code', '</>', '行内代码', 'Inline code']] as const).map(([name, symbol, zh, en]) =>
-        <button key={name} type="button" aria-label={props.isZh ? zh : en} title={props.isZh ? zh : en}
-          aria-pressed={Boolean(view && selection && (selection.empty ? (view.state.storedMarks ?? selection.$from.marks()).some(mark => mark.type === richTextSchema.marks[name]) : view.state.doc.rangeHasMark(selection.from, selection.to, richTextSchema.marks[name])))}
-          onMouseDown={event => event.preventDefault()} onClick={() => format(name)}>{symbol}</button>)}
-      {(['textColor', 'backgroundColor'] as const).map(name => <button key={name} type="button" aria-haspopup="dialog" aria-expanded={palette === name}
-        aria-label={props.isZh ? name === 'textColor' ? '文字颜色' : '背景颜色' : name === 'textColor' ? 'Text color' : 'Background color'}
-        onMouseDown={event => event.preventDefault()} onClick={() => { if (!viewRef.current?.composing) setPalette(value => value === name ? null : name) }}>
-        {props.isZh ? name === 'textColor' ? '文字颜色' : '背景颜色' : name === 'textColor' ? 'Text color' : 'Background color'}
-      </button>)}
-      <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => {
-        const editor = viewRef.current
-        if (!editor || editor.composing) return
-        linkSelection.current = { from: editor.state.selection.from, to: editor.state.selection.to, doc: editor.state.doc }; setLinkUrl('https://')
-      }}>{props.isZh ? '链接' : 'Link'}</button>
-      <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { void wrapSelectionInColumns() }}>
-        {props.isZh ? '分栏' : 'Columns'}
-      </button>
-      {databaseContext && <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => openDatabasePicker()}>
-        {props.isZh ? '插入数据库视图' : 'Insert database view'}
-      </button>}
+    <div className="rich-editor-tools" ref={props.formatBarRef}>
+      <div className="rich-text-toolbar rich-format-bar" role="toolbar" aria-label={props.isZh ? '正文格式' : 'Body formatting'}>
+        <label><span className="sr-only">{props.isZh ? '块类型' : 'Block type'}</span><select aria-label={props.isZh ? '块类型' : 'Block type'} disabled={Boolean(view && richTextSelectionBlockIds(view.state).some(id => props.blocks.some(block => block.id === id && (block.type === 'database-view' || block.type === 'synced-block'))))} value={types.includes(currentType) ? currentType : 'paragraph'}
+          onChange={event => convert(event.target.value)}>{types.map((type, index) => <option key={type} value={type}>{(props.isZh ? labelsZh : labelsEn)[index]}</option>)}</select><WorkspaceIcon name="chevron" size={14} /></label>
+        <div className="rich-format-group">
+          {([['strong', '加粗', 'Bold'], ['em', '斜体', 'Italic'], ['strike', '删除线', 'Strikethrough'],
+            ['underline', '下划线', 'Underline'], ['highlight', '高亮', 'Highlight'], ['code', '行内代码', 'Inline code']] as const).map(([name, zh, en]) =>
+            <button key={name} type="button" aria-label={props.isZh ? zh : en} title={props.isZh ? zh : en}
+              aria-pressed={Boolean(view && selection && (selection.empty ? (view.state.storedMarks ?? selection.$from.marks()).some(mark => mark.type === richTextSchema.marks[name]) : view.state.doc.rangeHasMark(selection.from, selection.to, richTextSchema.marks[name])))}
+              onMouseDown={event => event.preventDefault()} onClick={() => format(name)}>
+              <WorkspaceIcon name={name} size={17} />
+            </button>)}
+        </div>
+        <div className="rich-format-group">
+          {([['textColor', '文字颜色', 'Text color'], ['backgroundColor', '背景颜色', 'Background color']] as const).map(([name, zh, en]) =>
+            <button key={name} type="button" aria-haspopup="dialog" aria-expanded={palette === name}
+              aria-label={props.isZh ? zh : en} title={props.isZh ? zh : en}
+              onMouseDown={event => event.preventDefault()} onClick={() => {
+                if (viewRef.current?.composing) return
+                if (linkUrl !== null) closeLink()
+                setPalette(value => value === name ? null : name)
+              }}>
+              <WorkspaceIcon name={name} size={18} />
+            </button>)}
+        </div>
+        <div className="rich-format-group">
+          <button type="button" aria-label={props.isZh ? '链接' : 'Link'} title={props.isZh ? '链接' : 'Link'}
+            aria-expanded={linkUrl !== null} onMouseDown={event => event.preventDefault()} onClick={() => {
+              const editor = viewRef.current
+              if (!editor || editor.composing) return
+              if (linkUrl !== null) closeLink()
+              else openLink(editor)
+            }}>
+            <WorkspaceIcon name="link" size={18} /><span>{props.isZh ? '链接' : 'Link'}</span>
+          </button>
+          <button type="button" aria-label={props.isZh ? '分栏' : 'Columns'} title={props.isZh ? '分栏' : 'Columns'}
+            onMouseDown={event => event.preventDefault()} onClick={() => { void wrapSelectionInColumns() }}>
+            <WorkspaceIcon name="columns" /><span>{props.isZh ? '分栏' : 'Columns'}</span>
+          </button>
+          {databaseContext && <button type="button" aria-label={props.isZh ? '插入数据库视图' : 'Insert database view'}
+            title={props.isZh ? '插入数据库视图' : 'Insert database view'} onMouseDown={event => event.preventDefault()} onClick={() => openDatabasePicker()}>
+            <WorkspaceIcon name="table" /><span>{props.isZh ? '插入数据库视图' : 'Insert database view'}</span>
+          </button>}
+        </div>
+      </div>
+      {palette && <div className="rich-text-color-palette" role="dialog" aria-label={props.isZh ? palette === 'textColor' ? '选择文字颜色' : '选择背景颜色' : palette === 'textColor' ? 'Choose text color' : 'Choose background color'}
+        onKeyDown={event => { if (event.key === 'Escape' && !isImeKeyboardEvent(event)) { event.preventDefault(); event.stopPropagation(); setPalette(null); viewRef.current?.focus() } }}>
+        <button type="button" autoFocus onMouseDown={event => event.preventDefault()} onClick={() => applyColor(palette)}>{props.isZh ? '恢复默认' : 'Default'}</button>
+        {INLINE_TEXT_COLORS.map((color, index) => <button key={color} type="button" data-palette-color={color}
+          aria-label={(props.isZh ? ['灰色', '棕色', '橙色', '黄色', '绿色', '蓝色', '紫色', '粉色', '红色'] : ['Gray', 'Brown', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple', 'Pink', 'Red'])[index]}
+          aria-pressed={Boolean(view && selectedRichTextColor(view.state, palette) === color)} onMouseDown={event => event.preventDefault()} onClick={() => applyColor(palette, color)}>
+          <span aria-hidden="true" data-palette-swatch={palette}>A</span>{(props.isZh ? ['灰', '棕', '橙', '黄', '绿', '蓝', '紫', '粉', '红'] : ['Gray', 'Brown', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple', 'Pink', 'Red'])[index]}
+        </button>)}
+      </div>}
+      {linkUrl !== null && <form className="rich-text-link-form"
+        onSubmit={event => { event.preventDefault(); saveLink() }}
+        onKeyDown={event => {
+          if (event.key !== 'Escape' || isImeKeyboardEvent(event)) return
+          event.preventDefault()
+          event.stopPropagation()
+          closeLink()
+        }}>
+        <input autoFocus aria-label={props.isZh ? '链接地址' : 'Link URL'} value={linkUrl}
+          aria-invalid={Boolean(linkError)} aria-describedby={linkError ? linkErrorId : undefined}
+          onChange={event => { setLinkUrl(event.target.value); setLinkError('') }} />
+        <button type="submit">{props.isZh ? '应用' : 'Apply'}</button>
+        <button type="button" onClick={() => closeLink()}>{props.isZh ? '取消' : 'Cancel'}</button>
+        {linkError && <span id={linkErrorId} role="status">{linkError}</span>}
+      </form>}
     </div>
     {currentBlock?.id && props.blocks.some(block => block.type === 'column') && <Suspense fallback={null}>
       <ColumnContentControls blocks={props.blocks} blockId={currentBlock.id} isZh={props.isZh}
@@ -1384,19 +1475,6 @@ export function ForestRichTextEditor(input: ForestProps) {
           })
         }} onAddChild={props.onAddContainerChild ? type => addContainerChild(currentBlock.id!, type) : undefined} onReturnToTitle={() => viewRef.current?.focus()} />
     </Suspense>}
-    {palette && <div className="rich-text-color-palette" role="dialog" aria-label={props.isZh ? palette === 'textColor' ? '选择文字颜色' : '选择背景颜色' : palette === 'textColor' ? 'Choose text color' : 'Choose background color'}
-      onKeyDown={event => { if (event.key === 'Escape' && !isImeKeyboardEvent(event)) { event.preventDefault(); event.stopPropagation(); setPalette(null); viewRef.current?.focus() } }}>
-      <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => applyColor(palette)}>{props.isZh ? '恢复默认' : 'Default'}</button>
-      {INLINE_TEXT_COLORS.map((color, index) => <button key={color} type="button" data-palette-color={color}
-        aria-label={(props.isZh ? ['灰色', '棕色', '橙色', '黄色', '绿色', '蓝色', '紫色', '粉色', '红色'] : ['Gray', 'Brown', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple', 'Pink', 'Red'])[index]}
-        aria-pressed={Boolean(view && selectedRichTextColor(view.state, palette) === color)} onMouseDown={event => event.preventDefault()} onClick={() => applyColor(palette, color)}>
-        <span aria-hidden="true" data-palette-swatch={palette}>A</span>{(props.isZh ? ['灰', '棕', '橙', '黄', '绿', '蓝', '紫', '粉', '红'] : ['Gray', 'Brown', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple', 'Pink', 'Red'])[index]}
-      </button>)}
-    </div>}
-    {linkUrl !== null && <form className="rich-text-link-form" onSubmit={event => { event.preventDefault(); saveLink() }}>
-      <input autoFocus aria-label={props.isZh ? '链接地址' : 'Link URL'} value={linkUrl} onChange={event => setLinkUrl(event.target.value)} />
-      <button type="submit">{props.isZh ? '应用' : 'Apply'}</button><button type="button" onClick={() => { setLinkUrl(null); viewRef.current?.focus() }}>{props.isZh ? '取消' : 'Cancel'}</button>
-    </form>}
     <div ref={mount} />
     {mediaHosts.map(host => {
       const index = props.blocks.findIndex(block => block.id === host.id)

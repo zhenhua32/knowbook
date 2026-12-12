@@ -34,8 +34,8 @@ function record(fieldValues: DatabaseRecord['fieldValues']): DatabaseRecord {
     createdAt: '2026-10-01T00:30:00.000Z', updatedAt: '2026-09-30T20:30:00.000Z' }
 }
 
-function renderViews(fields: DatabaseField[], input: DatabaseRecord, locale?: string) {
-  const shared = { fields, records: [input], locale, selectedIds: new Set<string>(), sourceKind: 'custom' as const,
+function renderViews(fields: DatabaseField[], input: DatabaseRecord, locale?: string, sourceKind: 'custom' | 'document-catalog' = 'custom') {
+  const shared = { fields, records: [input], locale, selectedIds: new Set<string>(), sourceKind,
     text: getDatabaseWorkspaceText('zh-CN'), onOpenDocument: () => {}, onOpenRecord: () => {}, onSelect: () => {} }
   const dom = new JSDOM(renderToStaticMarkup(<>
     <DatabaseCardView {...shared} />
@@ -47,6 +47,27 @@ function renderViews(fields: DatabaseField[], input: DatabaseRecord, locale?: st
     tableValues: () => [...dom.window.document.querySelectorAll('tbody tr:not(.dbw-virtual-spacer) td')].slice(1).map(value => value.textContent),
     close: () => dom.window.close() }
 }
+
+test('catalog titles keep hidden paths available without duplicating the visible path column', () => {
+  const title = field(DATABASE_SYSTEM_FIELD_IDS.title, 'text', 'title')
+  const path = field(DATABASE_SYSTEM_FIELD_IDS.path, 'text', 'system')
+  for (const [fields, fullPath, subtitle] of [
+    [[title, path], 'Parent/A record', null],
+    [[title], 'Parent/A record', 'Parent/A record'],
+    [[title], 'A record', null]
+  ] as const) {
+    const view = renderViews([...fields], record({ [path.id]: fullPath }), 'en-US', 'document-catalog')
+    try {
+      const button = view.document.querySelector('.dbw-record-title')!
+      assert.equal(button.getAttribute('title'), fullPath)
+      assert.equal(button.querySelector('strong')?.textContent, 'A record')
+      assert.equal(button.querySelector('small')?.textContent ?? null, subtitle)
+      if (fields.length === 2) assert.equal(view.tableValues()[1], fullPath)
+    } finally {
+      view.close()
+    }
+  }
+})
 
 test('system timestamps display the local calendar day with the explicit application locale at UTC and year boundaries', () => {
   const input = [

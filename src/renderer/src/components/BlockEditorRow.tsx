@@ -12,7 +12,7 @@ import { blockConversionLabels } from '../utils/blockConversionTypes'
 import { BlockRichMediaPreview } from './BlockRichMediaPreview'
 import { CodeBlockLanguageSelector } from './CodeBlockLanguageSelector'
 import { MarkdownTablePreview } from './MarkdownTablePreview'
-import { extractBlockRichMedia } from '../utils/blockRichMedia'
+import { extractBlockMediaSource } from '../utils/blockRichMedia'
 import { serializeDraftBlockRange } from '../utils/draftClipboard'
 import { scheduleTextareaResize as resizeBlockTextarea, focusBlockTextarea } from '../utils/textareaLayout'
 import { isImeKeyboardEvent } from '../utils/imeKeyboard'
@@ -239,7 +239,7 @@ export const BlockEditorRow = memo(function BlockEditorRow(props: BlockEditorRow
   const showAdvancedPreview = !['code', 'math', 'divider', 'table', 'frontmatter', 'database-view', 'synced-block'].includes(block.type) && nodes && hasAdvancedMarkdown(nodes)
   const mediaEligible = !['code', 'math', 'divider', 'table', 'frontmatter', 'database-view', 'synced-block'].includes(block.type)
   const richMedia = useMemo(
-    () => mediaEligible ? extractBlockRichMedia(block.content, props.markdownReferences) : { images: [], links: [] },
+    () => mediaEligible ? extractBlockMediaSource(block.content, props.markdownReferences) : { images: [], links: [], caption: undefined },
     [block.content, mediaEligible, props.markdownReferences]
   )
   const shouldShowRichMediaPreview = mediaEligible && (!showAdvancedPreview || richMedia.images.length > 0)
@@ -252,6 +252,7 @@ export const BlockEditorRow = memo(function BlockEditorRow(props: BlockEditorRow
   const [editingLanguage, setEditingLanguage] = useState(false)
   const [showBlockToolbar, setShowBlockToolbar] = useState(false)
   const [isMediaSourceExpanded, setIsMediaSourceExpanded] = useState(false)
+  const mediaCaption = !isMediaSourceExpanded && !showAdvancedPreview ? richMedia.caption : undefined
   const [isTableSourceExpanded, setIsTableSourceExpanded] = useState(false)
   const InputColumn = block.type === 'table' ? 'details' : 'div'
   const canFormat = !['code', 'math', 'divider', 'table', 'frontmatter', 'html', 'database-view', 'synced-block'].includes(block.type)
@@ -660,24 +661,26 @@ export const BlockEditorRow = memo(function BlockEditorRow(props: BlockEditorRow
                   }}
                   type="button"
                 >
-                  <span className="block-media-source-toggle-icon">
-                    <svg aria-hidden="true" viewBox="0 0 20 20">
-                      <path d="M4 5.5h12M4 10h8M4 14.5h10" />
-                    </svg>
-                  </span>
-                  <span className="block-media-source-toggle-copy">
-                    <strong>{isZh ? '媒体内容' : 'Media content'}</strong>
-                    <small>
-                      {[
-                        richMedia.images.length > 0
-                          ? (isZh ? `${richMedia.images.length} 张图片` : `${richMedia.images.length} image${richMedia.images.length > 1 ? 's' : ''}`)
-                          : null,
-                        richMedia.links.length > 0
-                          ? (isZh ? `${richMedia.links.length} 个链接` : `${richMedia.links.length} link${richMedia.links.length > 1 ? 's' : ''}`)
-                          : null
-                      ].filter(Boolean).join(' · ')}
-                    </small>
-                  </span>
+                  {mediaCaption ? <span className="block-media-caption">{mediaCaption}</span> : <>
+                    <span className="block-media-source-toggle-icon">
+                      <svg aria-hidden="true" viewBox="0 0 20 20">
+                        <path d="M4 5.5h12M4 10h8M4 14.5h10" />
+                      </svg>
+                    </span>
+                    <span className="block-media-source-toggle-copy">
+                      <strong>{isZh ? '媒体内容' : 'Media content'}</strong>
+                      <small>
+                        {[
+                          richMedia.images.length > 0
+                            ? (isZh ? `${richMedia.images.length} 张图片` : `${richMedia.images.length} image${richMedia.images.length > 1 ? 's' : ''}`)
+                            : null,
+                          richMedia.links.length > 0
+                            ? (isZh ? `${richMedia.links.length} 个链接` : `${richMedia.links.length} link${richMedia.links.length > 1 ? 's' : ''}`)
+                            : null
+                        ].filter(Boolean).join(' · ')}
+                      </small>
+                    </span>
+                  </>}
                   <span className="block-media-source-toggle-action">
                     {isMediaSourceExpanded
                       ? (isZh ? '收起源内容' : 'Collapse source')

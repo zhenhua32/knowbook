@@ -210,7 +210,7 @@ for (const language of ['en-US', 'zh-CN'] as const) for (const widthPreference o
       const before = await readStored(page); await installProbe(app)
       const capture = (phase: string) => record(page, app, info, language, widthPreference, before, phase)
       const unfocused = await capture('unfocused-original-single-line-relations')
-      const expected = [seed.owner.children.map(child => ({ ...child, label: 'child', contextSnippet: undefined })),
+      const expected = [seed.owner.children.map(child => ({ ...child, label: language === 'zh-CN' ? '打开子文档' : 'Open child document', contextSnippet: undefined })),
         seed.owner.outgoingLinks, seed.owner.backlinks].map(links => links[0])
       expect(expected.map(link => link.id)).toEqual(kinds.map(kind => seed.ids[kind]))
       expect(expected[2].contextSnippet!.length).toBeLessThanOrEqual(120)

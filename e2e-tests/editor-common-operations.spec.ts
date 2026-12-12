@@ -141,6 +141,8 @@ test.describe('Editor Common Operations Durability @electron', () => {
       const preview = row.locator('.block-rich-media-link')
 
       await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(toggle.locator('.block-media-caption')).toHaveText('See Example.')
+      await expect(toggle.locator('.block-media-caption')).toBeVisible()
       await expect(editor).toHaveCSS('max-height', '0px')
       await expect(preview).toBeVisible()
 
@@ -148,12 +150,14 @@ test.describe('Editor Common Operations Durability @electron', () => {
         await toggle.click()
         await expect(toggle).toHaveAttribute('aria-expanded', 'true')
         await expect(editor).toBeFocused()
+        await expect(toggle.locator('.block-media-caption')).toHaveCount(0)
         await editor.fill(editedSource)
 
         await toggle.click()
         await expect(toggle).toHaveAttribute('aria-expanded', 'false')
         await expect(editor).toHaveCSS('max-height', '0px')
         await expect(editor).not.toBeFocused()
+        await expect(toggle.locator('.block-media-caption')).toHaveText('Updated Example.')
         await expect(action).toHaveText(uiText('Edit source', '编辑源内容'))
         await expect(preview).toBeVisible()
       }

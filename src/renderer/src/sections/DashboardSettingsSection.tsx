@@ -1,5 +1,6 @@
 import type { AppUpdateState, RecentDocument, WebClipBridgeStatus, WorkspaceSummary } from '@shared/contracts'
 import type { UiLanguage, UiText } from '../i18n'
+import { WorkspaceIcon, type WorkspaceIconName } from '../components/WorkspaceIcon'
 import './management-sections.css'
 import { lazy, Suspense, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useAsyncActionFocus } from '../hooks/useAsyncActionFocus'
@@ -206,14 +207,14 @@ export function DashboardSettingsSection({
   const layoutRef = useRef<HTMLElement>(null)
   const previousCategoryRef = useRef(activeCategory)
   const tabRefs = useRef<Partial<Record<SettingsCategory, HTMLButtonElement>>>({})
-  const categories: { id: SettingsCategory; label: string }[] = [
-    { id: 'general', label: isZh ? '通用' : 'General' },
-    { id: 'ai', label: 'AI' },
-    { id: 'sync', label: isZh ? '同步' : 'Sync' },
-    { id: 'storage', label: isZh ? '存储与恢复' : 'Storage & recovery' },
-    { id: 'clipping', label: isZh ? '网页剪藏' : 'Web clipping' },
-    { id: 'updates', label: isZh ? '更新' : 'Updates' },
-    { id: 'appearance', label: isZh ? '外观' : 'Appearance' }
+  const categories: { id: SettingsCategory; label: string; icon: WorkspaceIconName }[] = [
+    { id: 'general', icon: 'controls', label: isZh ? '通用' : 'General' },
+    { id: 'ai', icon: 'sparkles', label: 'AI' },
+    { id: 'sync', icon: 'sync', label: isZh ? '同步' : 'Sync' },
+    { id: 'storage', icon: 'database', label: isZh ? '存储与恢复' : 'Storage & recovery' },
+    { id: 'clipping', icon: 'bookmark', label: isZh ? '网页剪藏' : 'Web clipping' },
+    { id: 'updates', icon: 'update', label: isZh ? '更新' : 'Updates' },
+    { id: 'appearance', icon: 'appearance', label: isZh ? '外观' : 'Appearance' }
   ]
   const selectCategory = (category: SettingsCategory) => {
     if (category === 'sync') setSyncMounted(true)
@@ -324,7 +325,7 @@ export function DashboardSettingsSection({
                   role="tab"
                   tabIndex={activeCategory === category.id ? 0 : -1}
                   type="button"
-                >{category.label}</button>
+                ><WorkspaceIcon name={category.icon} size={17} />{category.label}</button>
               ))}
             </div>
           </nav>

@@ -6,6 +6,7 @@ import type {
   SystemPluginSummary
 } from '@shared/contracts'
 import type { UiText } from '../i18n'
+import { WorkspaceIcon } from '../components/WorkspaceIcon'
 import { AssistantConversation } from '../components/AssistantConversation'
 import '../components/AiAnswerContent.css'
 import { PluginV2TechnicalDetails } from '../components/PluginV2TechnicalDetails'
@@ -356,26 +357,26 @@ export function PluginsSection({
 
       <div className="plugin-overview-grid" aria-label={isZh ? '插件概览' : 'Plugin overview'}>
         <div className="plugin-overview-card">
-          <span>{isZh ? '已安装' : 'Installed'}</span>
+          <span><WorkspaceIcon name="blocks" size={17} />{isZh ? '已安装' : 'Installed'}</span>
           <strong>{inventory.length + systemPlugins.length}</strong>
         </div>
         <div className="plugin-overview-card plugin-overview-running">
-          <span>{isZh ? '正在运行' : 'Active now'}</span>
+          <span><WorkspaceIcon name="check" size={17} />{isZh ? '正在运行' : 'Active now'}</span>
           <strong>{runningCount}</strong>
         </div>
         <div className="plugin-overview-card plugin-overview-ai">
-          <span>{isZh ? 'AI 创建' : 'AI created'}</span>
+          <span><WorkspaceIcon name="sparkles" size={17} />{isZh ? 'AI 创建' : 'AI created'}</span>
           <strong>{aiCreatedCount}</strong>
         </div>
         <div className={`plugin-overview-card ${attentionCount > 0 ? 'plugin-overview-attention' : ''}`}>
-          <span>{isZh ? '需要处理' : 'Needs attention'}</span>
+          <span><WorkspaceIcon name="warning" size={17} />{isZh ? '需要处理' : 'Needs attention'}</span>
           <strong>{attentionCount}</strong>
         </div>
       </div>
 
       <div className="plugin-inventory-toolbar">
         <label className="plugin-search">
-          <span aria-hidden="true">⌕</span>
+          <WorkspaceIcon name="search" size={17} />
           <input aria-label={isZh ? '搜索插件' : 'Search plugins'} onChange={(event) => setQuery(event.target.value)}
             placeholder={isZh ? '搜索所有插件' : 'Search all plugins'} type="search" value={query} />
         </label>
@@ -429,14 +430,14 @@ export function PluginsSection({
                         <div className="plugin-card-title-row">
                           <strong title={item.plugin.name}>{item.plugin.name}</strong>
                           {item.plugin.source === 'dynamic' ? (
-                            <span className="plugin-ai-badge">✦ {isZh ? 'AI 创建' : 'AI created'}</span>
+                            <span className="plugin-ai-badge"><WorkspaceIcon name="sparkles" size={13} /> {isZh ? 'AI 创建' : 'AI created'}</span>
                           ) : null}
                         </div>
                         <p title={item.plugin.description}>{item.plugin.description || (isZh ? '暂无插件说明' : 'No description provided')}</p>
                         <div className="plugin-card-meta">
                           <span>{item.plugin.version}</span>
                           <span>{isZh ? '来源：' : 'Source: '}{sourceLabel(item.plugin.source, isZh)}</span>
-                          <span>{item.plugin.revisionCount} revisions</span>
+                          <span>{isZh ? `${item.plugin.revisionCount} 个版本` : `${item.plugin.revisionCount} ${item.plugin.revisionCount === 1 ? 'revision' : 'revisions'}`}</span>
                         </div>
                       </div>
                       <div className="plugin-card-state">
@@ -472,7 +473,7 @@ export function PluginsSection({
                     <div className="plugin-item-actions">
                       {canCustomize ? (
                         <button className="plugin-ai-action" disabled={busy} onClick={() => openPluginCustomizer(item.plugin)} type="button">
-                          <span aria-hidden="true">✦</span>{isZh ? '通过 AI 继续定制' : 'Customize with AI'}
+                          <WorkspaceIcon name="sparkles" />{isZh ? '通过 AI 继续定制' : 'Customize with AI'}
                         </button>
                       ) : null}
                       {item.plugin.quarantined ? (
@@ -887,7 +888,7 @@ function V2PluginInspector({
       <p className="plugin-inspector-description">{plugin.description || (isZh ? '暂无插件说明。' : 'No description provided.')}</p>
       {canCustomize ? (
         <button className="primary-button plugin-inspector-ai" disabled={busy} onClick={onCustomize} type="button">
-          <span aria-hidden="true">✦</span>{isZh ? '通过 AI 继续定制' : 'Continue with AI'}
+          <WorkspaceIcon name="sparkles" />{isZh ? '通过 AI 继续定制' : 'Continue with AI'}
         </button>
       ) : null}
       <div className="plugin-detail-grid">

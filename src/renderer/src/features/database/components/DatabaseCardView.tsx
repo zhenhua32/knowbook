@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { WorkspaceIcon } from '../../../components/WorkspaceIcon'
 import type { DatabaseField, DatabaseRecord, DatabaseSourceKind } from '@shared/contracts'
 import { DATABASE_SYSTEM_FIELD_IDS } from '@shared/database-workspace'
 import type { DatabaseWorkspaceText } from '../databaseText'
@@ -41,7 +42,7 @@ export function DatabaseCardView({
             <input disabled={readOnly} aria-label={text.selected(1)} checked={selectedIds.has(record.id)} className="dbw-card-checkbox" onChange={(event) => onSelect(record.id, event.target.checked)} type="checkbox" />
           </label>
           <button disabled={readOnly && !(sourceKind === 'document-catalog' && record.documentId)} className="dbw-card-body" onClick={() => sourceKind === 'document-catalog' && record.documentId ? onOpenDocument(record.documentId) : onOpenRecord(record)} type="button">
-            <span aria-hidden="true" className="dbw-card-icon">{sourceKind === 'document-catalog' ? '▤' : '▦'}</span>
+            <span aria-hidden="true" className="dbw-card-icon"><WorkspaceIcon name={sourceKind === 'document-catalog' ? 'document' : 'database'} /></span>
             <strong title={record.title}>{record.title}</strong>
             <small title={String(record.fieldValues[sourceKind === 'document-catalog' ? DATABASE_SYSTEM_FIELD_IDS.path : DATABASE_SYSTEM_FIELD_IDS.document] ?? '')}>{String(record.fieldValues[sourceKind === 'document-catalog' ? DATABASE_SYSTEM_FIELD_IDS.path : DATABASE_SYSTEM_FIELD_IDS.document] ?? '')}</small>
             <dl>

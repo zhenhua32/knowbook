@@ -2,6 +2,7 @@ import { useId, useRef, type ReactNode } from 'react'
 import type { PluginDocumentAction, SemanticSearchResult } from '@shared/contracts'
 import type { UiText } from '../i18n'
 import { isImeKeyboardEvent } from '../utils/imeKeyboard'
+import { WorkspaceIcon } from './WorkspaceIcon'
 import { AiAnswerCard } from './AiAnswerCard'
 import { AiRequestError } from './AiRequestError'
 import { useAuxiliaryFocusVisibility } from '../hooks/useAuxiliaryFocusVisibility'
@@ -109,7 +110,7 @@ export function DocumentsAuxPanel(props: DocumentsAuxPanelProps) {
       {selectionAiContent ?? null}
 
       <div className="preview-section">
-        <p className="panel-label">{ui.webClipLabel}</p>
+        <p className="panel-label"><WorkspaceIcon name="bookmark" />{ui.webClipLabel}</p>
         <div className="ai-panel document-aux-web-clip">
           <label className="document-aux-field-label" htmlFor={webClipUrlId}>{isZh ? '网页链接' : 'Webpage URL'}</label>
           <input
@@ -142,7 +143,7 @@ export function DocumentsAuxPanel(props: DocumentsAuxPanelProps) {
 
         {pluginDocumentActions.length > 0 ? (
           <>
-            <p className="panel-label">{ui.pluginActionsLabel}</p>
+            <p className="panel-label"><WorkspaceIcon name="blocks" />{ui.pluginActionsLabel}</p>
             <div className="plugin-document-actions">
               {pluginDocumentActions.map((action) => {
                 const actionKey = `${action.pluginId}:${action.id}`
@@ -165,7 +166,7 @@ export function DocumentsAuxPanel(props: DocumentsAuxPanelProps) {
         ) : null}
 
         <section className="document-aux-ai-section" aria-label={isZh ? '文档 AI 助手' : 'Document AI assistant'}>
-          <p className="panel-label">{ui.askAiLabel}</p>
+          <p className="panel-label"><WorkspaceIcon name="sparkles" />{ui.askAiLabel}</p>
           <div className="ai-panel document-aux-ai">
             {!aiEnabled || !hasApiKey ? (
               <div className="document-aux-ai-readiness" role="status">

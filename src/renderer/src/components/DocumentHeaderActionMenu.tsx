@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useViewportMenuPosition } from '../hooks/useViewportMenuPosition'
 import { usePopupKeyboard } from '../hooks/usePopupKeyboard'
+import { WorkspaceIcon } from './WorkspaceIcon'
 import { openSaveDocumentTemplate } from '../documentCapture'
 
 type MoveOption = {
@@ -101,27 +102,33 @@ export function DocumentHeaderActionMenu(props: DocumentHeaderActionMenuProps) {
         <div className="context-menu-section">
           <div className="context-menu-group">
             {props.onRename && <button className="context-menu-item" onClick={() => runAndClose(props.onRename!)} type="button">
-              {isZh ? '重命名文档' : 'Rename document'}
+              <WorkspaceIcon name="pen" />{isZh ? '重命名文档' : 'Rename document'}
             </button>}
             <button className="context-menu-item" onClick={() => runAndClose(openSaveDocumentTemplate)} type="button">
-              {isZh ? '保存为模板' : 'Save as template'}
+              <WorkspaceIcon name="bookmark" />{isZh ? '保存为模板' : 'Save as template'}
             </button>
             {props.onOpenHistory && <button className="context-menu-item" onClick={() => runAndClose(props.onOpenHistory!)} type="button">
-              {isZh ? '文档历史' : 'Document history'}
+              <WorkspaceIcon name="restore" />{isZh ? '文档历史' : 'Document history'}
             </button>}
-            {props.onInsertSyncedBlock && <button className="context-menu-item" onClick={() => runAndClose(props.onInsertSyncedBlock!)} type="button">{isZh ? '插入同步块…' : 'Insert synced block…'}</button>}
+            {props.onInsertSyncedBlock && <button className="context-menu-item" onClick={() => runAndClose(props.onInsertSyncedBlock!)} type="button">
+              <WorkspaceIcon name="sync" />{isZh ? '插入同步块…' : 'Insert synced block…'}
+            </button>}
+          </div>
+          <div className="context-menu-group">
             {onEditMarkdownSource && <button className="context-menu-item" onClick={() => runAndClose(onEditMarkdownSource)} type="button">
-              {isZh ? '编辑 Markdown 源码' : 'Edit Markdown source'}
+              <WorkspaceIcon name="code" />{isZh ? '编辑 Markdown 源码' : 'Edit Markdown source'}
             </button>}
             <button className="context-menu-item" onClick={() => runAndClose(onCopyMarkdown)} type="button">
-              {ui.copyMarkdown}
+              <WorkspaceIcon name="copy" />{ui.copyMarkdown}
             </button>
             <button className="context-menu-item" onClick={() => runAndClose(onSaveMarkdown)} type="button">
-              {ui.saveMarkdown}
+              <WorkspaceIcon name="download" />{ui.saveMarkdown}
             </button>
             {onCheckLinks && <button className="context-menu-item" onClick={() => runAndClose(onCheckLinks)} type="button">
-              {isZh ? '检查链接' : 'Check links'}
+              <WorkspaceIcon name="link" />{isZh ? '检查链接' : 'Check links'}
             </button>}
+          </div>
+          <div className="context-menu-group">
             <button
               className="context-menu-item"
               disabled={!canUndo}
@@ -129,7 +136,7 @@ export function DocumentHeaderActionMenu(props: DocumentHeaderActionMenuProps) {
               title={isZh ? '撤销 (Ctrl+Z)' : 'Undo (Ctrl+Z)'}
               type="button"
             >
-              {isZh ? '撤销' : 'Undo'}
+              <WorkspaceIcon name="undo" />{isZh ? '撤销' : 'Undo'}
             </button>
             <button
               className="context-menu-item"
@@ -138,13 +145,13 @@ export function DocumentHeaderActionMenu(props: DocumentHeaderActionMenuProps) {
               title={isZh ? '重做 (Ctrl+Y)' : 'Redo (Ctrl+Y)'}
               type="button"
             >
-              {isZh ? '重做' : 'Redo'}
+              <WorkspaceIcon name="redo" />{isZh ? '重做' : 'Redo'}
             </button>
             <button className="context-menu-item" onClick={() => runAndClose(onToggleAuxPanel)} type="button">
-              {auxLabel}
+              <WorkspaceIcon name="panel" />{auxLabel}
             </button>
             <button className="context-menu-item" onClick={() => runAndClose(onToggleWideMode)} type="button">
-              {wideModeLabel}
+              <WorkspaceIcon name="wide" />{wideModeLabel}
             </button>
           </div>
         </div>
@@ -189,7 +196,7 @@ export function DocumentHeaderActionMenu(props: DocumentHeaderActionMenuProps) {
             onClick={() => runAndClose(onDelete)}
             type="button"
           >
-            {ui.common.delete}
+            <WorkspaceIcon name="trash" />{ui.common.delete}
           </button>
         </div>
       </div>

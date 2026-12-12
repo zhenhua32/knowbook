@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom'
 import { useDocumentViewport } from '../src/renderer/src/hooks/useDocumentViewport'
 
 type Viewport = ReturnType<typeof useDocumentViewport>
-type Model = { documentId: string; reading: boolean; prefix: number; owner: number }
+type Model = { documentId: string; reading: boolean; prefix: number; owner: number; rowHeight?: number }
 type ViewportFixture = {
   viewport: () => Viewport
   scroll: () => HTMLElement
@@ -81,7 +81,7 @@ async function withViewport(run: (fixture: ViewportFixture) => Promise<void>) {
     element.getBoundingClientRect = () => rect(300 + model.prefix - scroll().scrollTop, 2200)
   }
   const attachRow = (index: number, element: HTMLElement | null) => {
-    if (element) element.getBoundingClientRect = () => rect(300 + index * 200 + model.prefix - scroll().scrollTop, 180)
+    if (element) element.getBoundingClientRect = () => rect(300 + index * 200 + model.prefix - scroll().scrollTop, model.rowHeight ?? 180)
   }
   function Harness() {
     current = useDocumentViewport({ documentId: model.documentId, reading: model.reading,
@@ -184,6 +184,19 @@ test('the ordinary explicit mode-switch bookmark still keeps the same paragraph 
     await render({ reading: false, prefix: 120 })
     assert.equal(scroll().scrollTop, 620)
     assert.equal(row(2).getBoundingClientRect().top, visibleParagraphTop)
+  })
+})
+
+test('mode changes anchor the target paragraph when less than one pixel of its predecessor is visible', async () => {
+  await withViewport(async ({ viewport, row, render, setScroll }) => {
+    await render({ rowHeight: 200 })
+    // The sticky header ends at 196px and the document leaves 12px below it.
+    await setScroll(491.75)
+    assert.equal(row(1).getBoundingClientRect().bottom, 208.25)
+    const targetTop = row(2).getBoundingClientRect().top
+    viewport().capturePosition()
+    await render({ reading: false, prefix: 80, rowHeight: 180 })
+    assert.equal(row(2).getBoundingClientRect().top, targetTop)
   })
 })
 

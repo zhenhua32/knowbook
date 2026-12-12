@@ -1,3 +1,62 @@
+.document-aux-sidebar .panel-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--kb-text-soft);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.document-aux-sidebar .panel-label svg { color: var(--kb-accent-strong); flex: none; }
+.document-aux-sidebar .document-aux-relation-grid { gap: 10px; }
+.document-aux-sidebar .relation-panel { padding: 10px 12px; border-radius: 10px; }
+.document-aux-sidebar .relation-list { margin-top: 5px; gap: 4px; }
+.document-aux-sidebar .relation-chip {
+  padding: 8px 10px;
+  margin-inline: -4px;
+  max-width: none;
+  gap: 2px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--kb-bg);
+  font-size: 12px;
+  line-height: 18px;
+}
+.document-aux-sidebar .relation-chip strong { font-size: 14px; line-height: 21px; }
+.document-aux-sidebar .relation-chip small { overflow-wrap: anywhere; font-size: 12px; }
+.document-aux-sidebar .relation-chip .relation-chip-context {
+  margin-top: 3px;
+  border-color: var(--kb-line-strong);
+  color: var(--kb-text-soft);
+  font-size: 12px;
+  font-style: normal;
+}
+.document-aux-sidebar .relation-chip:is(:hover, :focus-visible) { background: var(--kb-accent-soft); }
+.document-aux-sidebar .relation-chip:is(:hover, :focus-visible) strong { color: var(--kb-accent-strong); }
+.document-aux-sidebar .relation-chip:focus-visible { outline: 2px solid var(--kb-accent); }
+.document-aux-sidebar .relation-panel-empty .empty-text { color: var(--kb-text-muted); font-size: 12px; }
+
+.document-aux-sidebar-content > .preview-section > .panel-label:not(:first-child),
+.document-aux-sidebar .document-aux-ai-section {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--kb-line);
+}
+.document-aux-sidebar .mini-hint { margin: 0; font-size: 12px; line-height: 1.6; }
+.document-aux-sidebar .document-aux-web-clip { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.document-aux-web-clip :is(.document-aux-field-label, .mini-hint) { grid-column: 1 / -1; }
+.document-aux-sidebar .document-aux-web-clip .editor-input { min-width: 0; width: 100%; height: 36px; font-size: 13px; }
+.document-aux-sidebar :is(.document-aux-web-clip, .plugin-document-actions) button { min-height: 36px; padding: 6px 10px; font-size: 13px; }
+.document-aux-sidebar-content > .preview-section { container: document-aux-tools / inline-size; }
+@container document-aux-tools (max-width: 260px) {
+  .document-aux-sidebar .document-aux-web-clip { grid-template-columns: minmax(0, 1fr); }
+  .document-aux-web-clip button { width: 100%; }
+}
+.document-aux-sidebar .plugin-action-button { white-space: normal; overflow-wrap: anywhere; }
+.document-aux-sidebar .plugin-document-actions { margin-block: 9px; gap: 6px; }
+
 .document-aux-ai-section {
   min-width: 0;
   margin-top: 20px;

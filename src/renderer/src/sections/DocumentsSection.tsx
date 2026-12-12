@@ -18,6 +18,7 @@ import { FloatingSlashCommandPanel } from '../components/FloatingSlashCommandPan
 import { LinkSuggestionPanel } from '../components/LinkSuggestionPanel'
 import { BlockReadingRow } from '../components/BlockReadingRow'
 import { DocumentNavigationBar } from '../components/DocumentNavigationBar'
+import { WorkspaceIcon } from '../components/WorkspaceIcon'
 import { useDocumentViewport } from '../hooks/useDocumentViewport'
 import { matchingOpeningTitleIndex } from '../utils/documentReadingTitle'
 import { openShortcutHelp } from '../openShortcutHelp'
@@ -345,6 +346,7 @@ export function DocumentsSection({
       >
         <div className="document-sticky-header" ref={viewport.headerRef}>
           <DocumentPreviewHeader {...previewHeaderProps}
+            openingTitlePath={!isReadingMode && showReadingMetadata && openingTitleIndex !== null ? summaryCardProps?.path : undefined}
             onRename={previewHeaderProps.onRename ? opener => {
               const restore = viewport.captureLayoutPosition()
               previewHeaderProps.onRename?.(opener, restore)
@@ -357,19 +359,23 @@ export function DocumentsSection({
             onToggleReading={() => {
               viewport.capturePosition()
               onToggleReadingMode()
-            }} /> : null}
-          {documentReady && !isReadingMode && richEditorProps ? <div className="document-editor-mode" role="group" aria-label={previewHeaderProps.isZh ? '编辑模式' : 'Editing mode'}>
-            {(['rich', 'markdown'] as const).map(mode => <button key={mode} type="button" aria-pressed={editorMode === mode} onClick={() => {
-              const sequence = ++modeTransition.current
-              if (canonicalInlineInputLocked()) return
-              const documentId = selectedDocument?.id
-              void flushCanonicalInlinePendingChanges().then(ready => {
-                if (!ready || canonicalInlineInputLocked() || sequence !== modeTransition.current || documentId !== currentDocument.current) return
-                richEditorProps.checkpoint(); blockEditorRowSharedProps?.clearBlockSelection?.(); setEditorMode(mode)
-                try { localStorage.setItem(editorModeKey, mode) } catch { /* The current session still changes mode. */ }
-              })
-            }}>{mode === 'rich' ? (previewHeaderProps.isZh ? '富文本' : 'Rich text') : 'Markdown'}</button>)}
-          </div> : null}
+            }}>
+            {!isReadingMode && richEditorProps ? <div className="document-editor-mode" role="group" aria-label={previewHeaderProps.isZh ? '编辑模式' : 'Editing mode'}>
+              {(['rich', 'markdown'] as const).map(mode => <button key={mode} type="button" aria-pressed={editorMode === mode} onClick={() => {
+                const sequence = ++modeTransition.current
+                if (canonicalInlineInputLocked()) return
+                const documentId = selectedDocument?.id
+                void flushCanonicalInlinePendingChanges().then(ready => {
+                  if (!ready || canonicalInlineInputLocked() || sequence !== modeTransition.current || documentId !== currentDocument.current) return
+                  richEditorProps.checkpoint(); blockEditorRowSharedProps?.clearBlockSelection?.(); setEditorMode(mode)
+                  try { localStorage.setItem(editorModeKey, mode) } catch { /* The current session still changes mode. */ }
+                })
+              }}>
+                <WorkspaceIcon name={mode} />
+                {mode === 'rich' ? (previewHeaderProps.isZh ? '富文本' : 'Rich text') : 'Markdown'}
+              </button>)}
+            </div> : null}
+          </DocumentNavigationBar> : null}
         </div>
 
         {selectedDocument && documentReady ? (
@@ -387,7 +393,7 @@ export function DocumentsSection({
                <div className="block-editor-list" onKeyDown={onEditorKeyDown}>
                 {!isReadingMode && editorMode === 'markdown' && selectionToolbarProps ? <BlockSelectionToolbar {...selectionToolbarProps} /> : null}
                 {!isReadingMode && editorMode === 'rich' && richEditorProps ? <Suspense fallback={<p role="status">{previewHeaderProps.isZh ? '正在加载编辑器…' : 'Loading editor…'}</p>}>
-                  <DocumentRichTextEditor key={selectedDocument.id} {...richEditorProps} documentId={selectedDocument.id}
+                  <DocumentRichTextEditor key={selectedDocument.id} {...richEditorProps} documentId={selectedDocument.id} formatBarRef={viewport.formatBarRef}
                     references={blockEditorRowSharedProps?.markdownReferences} isZh={previewHeaderProps.isZh}
                     onRevealBlock={onRevealBlock} visibleIndices={visibleEditorRows.map(row => row.index)} />
                 </Suspense> : blockEditorRowSharedProps
@@ -400,19 +406,22 @@ export function DocumentsSection({
                   : null}
                 {blockEditorRowSharedProps?.markdownDocument?.footnotes.length ? <MarkdownNodes nodes={blockEditorRowSharedProps.markdownDocument.footnotes}
                   onReference={(label) => { void blockEditorRowSharedProps.navigateInlineReferenceAtCursor(`[[${label}]]`, 2) }} /> : null}
-                {!isReadingMode && editorMode === 'markdown' ? <button className="secondary-button add-block-button" onClick={onAddBlock} type="button">
-                  <span aria-hidden="true">＋</span>
-                  {addBlockLabel}
-                </button> : null}
-                {!isReadingMode && editorMode === 'markdown' && onInsertDatabaseView ? <button className="secondary-button add-block-button"
-                  onClick={onInsertDatabaseView} type="button">{previewHeaderProps.isZh ? '插入数据库视图' : 'Insert database view'}</button> : null}
+                {!isReadingMode && editorMode === 'markdown' ? <div className="document-insert-actions">
+                  <button className="secondary-button add-block-button" onClick={onAddBlock} type="button">
+                    <span aria-hidden="true">＋</span>{addBlockLabel}
+                  </button>
+                  {onInsertDatabaseView ? <button className="secondary-button add-block-button" onClick={onInsertDatabaseView} type="button">
+                    <WorkspaceIcon name="table" />{previewHeaderProps.isZh ? '插入数据库视图' : 'Insert database view'}
+                  </button> : null}
+                </div> : null}
                 {isReadingMode ? null : linkSuggestionPanelProps ? (
                   <LinkSuggestionPanel {...linkSuggestionPanelProps} />
                 ) : (
                   <div className="document-editor-help">
-                    <span>{editorMode === 'rich' && richEditorProps
-                      ? (previewHeaderProps.isZh ? '输入 / 插入内容 · Ctrl/Cmd+K 添加链接' : 'Type / to insert · Ctrl/Cmd+K to add a link')
-                      : (previewHeaderProps.isZh ? '输入 / 插入内容 · [[ 链接文档' : 'Type / to insert · [[ to link a document')}</span>
+                    <span><kbd>/</kbd> {previewHeaderProps.isZh ? '插入内容' : 'Insert content'}</span>
+                    {editorMode === 'rich' && richEditorProps
+                      ? <span><kbd>Ctrl/Cmd + K</kbd> {previewHeaderProps.isZh ? '添加链接' : 'Add link'}</span>
+                      : <span><kbd>[[</kbd> {previewHeaderProps.isZh ? '链接文档' : 'Link document'}</span>}
                     <button type="button" className="document-editor-help-button" aria-keyshortcuts="F1"
                       onClick={() => { void openShortcutHelp() }}>
                       {previewHeaderProps.isZh ? '快捷键帮助' : 'Keyboard shortcuts'} <kbd>F1</kbd>

@@ -82,12 +82,11 @@
   box-shadow: none;
 }
 
-.plugin-overview-card::before {
-  content: none;
-}
-
 .plugin-overview-card > span {
-  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   color: var(--kb-text-muted);
   font-weight: 650;
 }
@@ -105,9 +104,9 @@
   white-space: nowrap;
 }
 
-.plugin-overview-running::before { background: #35a477; }
-.plugin-overview-ai::before { background: #7568e8; }
-.plugin-overview-attention::before { background: #df6b76; }
+.plugin-overview-card svg { flex: none; color: var(--kb-accent-strong); }
+.plugin-overview-running svg { color: var(--kb-success); }
+.plugin-overview-attention :is(svg, strong) { color: var(--kb-danger); }
 
 .plugin-management-layout {
   display: grid;
@@ -175,7 +174,7 @@
   padding: 0 11px;
   border: 1px solid var(--kb-line);
   border-radius: 10px;
-  background: #f8f9fb;
+  background: var(--kb-canvas);
   color: var(--kb-text-muted);
 }
 
@@ -327,6 +326,9 @@
 }
 
 .plugin-ai-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: 0 0 auto;
   padding: 2px 6px;
   border-radius: 5px;
@@ -350,7 +352,7 @@
   flex-wrap: wrap;
   gap: 5px;
   margin-top: 5px;
-  color: #9299a9;
+  color: var(--kb-text-muted);
 }
 
 .plugin-card-meta > span {

@@ -1,4 +1,5 @@
 import { markdownEngine, markdownTokenTree, normalizeMarkdownExternalUrl, type MarkdownEnvironment, type MarkdownNode } from '@shared/markdownEngine'
+import { markdownInlineText } from '@shared/markdownHeadingText'
 import { parseLocalMarkdownUrl } from '@shared/markdownLinks'
 import { SYNCED_CANONICAL_BLOCK_ADDRESS_PREFIX } from '@shared/synced-canonical-block-address'
 export type BlockRichMediaImage = {
@@ -23,6 +24,21 @@ export function isBlockNavigationUrl(url: string): boolean {
 }
 
 export function extractBlockRichMedia(content: string, references?: MarkdownEnvironment['references'], includeLocalLinks = false): BlockRichMedia {
+  return parseBlockMedia(content, references, includeLocalLinks).media
+}
+
+export function extractBlockMediaSource(content: string, references?: MarkdownEnvironment['references']) {
+  const { media, nodes, tokens } = parseBlockMedia(content, references, false)
+  // Only standalone links and images can be represented by their cards alone.
+  // Reuse the parsed tokens so a collapsed source keeps the surrounding prose.
+  const caption = (media.images.length || media.links.length) && hasMediaProse(nodes)
+    ? tokens.filter(token => token.type === 'inline')
+      .map(token => markdownInlineText(token.children ?? [])).join('\n').trim()
+    : undefined
+  return { ...media, caption }
+}
+
+function parseBlockMedia(content: string, references: MarkdownEnvironment['references'], includeLocalLinks: boolean) {
   const images: BlockRichMediaImage[] = []
   const links: BlockRichMediaLink[] = []
   const imageUrls = new Set<string>()
@@ -48,8 +64,18 @@ export function extractBlockRichMedia(content: string, references?: MarkdownEnvi
       } else if (children.length) visit(children)
     }
   }
-  visit(markdownTokenTree(markdownEngine.parse(content, { references: { ...references } })))
-  return { images, links: links.filter((link) => !imageUrls.has(link.url)) }
+  const tokens = markdownEngine.parse(content, { references: { ...references } })
+  const nodes = markdownTokenTree(tokens)
+  visit(nodes)
+  const media: BlockRichMedia = { images, links: links.filter((link) => !imageUrls.has(link.url)) }
+  return { media, tokens, nodes }
+}
+
+function hasMediaProse(nodes: MarkdownNode[]): boolean {
+  return nodes.some(({ token, children }) => {
+    if (token.type === 'image' || token.type === 'link_open' || token.type === 'footnote_block_open') return false
+    return children.length ? hasMediaProse(children) : Boolean(token.content.trim())
+  })
 }
 
 export function toBlockRichMediaPreviewUrl(url: string): string {

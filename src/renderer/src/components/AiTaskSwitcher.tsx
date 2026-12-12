@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
+import { WorkspaceIcon } from './WorkspaceIcon'
 
 export function AiTaskSwitcher({ isZh, documentContent, extensionContent }: {
   isZh: boolean
@@ -23,6 +24,7 @@ export function AiTaskSwitcher({ isZh, documentContent, extensionContent }: {
       {tasks.map((value, index) => <button key={value} type="button" role="tab" id={`${id}-${value}-tab`}
         ref={button => { buttons.current[index] = button }} aria-selected={task === value} aria-controls={`${id}-${value}-panel`}
         tabIndex={task === value ? 0 : -1} onClick={() => setTask(value)}>
+        <WorkspaceIcon name={value === 'document' ? 'document' : 'blocks'} />
         {value === 'document' ? (isZh ? '文档智能助手' : 'Document AI assistant') : (isZh ? '应用扩展助手' : 'App extension assistant')}
       </button>)}
     </div>

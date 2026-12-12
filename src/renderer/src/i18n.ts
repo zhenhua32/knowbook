@@ -406,7 +406,7 @@ function createUiText(language: UiLanguage) {
     relationBacklinksTitle: zh ? '反向链接' : 'Backlinks',
     relationBacklinksEmpty: zh ? '还没有反向链接。' : 'No backlinks yet',
     webClipLabel: zh ? '网页剪藏' : 'Web clip',
-    webClipPlaceholder: zh ? '粘贴网页 URL，例如 https://example.com/article' : 'Paste a webpage URL, for example https://example.com/article',
+    webClipPlaceholder: zh ? '粘贴网页链接' : 'Paste a URL',
     clipWebPage: zh ? '剪藏网页' : 'Clip webpage',
     clippingWebPage: zh ? '剪藏中...' : 'Clipping...',
     webClipHint: zh ? '会把目标网页提取为当前文档下的新子文档，并自动记录来源字段。' : 'This creates a new child document under the current note and stores source metadata automatically.',

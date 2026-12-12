@@ -10,10 +10,19 @@ import { trapFocusWithinDialog } from '../utils/dialogFocus'
 import { getErrorMessage } from '../utils/errorMessage'
 import { RecoveryState } from './RecoveryState'
 import { SearchMatchText } from './SearchMatchText'
+import { WorkspaceIcon } from './WorkspaceIcon'
 import { searchResultDocumentLink } from '../utils/searchResultLink'
 import './global-search.css'
 
 type PaletteItem = { id: string; result: GlobalSearchResult } | { id: string; command: PaletteCommand }
+
+function documentLocation(result: GlobalSearchResult, zh: boolean) {
+  const { documentPath, documentTitle } = result
+  if (documentPath === documentTitle) return zh ? '我的文档' : 'My documents'
+  return documentPath.endsWith('/' + documentTitle)
+    ? documentPath.slice(0, -documentTitle.length - 1)
+    : documentPath
+}
 type ResultActionFocus = {
   dialog: HTMLDialogElement; origin: HTMLElement; sequence: number; query: string
   ready: boolean; disabledBlur: boolean; cleanup: () => void
@@ -215,13 +224,15 @@ export default function GlobalSearchPalette({ documents, shell, workspace }: {
       <button type="button" className="palette-mode" aria-pressed={commandsOnly} onClick={() => { updateQuery(commandsOnly ? '' : '>'); input.current?.focus() }}>
         {zh ? '命令' : 'Commands'} <kbd>&gt;</kbd></button></div>
     <div className="global-search-header">
+      <WorkspaceIcon name="search" size={19} />
       <input ref={input} className="global-search-input" role="combobox" aria-label={zh ? '搜索文档或命令' : 'Search documents or commands'}
         aria-controls={listId} aria-expanded="true" aria-autocomplete="list" aria-activedescendant={selectedIndex >= 0 ? `${listId}-${selectedIndex}` : undefined}
         aria-describedby={hintId} autoComplete="off" spellCheck={false}
         placeholder={commandsOnly ? (zh ? '输入命令名称…' : 'Type a command…') : (zh ? '搜索所有文档，或输入 > 查找命令…' : 'Search all documents, or type > for commands…')}
         value={query} onChange={(event) => updateQuery(event.target.value)}
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onBlur={() => { composing.current = false }} />
-      <button aria-label={zh ? '关闭搜索' : 'Close search'} className="secondary-button" onClick={documents.closeGlobalSearch} type="button">✕</button>
+      <button aria-label={zh ? '关闭搜索' : 'Close search'} title={zh ? '关闭搜索 (Esc)' : 'Close search (Esc)'}
+        className="palette-close" onClick={documents.closeGlobalSearch} type="button"><WorkspaceIcon name="close" /></button>
     </div>
     <div className="global-search-results" tabIndex={-1}>
       {!commandsOnly && documents.globalSearchLoading && <p className="mini-hint" role="status">{shell.ui.globalSearchLoading}</p>}
@@ -239,12 +250,15 @@ export default function GlobalSearchPalette({ documents, shell, workspace }: {
             className={`${'result' in item ? 'global-search-result' : 'palette-command'} palette-option`}
             onMouseMove={() => { if (!executing.current) select(item.id) }} onClick={() => { select(item.id); execute(item) }}>
             {'result' in item ? <>
-              <div className="global-search-result-header"><span className="global-search-doc-path" title={item.result.documentPath}><SearchMatchText text={item.result.documentPath} query={query} /></span>
+              <span className="palette-item-icon"><WorkspaceIcon name="document" size={18} /></span>
+              <div className="global-search-result-header">
+                <strong className="global-search-doc-title"><SearchMatchText text={item.result.documentTitle} query={query} /></strong>
                 <span className={`global-search-match-badge global-search-match-${item.result.matchType === 'title' ? 'title' : 'block'}`}>
                   {item.result.matchType === 'title' ? (zh ? '文档' : 'Document') : shell.ui.blockTypeBadges[item.result.blockType ?? ''] ?? shell.ui.blockMatchFallback}</span></div>
-              <strong className="global-search-doc-title"><SearchMatchText text={item.result.documentTitle} query={query} /></strong>
+              <span className="global-search-doc-path" title={item.result.documentPath}><SearchMatchText text={documentLocation(item.result, zh)} query={query} /></span>
               {item.result.snippet && <p className="global-search-snippet" title={item.result.snippet}><SearchMatchText text={item.result.snippet} query={query} /></p>}
-            </> : <><div className="palette-command-heading"><strong>{item.command.title}</strong>{item.command.shortcut && <kbd>{item.command.shortcut}</kbd>}</div>
+            </> : <><span className="palette-item-icon"><WorkspaceIcon name="code" size={18} /></span>
+              <div className="palette-command-heading"><strong>{item.command.title}</strong>{item.command.shortcut && <kbd>{item.command.shortcut}</kbd>}</div>
               <span className="global-search-snippet">{item.command.disabledReason || item.command.description}</span></>}
           </button>
         </div>)}
@@ -252,24 +266,28 @@ export default function GlobalSearchPalette({ documents, shell, workspace }: {
     </div>
     {selected && 'result' in selected && <div className="palette-result-actions" role="group" aria-label={zh ? '所选搜索结果操作' : 'Selected result actions'}>
       <span className="palette-action-target" title={selected.result.documentPath}>{selected.result.documentPath}</span>
-      <div><button type="button" className="primary-button" disabled={Boolean(busy)} onClick={() => execute(selected)}>{primaryLabel}</button>
+      <div><button type="button" className="primary-button" disabled={Boolean(busy)} onClick={() => execute(selected)}>{primaryLabel}<WorkspaceIcon name="arrow" /></button>
         {selectedResult?.blockId && <button type="button" className="secondary-button" disabled={Boolean(busy)} onClick={() => execute(selected, true)}>{zh ? '打开文档' : 'Open document'}</button>}
         {/* Keep Copy focused while its synchronous execution lock rejects repeat activation. */}
         <button type="button" className="secondary-button" disabled={busy === 'open'} aria-disabled={Boolean(busy)} aria-busy={busy === 'copy'}
-          onClick={() => { void runResultAction(selected, 'copy') }}>{zh ? '复制文档链接' : 'Copy document link'}</button></div>
+          onClick={() => { void runResultAction(selected, 'copy') }}><WorkspaceIcon name="link" />{zh ? '复制文档链接' : 'Copy document link'}</button></div>
     </div>}
     {(busy || (feedback && feedback.itemId === selected?.id)) && <p className="palette-action-feedback" role={feedback?.error && !busy ? 'alert' : 'status'}>
       {busy ? busy === 'open' ? (zh ? '正在打开…' : 'Opening…') : (zh ? '正在复制…' : 'Copying…') : feedback?.message}</p>}
     {!commandsOnly && <div className="palette-footer">
-      <span>{zh ? '快速搜索显示部分匹配，完整搜索可查看全部结果并筛选。' : 'Quick search shows a selection of matches. Full search includes all results and filters.'}</span>
+      <span>{zh ? '这里只显示部分匹配。完整搜索支持筛选。' : 'Showing a selection of matches. Filter in full search.'}</span>
       <button type="button" className="secondary-button" disabled={!shell.workspaceReady || Boolean(busy)} onClick={() => {
         documents.closeGlobalSearch()
         shell.openWorkspaceSearch(query)
-      }}>{zh ? '查看全部结果' : 'View all results'}</button>
+      }}>{zh ? '查看全部结果' : 'View all results'}<WorkspaceIcon name="arrow" size={14} /></button>
     </div>}
-    <footer id={hintId} className="palette-footer"><span>{selectedResult?.blockId
-      ? (zh ? '↑↓ 选择 · Enter 定位 · Ctrl/⌘ Enter 打开文档 · Esc 关闭' : '↑↓ Choose · Enter Go to block · Ctrl/⌘ Enter Open document · Esc Close')
-      : (zh ? '↑↓ 选择 · Enter 执行 · Esc 关闭' : '↑↓ Choose · Enter Run · Esc Close')}</span>
+    <footer id={hintId} className="palette-footer">
+      <span className="palette-shortcuts">
+        <span><kbd>↑↓</kbd> {zh ? '选择' : 'Choose'}</span>
+        <span><kbd>Enter</kbd> {selectedResult?.blockId ? (zh ? '定位' : 'Go to block') : (zh ? '执行' : 'Run')}</span>
+        {selectedResult?.blockId && <span><kbd>Ctrl/⌘ Enter</kbd> {zh ? '打开文档' : 'Open document'}</span>}
+        <span><kbd>Esc</kbd> {zh ? '关闭' : 'Close'}</span>
+      </span>
       <span role="status" aria-live="polite">{zh ? `${results.length} 个结果 · ${commands.length} 个命令`
         : `${results.length} result${results.length === 1 ? '' : 's'} · ${commands.length} command${commands.length === 1 ? '' : 's'}`}</span></footer>
   </dialog>, document.body)

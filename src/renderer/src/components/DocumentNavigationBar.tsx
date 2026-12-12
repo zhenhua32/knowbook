@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, type ComponentProps } from 'react'
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { DocumentOutlinePanel } from './DocumentOutlinePanel'
 import { BlockSearchPanel } from './BlockSearchPanel'
+import { WorkspaceIcon } from './WorkspaceIcon'
 import { isImeKeyboardEvent } from '../utils/imeKeyboard'
 
 function isVisible(element: HTMLElement): boolean {
@@ -9,7 +10,8 @@ function isVisible(element: HTMLElement): boolean {
   return style?.display !== 'none' && style?.visibility !== 'hidden' && style?.visibility !== 'collapse'
 }
 
-export function DocumentNavigationBar({ outline, search, activeIndex, progress, reading, isZh, onToggleReading, onOpenSearch }: {
+export function DocumentNavigationBar({ outline, search, activeIndex, progress, reading, isZh, onToggleReading, onOpenSearch, children }: {
+  children?: ReactNode
   outline: ComponentProps<typeof DocumentOutlinePanel> | null
   search: ComponentProps<typeof BlockSearchPanel>
   activeIndex: number | null
@@ -54,7 +56,7 @@ export function DocumentNavigationBar({ outline, search, activeIndex, progress, 
         <button className="document-navigation-button" type="button" ref={outlineButtonRef}
           disabled={!outline?.items.length} aria-expanded={outlineOpen} aria-controls="document-outline-popover"
           onClick={() => setOutlineOpen(!outlineOpen)}>
-          <span aria-hidden="true">☷</span> {isZh ? '大纲' : 'Outline'}
+          <WorkspaceIcon name="outline" /> {isZh ? '大纲' : 'Outline'}
           {outline?.items.length ? <small>{outline.items.length}</small> : null}
         </button>
         {outlineOpen && outline ? <div id="document-outline-popover" className="document-outline-popover">
@@ -83,15 +85,23 @@ export function DocumentNavigationBar({ outline, search, activeIndex, progress, 
         if (!modalOpen) input.focus({ preventScroll: true })
       }}
         aria-expanded={search.isOpen} aria-controls={searchPanelId}
-        title={isZh ? '文内查找 (Ctrl/Cmd+F)' : 'Find in document (Ctrl/Cmd+F)'}>{isZh ? '查找' : 'Find'}</button>
+        title={isZh ? '文内查找 (Ctrl/Cmd+F)' : 'Find in document (Ctrl/Cmd+F)'}>
+        <WorkspaceIcon name="search" />{isZh ? '查找' : 'Find'}
+      </button>
       <button className="document-navigation-button document-view-toggle" type="button" aria-pressed={reading}
-        onClick={onToggleReading}>{reading ? (isZh ? '编辑' : 'Edit') : (isZh ? '阅读' : 'Read')}</button>
+        onClick={onToggleReading}>
+        <WorkspaceIcon name={reading ? 'pen' : 'book'} />
+        {reading ? (isZh ? '编辑' : 'Edit') : (isZh ? '阅读' : 'Read')}
+      </button>
+      {children}
     </div>
     {focusedHeading ? <div className="document-section-focus" role="status">
       <span>{isZh ? '只看本章：' : 'Focused section: '}{focusedHeading.title || (isZh ? '未命名章节' : 'Untitled section')}</span>
       <button type="button" onClick={outline?.onExitFocus}>{isZh ? '显示全文' : 'Show full document'}</button>
     </div> : null}
-    <div className="document-progress-track" aria-hidden="true"><span style={{ width: `${progress}%` }} /></div>
+    <div className="document-progress-track" aria-hidden="true" data-complete={progress === 100}>
+      <span style={{ width: `${progress}%` }} />
+    </div>
     <BlockSearchPanel {...search} id={searchPanelId} returnFocusRef={findButtonRef} />
   </div>
 }

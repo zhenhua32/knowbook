@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { extractBlockRichMedia, toBlockRichMediaPreviewUrl } from '../src/renderer/src/utils/blockRichMedia.ts'
+import { extractBlockMediaSource, extractBlockRichMedia, toBlockRichMediaPreviewUrl } from '../src/renderer/src/utils/blockRichMedia.ts'
 
 test('extractBlockRichMedia collects markdown images, markdown links, and plain urls', () => {
   const media = extractBlockRichMedia([
@@ -33,6 +33,15 @@ test('extractBlockRichMedia ignores unsupported protocols and de-duplicates repe
     { label: 'Repeat', url: 'https://example.com/a' },
     { label: 'Local', url: 'file:///tmp/local.txt' }
   ])
+})
+
+test('media captions preserve surrounding prose and omit link-only, image-only and repeated URL labels', () => {
+  const media = extractBlockMediaSource('先读 **重点**，再看 [原文](https://example.com)。')
+  assert.equal(media.caption, '先读 重点，再看 原文。')
+  assert.equal(extractBlockMediaSource('[原文](https://example.com)').caption, undefined)
+  assert.equal(extractBlockMediaSource('![预览](https://example.com/cover.png)').caption, undefined)
+  assert.equal(extractBlockMediaSource('https://example.com').caption, undefined)
+  assert.equal(extractBlockMediaSource('图中 ![测试](https://example.com/test.png) 有说明。').caption, '图中 测试 有说明。')
 })
 
 test('toBlockRichMediaPreviewUrl rewrites local file urls to the app preview scheme', () => {

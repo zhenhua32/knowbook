@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { WorkspaceIcon } from '../../../components/WorkspaceIcon'
 import type { DatabaseSource } from '@shared/contracts'
 import type { DatabaseWorkspaceText } from '../databaseText'
 import { isImeKeyboardEvent } from '../../../utils/imeKeyboard'
@@ -113,7 +114,7 @@ export function DatabaseHeader({
       onCompositionEndCapture={() => { composingTarget.current = null }}
       onBlurCapture={event => { if (composingTarget.current === event.target) composingTarget.current = null }}>
       <div className="dbw-identity">
-        <span aria-hidden="true" className="dbw-database-mark">▦</span>
+        <span aria-hidden="true" className="dbw-database-mark"><WorkspaceIcon name="database" size={22} /></span>
         <div className="dbw-source-wrap" ref={sourceWrapRef}>
           <button
             aria-expanded={pickerOpen}
@@ -130,7 +131,7 @@ export function DatabaseHeader({
             type="button"
           >
             <span>{currentSource.kind === 'document-catalog' ? text.allDocuments : currentSource.name}</span>
-            <span aria-hidden="true" className="dbw-chevron">⌄</span>
+            <span aria-hidden="true" className="dbw-chevron"><WorkspaceIcon name="chevron" size={16} /></span>
           </button>
           <p>{currentSource.kind === 'document-catalog' ? text.catalogDescription : currentSource.description || text.customDescription}</p>
 
@@ -138,7 +139,7 @@ export function DatabaseHeader({
             <div className="dbw-popover dbw-source-picker" role="dialog" id={sourcePickerId} aria-label={text.chooseDatabase} ref={sourcePickerRef} style={sourcePickerStyle}
               onKeyDown={event => closeOnEscape(event, pickerOpen, setPickerOpen, sourceTriggerRef.current)}>
               <label className="dbw-search-field dbw-source-search">
-                <span aria-hidden="true">⌕</span>
+                <WorkspaceIcon name="search" size={16} />
                 <input
                   autoFocus
                   aria-label={text.searchDatabase}
@@ -165,7 +166,7 @@ export function DatabaseHeader({
                 }}
                 type="button"
               >
-                <span aria-hidden="true">＋</span>{text.newDatabase}
+                <WorkspaceIcon name="plus" size={15} />{text.newDatabase}
               </button>
             </div>
           ) : null}
@@ -177,7 +178,7 @@ export function DatabaseHeader({
           aria-disabled={refreshing || undefined} className="dbw-icon-button dbw-refresh-button" type="button"
           onPointerDown={(event) => { if (event.isPrimary && event.button === 0) event.preventDefault() }}
           onClick={() => { void onRefresh() }}>
-          <span aria-hidden="true">{refreshing ? '…' : '↻'}</span>
+          <WorkspaceIcon name="sync" size={16} />
         </button>
         {refreshing ? <span className="sr-only" role="status">{text.refreshingDatabase}</span> : null}
         <button className="dbw-primary-button" onClick={onCreateRecord} type="button">
@@ -232,7 +233,7 @@ function SourceOption({
       onClick={() => onSelect(source.id)}
       type="button"
     >
-      <span className="dbw-source-option-icon" aria-hidden="true">{source.kind === 'document-catalog' ? '▤' : '▦'}</span>
+      <span className="dbw-source-option-icon" aria-hidden="true"><WorkspaceIcon name={source.kind === 'document-catalog' ? 'document' : 'database'} /></span>
       <span className="dbw-source-option-copy">
         <strong>{source.kind === 'document-catalog' ? allDocumentsLabel : source.name}</strong>
         <small>{source.description}</small>

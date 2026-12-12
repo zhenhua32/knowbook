@@ -1,6 +1,7 @@
 import { useRef, useState, type MouseEvent, type MouseEventHandler, type ReactNode } from 'react'
 import type { UiText } from '../i18n'
 import { DocumentHeaderActionMenu } from './DocumentHeaderActionMenu'
+import { WorkspaceIcon } from './WorkspaceIcon'
 
 type MoveOption = {
   id: string
@@ -12,6 +13,7 @@ type DocumentPreviewHeaderProps = {
   isZh: boolean
   selectedDocumentTitle: string | null
   selectedDocumentId: string | null
+  openingTitlePath?: string
   onRename?: (opener: HTMLElement, restorePosition?: () => void) => void
   isPinned: boolean
   onTogglePin: () => void
@@ -80,6 +82,8 @@ export function DocumentPreviewHeader(props: DocumentPreviewHeaderProps) {
 
   const hasDocument = Boolean(selectedDocumentId)
   const hasHeaderStatus = mdCopyFlash || detailLoading
+  const path = props.openingTitlePath
+  const location = path && (path.includes('/') ? path.slice(0, path.lastIndexOf('/')).replaceAll('/', ' / ') : isZh ? '我的文档' : 'My documents')
   const [actionMenuOpen, setActionMenuOpen] = useState(false)
   const actionMenuTrigger = useRef<HTMLButtonElement | null>(null)
   const [actionMenuPosition, setActionMenuPosition] = useState({ x: 0, y: 0 })
@@ -114,19 +118,25 @@ export function DocumentPreviewHeader(props: DocumentPreviewHeaderProps) {
             </DocumentHeaderIconButton>
           ) : null}
           {hasDocument && props.onRename ? <button className="document-header-title-button" type="button"
+            data-location={location ? '' : undefined} title={selectedDocumentTitle ?? undefined}
             aria-label={isZh ? '重命名文档' : 'Rename document'} aria-haspopup="dialog" disabled={detailLoading}
             onClick={event => props.onRename?.(event.currentTarget)}>
             <span className="document-header-title" title={selectedDocumentTitle ?? ui.selectDocument}>{selectedDocumentTitle ?? ui.selectDocument}</span>
-            <svg className="document-header-rename-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m16 3 5 5-12 12-6 1 1-6Z" /><path d="m13 6 5 5" /></svg>
+            <WorkspaceIcon name="pen" size={14} />
+            {location ? <span className="document-header-rename-label">{isZh ? '重命名' : 'Rename'}</span> : null}
           </button> : <span className="document-header-title" title={selectedDocumentTitle ?? ui.selectDocument}>
             {selectedDocumentTitle ?? ui.selectDocument}
           </span>}
+          {location && props.onRename && hasDocument ? <span className="document-header-location" title={path}>
+            <WorkspaceIcon name="folder" size={15} /><span>{location}</span>
+          </span> : null}
         </div>
         {hasHeaderStatus || (hasDocument && saveStatus) ? (
           <div className="document-header-status">
             {hasDocument && !detailLoading && saveStatus ? (
               <span className={`document-save-status status-${saveStatus}`} role="status"
                 title={saveStatus === 'error' ? (isZh ? '草稿仍在，可点击保存重试或导出 Markdown。' : 'Your draft is available. Retry Save or export Markdown.') : undefined}>
+                {saveStatus === 'saved' ? <WorkspaceIcon name="check" size={15} /> : null}
                 {saveStatus === 'saving' ? ui.common.saving : saveStatus === 'pending'
                   ? (isZh ? '待保存' : 'Unsaved changes') : saveStatus === 'error'
                     ? (isZh ? '保存失败 · 可重试' : 'Save failed · Retry') : (isZh ? '已保存' : 'Saved')}
@@ -160,7 +170,9 @@ export function DocumentPreviewHeader(props: DocumentPreviewHeaderProps) {
             label={saveButtonLabel}
             onClick={onSave}
             showLabel
-          />
+          >
+            <WorkspaceIcon name="save" size={15} />
+          </DocumentHeaderIconButton>
           <DocumentHeaderIconButton
             className="document-header-more-button"
             label={ui.moreActions}

@@ -28,6 +28,8 @@ interface FlattenedTreeNode {
 
 const TREE_ROW_HEIGHT = 36
 const TREE_ROW_OVERSCAN = 8
+// Leave room for rounding both edges of the scrollport under fractional display scaling.
+const TREE_REVEAL_INSET = 2
 const MAX_TREE_INDENT_DEPTH = 12
 
 function flattenDocumentTree(nodes: DocumentTreeNode[]): FlattenedTreeNode[] {
@@ -120,8 +122,8 @@ export const DocumentTree = memo(function DocumentTree({
     const height = Math.min(scrollNode.clientHeight || viewportHeight, scrollNode.getBoundingClientRect().height || viewportHeight)
     let next = Math.min(scrollNode.scrollTop, Math.max(0, flattenedNodes.length * TREE_ROW_HEIGHT - height))
     const rowTop = index * TREE_ROW_HEIGHT, rowBottom = rowTop + TREE_ROW_HEIGHT
-    if (rowTop < next) next = rowTop
-    else if (rowBottom > next + height) next = rowBottom - height
+    if (rowTop < next + TREE_REVEAL_INSET) next = Math.max(0, rowTop - TREE_REVEAL_INSET)
+    else if (rowBottom > next + height - TREE_REVEAL_INSET) next = rowBottom - height + TREE_REVEAL_INSET
     scrollNode.scrollTop = Math.ceil(next)
     // A programmatic scroll must render its target before attempting DOM focus.
     setScrollTop(scrollNode.scrollTop)
@@ -199,8 +201,7 @@ export const DocumentTree = memo(function DocumentTree({
     return () => observer.disconnect()
   }, [])
 
-  // Chromium rounds maximum scrollTop; a pixel at the end keeps the final row visible at fractional zoom.
-  const totalHeight = flattenedNodes.length * TREE_ROW_HEIGHT + (flattenedNodes.length ? 1 : 0)
+  const totalHeight = flattenedNodes.length * TREE_ROW_HEIGHT + (flattenedNodes.length ? TREE_REVEAL_INSET : 0)
   // A collapsed subtree can shrink the list before the browser reports its clamped scroll position.
   const effectiveScrollTop = Math.min(scrollTop, Math.max(0, totalHeight - viewportHeight))
   const startIndex = Math.max(0, Math.floor(effectiveScrollTop / TREE_ROW_HEIGHT) - TREE_ROW_OVERSCAN)
@@ -226,7 +227,9 @@ export const DocumentTree = memo(function DocumentTree({
     if (event.key === 'Enter' || event.key === ' ') {
       // Nested native buttons keep their own activation, including expand-button Enter/Space.
       if (event.target !== event.currentTarget) return
-      event.preventDefault(); event.stopPropagation(); onSelect(node.id)
+      event.preventDefault(); event.stopPropagation()
+      preview.dismiss(node.id)
+      onSelect(node.id)
       return
     }
     let target: string | undefined
@@ -280,7 +283,12 @@ export const DocumentTree = memo(function DocumentTree({
               onPointerDownCapture={() => preview.dismiss(node.id)}
               onFocusCapture={(event) => {
                 hadTreeFocusRef.current = true; setFocusedId(node.id)
-                if (event.target === event.currentTarget) preview.focus(node.id, event.currentTarget)
+                // Returning focus from the row's own button after a click
+                // must not reopen a dismissed title over the new document.
+                const withinRow = event.relatedTarget instanceof HTMLElement && event.currentTarget.contains(event.relatedTarget)
+                if (event.target === event.currentTarget && !withinRow) {
+                  preview.focus(node.id, event.currentTarget)
+                }
               }}
               onBlurCapture={(event) => {
                 if (event.target === event.currentTarget) preview.blur(node.id)

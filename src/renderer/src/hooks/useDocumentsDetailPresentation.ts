@@ -154,7 +154,7 @@ export function useDocumentsDetailPresentation({
           id: child.id,
           title: child.title,
           path: child.path,
-          label: 'child'
+          label: isZh ? '打开子文档' : 'Open child document'
         })),
         title: ui.relationChildrenTitle
       },
@@ -169,7 +169,7 @@ export function useDocumentsDetailPresentation({
         title: ui.relationBacklinksTitle
       }
     ]
-  }, [selectedDocument, ui.relationBacklinksEmpty, ui.relationBacklinksTitle, ui.relationChildrenEmpty, ui.relationChildrenTitle, ui.relationOutgoingEmpty, ui.relationOutgoingTitle])
+  }, [selectedDocument, isZh, ui.relationBacklinksEmpty, ui.relationBacklinksTitle, ui.relationChildrenEmpty, ui.relationChildrenTitle, ui.relationOutgoingEmpty, ui.relationOutgoingTitle])
 
   const flattenedDocumentTree = useMemo(() => flattenDocumentTree(documentTree), [documentTree])
 
