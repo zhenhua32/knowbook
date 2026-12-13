@@ -20,10 +20,10 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -62,10 +62,10 @@ jobs:
         run: exit 1
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -87,7 +87,7 @@ jobs:
 
       - name: Upload Markdown standards report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: markdown-spec-report
           path: test-results/markdown-spec-report.json
@@ -108,7 +108,7 @@ jobs:
 
       - name: Upload synced source checkpoint benchmark
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: synced-source-checkpoint-report
           path: test-results/synced-source-checkpoint-ci/**
@@ -117,7 +117,7 @@ jobs:
 
       - name: Upload Markdown performance report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: markdown-quality-report
           path: |
@@ -131,7 +131,7 @@ jobs:
         run: npm run build:bundle
 
       - name: Upload built application for desktop acceptance
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: electron-e2e-build
           path: out/
@@ -144,10 +144,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -163,7 +163,7 @@ jobs:
 
       - name: Upload protocol5 v1 exchange compatibility evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: synced-exchange-v1-compat-evidence
           path: |
@@ -180,7 +180,7 @@ jobs:
 
       - name: Upload protocol5 v2 conflict compatibility evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: synced-exchange-v2-compat-evidence
           path: |
@@ -197,7 +197,7 @@ jobs:
 
       - name: Upload protocol5 v3 both compatibility evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: synced-exchange-v3-compat
           path: |
@@ -214,7 +214,7 @@ jobs:
 
       - name: Upload protocol5 v4 tombstone compatibility evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: synced-exchange-v4-compat
           path: |
@@ -231,7 +231,7 @@ jobs:
 
       - name: Upload protocol5 v5 and v6 recovery compatibility evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: synced-exchange-v56-compat
           path: |
@@ -244,7 +244,7 @@ jobs:
 
       - name: Upload logical deletion legacy reader evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: synced-tombstone-legacy-readers
           path: |
@@ -261,7 +261,7 @@ jobs:
 
       - name: Upload V3 backup legacy reader evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backup-v3-compat
           path: |
@@ -275,7 +275,7 @@ jobs:
 
       - name: Upload controlled database restore legacy evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: database-restore-v2-compat
           path: |
@@ -292,7 +292,7 @@ jobs:
 
       - name: Upload synced recovery boundary legacy reader evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: synced-recovery-legacy-reader-evidence
           path: |
@@ -310,7 +310,7 @@ jobs:
 
       - name: Upload schema27 compatibility evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: schema27-legacy-reader-evidence
           path: |
@@ -335,7 +335,7 @@ jobs:
           sha256sum ./*.deb > SHA256SUMS
 
       - name: Upload CJK font package for desktop acceptance
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: electron-e2e-cjk-fonts
           path: ${{ runner.temp }}/knowbook-cjk-fonts/
@@ -354,10 +354,10 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -392,7 +392,7 @@ jobs:
 
       - name: Upload Markdown input frame report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: markdown-input-frame-report-shard-${{ matrix.shard }}
           path: test-results/markdown-input-frame-report.json
@@ -401,7 +401,7 @@ jobs:
 
       - name: Upload Electron E2E evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: electron-e2e-evidence-shard-${{ matrix.shard }}
           path: |
@@ -412,7 +412,7 @@ jobs:
 
       - name: Upload Markdown workflow evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: markdown-workflow-report-shard-${{ matrix.shard }}
           path: |
@@ -427,7 +427,7 @@ jobs:
 
       - name: Upload Markdown source editor evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: markdown-source-report-shard-${{ matrix.shard }}
           path: |
@@ -443,16 +443,16 @@ jobs:
     timeout-minutes: 75
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
       - name: Setup Python for native source compilation
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -464,7 +464,7 @@ jobs:
 
       - name: Restore Electron download cache
         id: electron-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.electron_config_cache }}
           key: ${{ runner.os }}-${{ runner.arch }}-electron-v1-${{ hashFiles('package-lock.json') }}
@@ -493,7 +493,7 @@ jobs:
       # Save before acceptance tests so a later test failure does not discard the download.
       - name: Save Electron download cache
         if: steps.electron-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ env.electron_config_cache }}
           key: ${{ steps.electron-cache.outputs.cache-primary-key }}
@@ -583,7 +583,7 @@ jobs:
 
       - name: Upload System Plugin acceptance evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-system-plugin-windows
           path: |
