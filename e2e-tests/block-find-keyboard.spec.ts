@@ -272,10 +272,18 @@ for (const language of ['en-US', 'zh-CN'] as const) {
         expect(selected.selection.start).toBe(0)
         expect(selected.selection.end).toBe(3)
         if (activation !== 'pointer') {
-          await page.keyboard.press('Shift+Tab')
-          await expect(page.locator('.document-navigation-bar .document-view-toggle')).toBeFocused()
-          await page.keyboard.press('Shift+Tab')
-          await expect(findEntry(page)).toBeFocused()
+          // The editor mode buttons now follow Read in the navigation bar.
+          const bar = page.locator('.document-navigation-bar')
+          const modes = bar.getByRole('group', { name: uiText('Editing mode', '编辑模式') })
+          for (const target of [
+            modes.getByRole('button', { name: 'Markdown', exact: true }),
+            modes.getByRole('button', { name: uiText('Rich text', '富文本') }),
+            bar.locator('.document-view-toggle'),
+            findEntry(page)
+          ]) {
+            await page.keyboard.press('Shift+Tab')
+            await expect(target).toBeFocused()
+          }
         }
         const beforeActivation = await queryProbe(page, queryProbeIndex)
         await testInfo.attach(`expanded-find-${activation}-before-activation`, {

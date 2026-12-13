@@ -101,7 +101,8 @@ async function verifyLazyPagePalettes(page: Page, themeId: 'paper' | 'midnight',
   const pages = [
     ...(themeId === 'midnight' ? [{
       en: 'Documents', zh: '文档', name: 'documents',
-      surfaces: ['.preview-panel', '.document-header-shell'], text: ['.document-header-title']
+      surfaces: ['.preview-panel', '.document-header-shell'],
+      text: ['.document-header-rename-label', '.document-header-location', '.block-inline-textarea.type-heading-1']
     }] : []),
     { en: 'Plugins', zh: '插件中心', name: 'plugins',
       surfaces: ['.plugin-inventory-panel', '.plugin-inspector', '.plugin-overview-card'],
@@ -124,7 +125,7 @@ async function verifyLazyPagePalettes(page: Page, themeId: 'paper' | 'midnight',
     if (item.name === 'database') {
       await expect(page.locator('.dbw-table th.dbw-title-column')).toHaveCSS('background-color', raised)
     }
-    for (const selector of item.text) {
+    const expectReadableText = async (selector: string) => {
       const text = page.locator(selector).first()
       await expect(text).toBeVisible()
       const contrast = await text.evaluate((element) => {
@@ -149,6 +150,18 @@ async function verifyLazyPagePalettes(page: Page, themeId: 'paper' | 'midnight',
         throw new Error('Text has no opaque ancestor surface.')
       })
       expect(contrast, `${themeId} ${item.name} ${selector} text contrast`).toBeGreaterThanOrEqual(4.5)
+    }
+    for (const selector of item.text) await expectReadableText(selector)
+    if (item.name === 'documents') {
+      // The example's first heading already names the document. The edit
+      // header shows its location, while the reading header shows its title.
+      const toggle = page.locator('.document-navigation-bar .document-view-toggle')
+      await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+      await expectReadableText('.document-header-title')
+      await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+      await expect(page.locator('.document-header-location')).toBeVisible()
     }
     await page.screenshot({ path: testInfo.outputPath(`${themeId}-${item.name}.png`) })
   }
