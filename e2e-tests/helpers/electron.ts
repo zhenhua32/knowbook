@@ -82,6 +82,15 @@ export async function ensureDocumentMetadataEditor(page: Page): Promise<void> {
   await expect(summaryInput).toBeVisible()
 }
 
+/** Select the mode after the document mounts. The startup storage event can
+ * arrive before the editor subscribes, leaving the default rich editor open. */
+export async function selectMarkdownEditor(page: Page): Promise<void> {
+  const markdownMode = page.getByRole('group', { name: uiText('Editing mode', '编辑模式') })
+    .getByRole('button', { name: 'Markdown', exact: true })
+  await markdownMode.click()
+  await expect(markdownMode).toHaveAttribute('aria-pressed', 'true')
+}
+
 /** Wait for committed built-in renderers before a fixture can reload their first page. */
 export async function waitForBuiltinPluginReadiness(
   { app, page }: Pick<ElectronAppContext, 'app' | 'page'>,

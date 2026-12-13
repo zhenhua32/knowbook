@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { ensureDocumentMetadataEditor, hasBuiltElectronApp, uiText, withElectronApp } from './helpers/electron'
+import { ensureDocumentMetadataEditor, hasBuiltElectronApp, selectMarkdownEditor, uiText, withElectronApp } from './helpers/electron'
 
 type PersistedBodyBlock = {
   type: string
@@ -69,6 +69,7 @@ async function createSavedRootDocument(page: Page, title: string, body: string):
   await page.getByTitle(uiText('New root', '新建根文档')).click()
   await ensureDocumentMetadataEditor(page)
   await expect(getTitleInput(page)).toHaveValue(/Untitled/i)
+  await selectMarkdownEditor(page)
 
   await getTitleInput(page).fill(title)
   await getBodyEditor(page, 0).fill(body)

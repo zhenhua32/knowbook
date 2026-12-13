@@ -500,7 +500,6 @@ jobs:
 
   windows-build:
     name: Build and probe the Windows package
-    needs: windows-native
     runs-on: *windows-runner
     timeout-minutes: 75
     steps:
