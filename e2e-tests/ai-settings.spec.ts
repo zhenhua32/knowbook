@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import type { IpcMainInvokeEvent } from 'electron'
 import type { ElectronApplication } from 'playwright'
 import type { AiConfig, HomeData, UpdateAiConfigInput } from '../src/shared/contracts'
-import { hasBuiltElectronApp, uiText, withElectronApp } from './helpers/electron'
+import { evaluateInFreshElectronMain, hasBuiltElectronApp, uiText, withElectronApp } from './helpers/electron'
 
 type UpdateHandler = (event: IpcMainInvokeEvent, input: UpdateAiConfigInput) => AiConfig | Promise<AiConfig>
 type HomeHandler = (event: IpcMainInvokeEvent) => HomeData | Promise<HomeData>
@@ -248,7 +248,7 @@ async function installAiProbe(app: ElectronApplication, holdHome = false) {
 }
 
 async function readProbe(app: ElectronApplication) {
-  return app.evaluate(() => {
+  return evaluateInFreshElectronMain(app, () => {
     const probe = (globalThis as AiSettingsProbeGlobal).__knowbookAiSettingsProbe!
     return { writes: probe.writes, pendingUpdates: probe.pendingUpdates.length, pendingHome: probe.pendingHome.length }
   })

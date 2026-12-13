@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { ElectronApplication } from 'playwright'
-import { uiText, withElectronApp } from './helpers/electron'
+import { evaluateInFreshElectronMain, uiText, withElectronApp } from './helpers/electron'
 
 async function seedRetryDocuments(page: Page) {
   const ids = await page.evaluate(async () => {
@@ -52,11 +52,14 @@ async function installDeferredAnswers(app: ElectronApplication) {
 }
 
 async function settle(app: ElectronApplication, index: number, fail: boolean) {
-  await app.evaluate(({ ipcMain }, input) => { ipcMain.emit('knowbook:test-settle-ai-retry', null, input) }, { index, fail })
+  // Deliver the response once, without replaying a write on a stale inspector handle.
+  await evaluateInFreshElectronMain(app, ({ ipcMain }, input) => {
+    if (!ipcMain.emit('knowbook:test-settle-ai-retry', null, input)) throw new Error('Missing AI retry handler')
+  }, { index, fail })
 }
 
 async function expectRequests(app: ElectronApplication, requests: Array<{ documentId: string; prompt: string }>) {
-  await expect.poll(() => app.evaluate(() => JSON.parse(process.env.KNOWBOOK_AI_RETRY_REQUESTS!))).toEqual(requests)
+  await expect.poll(() => evaluateInFreshElectronMain(app, () => JSON.parse(process.env.KNOWBOOK_AI_RETRY_REQUESTS!))).toEqual(requests)
 }
 
 async function expectErrorCard(panel: Locator, question: string) {

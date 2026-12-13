@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
+import { mkdir, readFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { SyncedEditingRequest } from '../src/shared/synced-editing-session'
 import { appendCanonicalText, expectCanonicalRow, inlineInstance, openInlineHost, setInlineReading, withCanonicalInlineApp } from './helpers/canonical-inline'
@@ -41,7 +43,9 @@ for (const crash of [false, true]) test(`same-parent reorder preserves unsaved s
     try {
       await appendCanonicalText(page, instanceId, seed.primaryId, seed.primaryText, suffix)
       expect(await read()).toEqual(before)
-      const hostPid = await fixture.context().app.evaluate(({ app, ipcMain }, { crash, profile }) => {
+      const proofPath = info.outputPath('committed-reorder.json')
+      if (crash) await mkdir(dirname(proofPath), { recursive: true })
+      const hostPid = await fixture.context().app.evaluate(({ app, ipcMain }, { crash, profile, proofPath }) => {
         if (process.env.KNOWBOOK_E2E_BACKGROUND !== '1' || app.getPath('userData') !== profile) {
           throw new Error('The exact independent background test profile is required')
         }
@@ -54,13 +58,18 @@ for (const crash of [false, true]) test(`same-parent reorder preserves unsaved s
         ipcMain.handle(channel, async (event, request: SyncedEditingRequest) => {
           const result = await handler(event, request)
           if (result && typeof result === 'object' && 'status' in result && result.status === 'applied' && withhold.delete(request.method)) {
-            if (crash) process.kill(process.pid, 'SIGKILL')
+            if (crash) {
+              const fs = process.getBuiltinModule('node:fs')
+              if (!fs) throw new Error('The Main process must record the committed reorder')
+              fs.writeFileSync(proofPath, JSON.stringify({ pid: process.pid, method: request.method, status: result.status }), { flag: 'wx' })
+              process.kill(process.pid, 'SIGKILL')
+            }
             throw new Error('Test transport withheld an actually committed response')
           }
           return result
         })
         return process.pid
-      }, { crash, profile: fixture.context().tempRoot })
+      }, { crash, profile: fixture.context().tempRoot, proofPath })
       const row = (id: string) => page.locator(`.block-editor-row[data-block-id="${id}"]`)
       const source = await row(ordinary.id).boundingBox(), destination = await row(reference.id).boundingBox()
       if (!source || !destination) throw new Error('The real selected rows are unavailable')
@@ -70,13 +79,23 @@ for (const crash of [false, true]) test(`same-parent reorder preserves unsaved s
       await page.mouse.up()
       await expect.poll(() => page.locator('.block-editor-row-selected').evaluateAll(items =>
         items.map(item => item.getAttribute('data-block-id')))).toEqual([ordinary.id, reference.id])
-      await row(ordinary.id).locator('textarea.block-inline-textarea').press('Alt+ArrowDown')
+      try {
+        await row(ordinary.id).locator('textarea.block-inline-textarea').press('Alt+ArrowDown')
+      } catch (error) {
+        // A real SIGKILL can close the page before Playwright acknowledges the key.
+        // The crash case must still prove the commit, process exit and cold recovery.
+        if (!crash || !(error instanceof Error)
+          || !error.message.startsWith('locator.press: Target page, context or browser has been closed')) throw error
+      }
       const final = { ...before, ids: [tail.id, ordinary.id, reference.id] }
       if (crash) {
         await expect.poll(() => {
           try { process.kill(hostPid, 0); return false }
           catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true; throw error }
         }).toBe(true)
+        expect(JSON.parse(await readFile(proofPath, 'utf8'))).toEqual({
+          pid: hostPid, method: 'applySyncedHostStructure', status: 'applied'
+        })
         await fixture.restart()
         ;({ page } = fixture.context())
         await openInlineHost(page, host); await setInlineReading(page, false)
