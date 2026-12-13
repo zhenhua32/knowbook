@@ -1,0 +1,56 @@
+name: Set up Windows acceptance
+description: Install the pinned native toolchain and dependencies with Electron download retries.
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: npm
+
+    - name: Setup Python for native source compilation
+      uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+
+    - name: Configure native builds and Electron download cache
+      shell: pwsh
+      run: |
+        "NODE_GYP_FORCE_PYTHON=$env:pythonLocation\python.exe" >> $env:GITHUB_ENV
+        "electron_config_cache=$env:RUNNER_TEMP\electron-cache" >> $env:GITHUB_ENV
+
+    - name: Restore Electron download cache
+      id: electron-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ env.electron_config_cache }}
+        key: ${{ runner.os }}-${{ runner.arch }}-electron-v1-${{ hashFiles('package-lock.json') }}
+        restore-keys: |
+          ${{ runner.os }}-${{ runner.arch }}-electron-v1-
+
+    - name: Install dependencies
+      shell: pwsh
+      run: |
+        # Electron downloads outside npm's registry, so npm's fetch retries do not cover it.
+        $PSNativeCommandUseErrorActionPreference = $false
+        $ciInstallAttempts = 3
+        $ciTransientFailure = 'HTTPError: Response code (408|429|5\d{2})\b|\bE(408|429|5\d{2}|CONNRESET|CONNREFUSED|TIMEDOUT|AI_AGAIN|HOSTUNREACH|NETUNREACH|SOCKETTIMEDOUT)\b|socket hang up'
+        for ($ciInstallAttempt = 1; $ciInstallAttempt -le $ciInstallAttempts; $ciInstallAttempt++) {
+          npm ci 2>&1 | Tee-Object -Variable ciInstallOutput
+          $ciInstallExitCode = $LASTEXITCODE
+          if ($ciInstallExitCode -eq 0) { exit 0 }
+          if ($ciInstallAttempt -eq $ciInstallAttempts -or ($ciInstallOutput -join "`n") -notmatch $ciTransientFailure) {
+            exit $ciInstallExitCode
+          }
+          Write-Warning "Dependency download failed temporarily; retrying npm ci ($ciInstallAttempt/$ciInstallAttempts)."
+          Start-Sleep -Seconds (10 * $ciInstallAttempt)
+        }
+
+    # Save before acceptance tests so a later test failure does not discard the download.
+    - name: Save Electron download cache
+      if: steps.electron-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ env.electron_config_cache }}
+        key: ${{ steps.electron-cache.outputs.cache-primary-key }}

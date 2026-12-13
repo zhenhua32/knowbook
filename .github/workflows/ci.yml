@@ -19,16 +19,19 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node.js
+      - &setup-node
+        name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies
+      - &install-dependencies
+        name: Install dependencies
         run: npm ci
 
       - name: Run unit and integration test shard
@@ -50,28 +53,36 @@ jobs:
           }' "$tap"
           exit "$status"
 
-  validate:
-    name: Typecheck, tests, and build
-    needs: unit
-    if: ${{ always() }}
+  # E2E only consumes the bundle and the font package. Typecheck and all
+  # regression checks still have to pass the final validation job.
+  build:
+    name: Build Electron for Linux acceptance
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Require all test shards to pass
-        if: ${{ needs.unit.result != 'success' }}
-        run: exit 1
+      - *checkout
+      - *setup-node
+      - *install-dependencies
 
-      - name: Checkout
-        uses: actions/checkout@v7
+      - name: Build application
+        run: npm run build:bundle
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - name: Upload built application for desktop acceptance
+        uses: actions/upload-artifact@v7
         with:
-          node-version: 22
-          cache: npm
+          name: electron-e2e-build
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Install dependencies
-        run: npm ci
+  quality:
+    name: Typecheck, Markdown, and recovery checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *setup-node
+      - *install-dependencies
 
       - name: Run typecheck
         run: npm run typecheck
@@ -126,34 +137,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Build application
-        # This exact checkout already passed Run typecheck above.
-        run: npm run build:bundle
-
-      - name: Upload built application for desktop acceptance
-        uses: actions/upload-artifact@v7
-        with:
-          name: electron-e2e-build
-          path: out/
-          if-no-files-found: error
-          retention-days: 1
-
   legacy-compatibility:
     name: Protocol 5 recovery records and backup readers
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
+      - *checkout
+      - *setup-node
+      - *install-dependencies
 
       - name: Fetch pinned protocol5 v1 exchange source
         run: git fetch --no-tags --depth=1 origin 852fd18d9c842082015ef7359696659a7a866980
@@ -343,29 +334,21 @@ jobs:
           retention-days: 1
 
   electron-e2e:
-    name: Electron E2E (shard ${{ matrix.shard }}/4)
-    needs: [validate, legacy-compatibility, prepare-cjk-fonts]
+    name: Electron E2E (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: [build, prepare-cjk-fonts]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       # Keep every shard's diagnostics when another shard fails.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - *checkout
+      - *setup-node
+      - *install-dependencies
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Download validated application build
+      - name: Download application build
         uses: actions/download-artifact@v8
         with:
           name: electron-e2e-build
@@ -388,7 +371,7 @@ jobs:
       - name: Run Electron E2E tests
         # One worker per runner preserves the isolated performance measurements.
         # Failures still fail the job, but stop before exhausting its time budget.
-        run: xvfb-run --auto-servernum npx playwright test --grep @electron --workers=1 --shard=${{ matrix.shard }}/4 --max-failures=5
+        run: xvfb-run --auto-servernum npx playwright test --grep @electron --workers=1 --shard=${{ matrix.shard }}/${{ strategy.job-total }} --max-failures=5
 
       - name: Upload Markdown input frame report
         if: always()
@@ -436,67 +419,32 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  plugin-runtime-security:
-    name: System Plugin v3 acceptance (Windows)
+  validate:
+    name: Typecheck, tests, and build
+    needs: [unit, quality, build, legacy-compatibility, prepare-cjk-fonts, electron-e2e]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps: &require-success
+      - name: Require all jobs and their shards to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            test "$result" = success || exit 1
+          done
+
+  windows-native:
+    name: Windows native checks and restore readiness
     # npm's bundled node-gyp does not recognize the VS 2026 toolchain on windows-latest.
-    runs-on: windows-2022
-    timeout-minutes: 75
+    runs-on: &windows-runner windows-2022
+    timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Setup Python for native source compilation
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-
-      - name: Configure native builds and Electron download cache
-        shell: pwsh
-        run: |
-          "NODE_GYP_FORCE_PYTHON=$env:pythonLocation\python.exe" >> $env:GITHUB_ENV
-          "electron_config_cache=$env:RUNNER_TEMP\electron-cache" >> $env:GITHUB_ENV
-
-      - name: Restore Electron download cache
-        id: electron-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.electron_config_cache }}
-          key: ${{ runner.os }}-${{ runner.arch }}-electron-v1-${{ hashFiles('package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-electron-v1-
-
-      - name: Install dependencies
-        shell: pwsh
+      - *checkout
+      - &setup-windows
+        name: Set up Windows acceptance
         timeout-minutes: 15
-        run: |
-          # Electron downloads outside npm's registry, so npm's fetch retries do not cover it.
-          $PSNativeCommandUseErrorActionPreference = $false
-          $ciInstallAttempts = 3
-          $ciTransientFailure = 'HTTPError: Response code (408|429|5\d{2})\b|\bE(408|429|5\d{2}|CONNRESET|CONNREFUSED|TIMEDOUT|AI_AGAIN|HOSTUNREACH|NETUNREACH|SOCKETTIMEDOUT)\b|socket hang up'
-          for ($ciInstallAttempt = 1; $ciInstallAttempt -le $ciInstallAttempts; $ciInstallAttempt++) {
-            npm ci 2>&1 | Tee-Object -Variable ciInstallOutput
-            $ciInstallExitCode = $LASTEXITCODE
-            if ($ciInstallExitCode -eq 0) { exit 0 }
-            if ($ciInstallAttempt -eq $ciInstallAttempts -or ($ciInstallOutput -join "`n") -notmatch $ciTransientFailure) {
-              exit $ciInstallExitCode
-            }
-            Write-Warning "Dependency download failed temporarily; retrying npm ci ($ciInstallAttempt/$ciInstallAttempts)."
-            Start-Sleep -Seconds (10 * $ciInstallAttempt)
-          }
-
-      # Save before acceptance tests so a later test failure does not discard the download.
-      - name: Save Electron download cache
-        if: steps.electron-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.electron_config_cache }}
-          key: ${{ steps.electron-cache.outputs.cache-primary-key }}
+        uses: ./.github/actions/setup-windows
 
       - name: Run isolated-realm security tests
         run: npm run test:plugin-security
@@ -509,14 +457,55 @@ jobs:
       - name: Verify native Windows restore process readiness
         run: npm run test:database-restore-native
 
-      - name: Run controlled database restore regression tests
-        run: npm run test:database-restore
-
       - name: Run V3 archive reader regression tests
         run: npm run test:backup-v3-reader
 
       - name: Run synced recovery boundary regression tests
         run: npm run test:synced-recovery-boundary
+
+      - &windows-evidence
+        name: Upload System Plugin acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-system-plugin-${{ github.job }}${{ matrix.shard && format('-{0}', matrix.shard) || '' }}
+          path: |
+            test-results/**
+            release/acceptance/**
+            release/host-upgrade/fixture.json
+            release/windows-installer/fixture.json
+          if-no-files-found: ignore
+
+  windows-restore:
+    name: Windows database restore (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: windows-native
+    runs-on: *windows-runner
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - *checkout
+      - *setup-windows
+
+      - name: Run controlled database restore regression tests
+        # The npm script already ends in file globs. Node only reads test
+        # runner options before those paths, so do not append them via npm.
+        env:
+          NODE_OPTIONS: --test-shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        run: npm run test:database-restore
+
+      - *windows-evidence
+
+  windows-build:
+    name: Build and probe the Windows package
+    needs: windows-native
+    runs-on: *windows-runner
+    timeout-minutes: 75
+    steps:
+      - *checkout
+      - *setup-windows
 
       - name: Build unpacked application
         run: npm run pack
@@ -524,11 +513,61 @@ jobs:
       - name: Run packaged Electron utility-process probe
         run: npm run test:packaged-runtime-smoke
 
+      # All suites must exercise the exact same package. The host-upgrade
+      # and NSIS fixtures also need the Windows renderer and main bundles.
+      - name: Upload Windows application for acceptance
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-acceptance-build
+          path: |
+            out/
+            release/win-unpacked/
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 1
+
+      - *windows-evidence
+
+  windows-plugins:
+    name: Packaged plugins and lifecycle (Windows)
+    needs: windows-build
+    runs-on: *windows-runner
+    timeout-minutes: 75
+    steps:
+      - *checkout
+      - *setup-windows
+      - &download-windows-build
+        name: Download Windows application
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-acceptance-build
+
       - name: Run packaged native System Plugin acceptance
         run: npm run test:packaged-system-plugins
 
       - name: Run Windows login startup and detached service acceptance
         run: npm run test:packaged-windows-startup
+
+      - name: Run unified System Plugin capability acceptance
+        run: npm run test:packaged-system-capabilities
+
+      - name: Run packaged activation failure and recovery acceptance
+        run: npm run test:packaged-activation-recovery
+
+      - name: Run plugin data retention and reinstall acceptance
+        run: npm run test:packaged-data-retention
+
+      - *windows-evidence
+
+  windows-toolchains:
+    name: Native dependencies and host upgrades (Windows)
+    needs: windows-build
+    runs-on: *windows-runner
+    timeout-minutes: 75
+    steps:
+      - *checkout
+      - *setup-windows
+      - *download-windows-build
 
       - name: Run reviewed dependency lifecycle and build acceptance
         run: npm run test:packaged-dependency-scripts
@@ -551,14 +590,23 @@ jobs:
       - name: Run native pnpm and Yarn rebuild matrix
         run: npm run test:packaged-native-package-managers
 
-      - name: Run unified System Plugin capability acceptance
-        run: npm run test:packaged-system-capabilities
+      - name: Prepare isolated Electron host upgrade fixture
+        run: npm run prepare:host-upgrade
 
-      - name: Run packaged activation failure and recovery acceptance
-        run: npm run test:packaged-activation-recovery
+      - name: Run real host ABI upgrade and rollback acceptance
+        run: npm run test:packaged-host-upgrade
 
-      - name: Run plugin data retention and reinstall acceptance
-        run: npm run test:packaged-data-retention
+      - *windows-evidence
+
+  windows-maintenance:
+    name: Packaged recovery and NSIS upgrades (Windows)
+    needs: windows-build
+    runs-on: *windows-runner
+    timeout-minutes: 75
+    steps:
+      - *checkout
+      - *setup-windows
+      - *download-windows-build
 
       - name: Run database backup restore and safe startup acceptance
         run: npm run test:packaged-database-restore
@@ -569,26 +617,18 @@ jobs:
       - name: Run packaged application uninstall maintenance acceptance
         run: npm run test:packaged-uninstall-cleanup
 
-      - name: Prepare isolated Electron host upgrade fixture
-        run: npm run prepare:host-upgrade
-
-      - name: Run real host ABI upgrade and rollback acceptance
-        run: npm run test:packaged-host-upgrade
-
       - name: Prepare independent NSIS upgrade and rollback installers
         run: npm run prepare:windows-installer
 
       - name: Run NSIS and updater upgrade rollback and uninstall acceptance
         run: npm run test:packaged-windows-installer
 
-      - name: Upload System Plugin acceptance evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: native-system-plugin-windows
-          path: |
-            test-results/**
-            release/acceptance/**
-            release/host-upgrade/fixture.json
-            release/windows-installer/fixture.json
-          if-no-files-found: ignore
+      - *windows-evidence
+
+  plugin-runtime-security:
+    name: System Plugin v3 acceptance (Windows)
+    needs: [windows-native, windows-restore, windows-build, windows-plugins, windows-toolchains, windows-maintenance]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps: *require-success
