@@ -3,6 +3,7 @@ import { computeImageCropLayout, FULL_IMAGE_CROP, normalizeImageCrop, normalizeI
   type ImageCrop, type ImagePresentation } from '@shared/markdownMedia'
 import { toBlockRichMediaPreviewUrl } from '../utils/blockRichMedia'
 import { isImeKeyboardEvent } from '../utils/imeKeyboard'
+import { WorkspaceIcon } from './WorkspaceIcon'
 import './image-presentation.css'
 
 export type ImagePresentationEditorProps = {
@@ -58,8 +59,21 @@ export function ImagePresentationEditor(props: ImagePresentationEditorProps) {
   }
   const cancelDrag = () => {
     const active = drag.current
-    if (active) { drag.current = null; release(active); update(copy(active.original)) }
+    // On Esc keep capture until the browser releases it on pointerup. Otherwise
+    // the trailing click can hit the resized frame or margin and close the tools.
+    if (active) { drag.current = null; update(copy(active.original)) }
     keyboardCrop.current = null
+  }
+  const closeEditor = (returnFocus = false) => {
+    if (composing.current) return
+    // Some formatting buttons prevent mousedown from moving focus. Let the
+    // existing blur handler submit the field before the controls unmount.
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active.matches('textarea, input') && container.current?.contains(active)) active.blur()
+    cancelDrag()
+    setCropping(false)
+    setSelected(false)
+    if (returnFocus) frame.current?.focus({ preventScroll: true })
   }
   useEffect(() => {
     if (drag.current) { release(drag.current); drag.current = null }
@@ -72,6 +86,16 @@ export function ImagePresentationEditor(props: ImagePresentationEditorProps) {
   useEffect(() => () => { release(drag.current); drag.current = null }, [])
   useEffect(() => {
     if (!props.editable || !selected) return
+    // Wait for the click so a field can commit on blur and the next image
+    // doesn't move out from under the pointer before its own click arrives.
+    const dismissOutside = (event: MouseEvent | globalThis.KeyboardEvent) => {
+      const root = container.current, target = event.target
+      if (!root || !(target instanceof Node) || drag.current || composing.current) return
+      if (target !== root && root.contains(target)) return
+      if (target instanceof HTMLElement && target.closest('.attachment-image-dialog')) return
+      closeEditor()
+    }
+    const tab = (event: globalThis.KeyboardEvent) => { if (event.key === 'Tab') dismissOutside(event) }
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || isImeKeyboardEvent(event, composing.current)) return
       if (event.target instanceof HTMLElement && event.target.closest('.attachment-image-dialog')) return
@@ -79,10 +103,19 @@ export function ImagePresentationEditor(props: ImagePresentationEditorProps) {
       if (drag.current) cancelDrag()
       else if (keyboardCrop.current) { update(copy(keyboardCrop.current)); keyboardCrop.current = null }
       else if (cropping) { clearRejection(); update(copy(latest.current.value)); setCropping(false) }
-      else { clearRejection(); update(copy(latest.current.value)); setSelected(false) }
+      else {
+        clearRejection(); update(copy(latest.current.value))
+        closeEditor(container.current?.contains(document.activeElement))
+      }
     }
+    document.addEventListener('click', dismissOutside, true)
+    document.addEventListener('keyup', tab, true)
     document.addEventListener('keydown', escape, true)
-    return () => document.removeEventListener('keydown', escape, true)
+    return () => {
+      document.removeEventListener('click', dismissOutside, true)
+      document.removeEventListener('keyup', tab, true)
+      document.removeEventListener('keydown', escape, true)
+    }
   }, [props.editable, selected, cropping])
 
   const layout = natural ? computeImageCropLayout(presentation, natural.width, natural.height) : null
@@ -164,9 +197,17 @@ export function ImagePresentationEditor(props: ImagePresentationEditorProps) {
   return <span className={`image-presentation${selected && props.editable ? ' is-selected' : ''}`} data-image-presentation
     data-image-align={presentation.align} contentEditable={false} ref={container}>
     <span className="image-presentation-frame block-rich-media-image-card" style={{ ...frameStyle, overflow: 'visible' }} ref={frame}
-      {...(props.editable ? { role: 'button', tabIndex: 0, 'aria-label': text('选择图片', 'Select image'),
-        onClick: (event: React.MouseEvent<HTMLSpanElement>) => { event.stopPropagation(); setSelected(true) },
-        onKeyDown: (event: KeyboardEvent<HTMLSpanElement>) => { if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) { event.preventDefault(); setSelected(true) } } } : {})}>
+      {...(props.editable ? { role: 'button', tabIndex: 0, 'aria-expanded': selected,
+        'aria-label': selected ? text('收起图片编辑', 'Close image editor') : text('选择图片', 'Select image'),
+        onClick: (event: React.MouseEvent<HTMLSpanElement>) => {
+          event.stopPropagation()
+          if (selected) closeEditor()
+          else setSelected(true)
+        },
+        onKeyDown: (event: KeyboardEvent<HTMLSpanElement>) => {
+          if (event.target !== event.currentTarget || !['Enter', ' '].includes(event.key)) return
+          event.preventDefault(); event.stopPropagation(); event.currentTarget.click()
+        } } : {})}>
       <span className="image-presentation-viewport" style={layout ? { position: 'absolute', inset: 0 } : undefined}>
       {failed || !presentation.src ? <span className="image-presentation-unavailable" role="status">{text('无法显示图片', 'Image unavailable')}</span>
         : <img className={`image-presentation-image block-rich-media-image${props.editable ? '' : ' markdown-inline-image'}`} alt={presentation.alt} title={presentation.title}
@@ -176,7 +217,7 @@ export function ImagePresentationEditor(props: ImagePresentationEditorProps) {
       </span>
       {selected && props.editable && <button type="button" className="image-presentation-resize" data-image-resize
         aria-label={text('调整图片大小', 'Resize image')} title={text('拖动调整大小，方向键微调', 'Drag to resize; use arrow keys to fine tune')}
-        disabled={!layout || failed} onPointerDown={event => beginDrag(event, 'resize')} {...pointerEvents}
+        disabled={!layout || failed} onPointerDown={event => beginDrag(event, 'resize')} onClick={event => event.stopPropagation()} {...pointerEvents}
         onKeyDown={event => {
           if (!layout || !event.key.startsWith('Arrow')) return
           event.preventDefault(); event.stopPropagation()
@@ -196,18 +237,23 @@ export function ImagePresentationEditor(props: ImagePresentationEditorProps) {
     </span>}
     {selected && props.editable && <span className="image-presentation-controls" data-image-controls>
       <span className="image-presentation-toolbar" role="toolbar" aria-label={text('图片编辑', 'Image editing')}>
-        {(['left', 'center', 'right'] as const).map((align, index) => <button type="button" key={align} data-image-align-button={align}
-          aria-label={(props.isZh ? ['左对齐', '居中', '右对齐'] : ['Align left', 'Align center', 'Align right'])[index]}
-          aria-pressed={presentation.align === align} onClick={() => { latest.current.onBegin?.(); commit({ ...draftRef.current, align }) }}>
-          {(props.isZh ? ['左', '中', '右'] : ['Left', 'Center', 'Right'])[index]}</button>)}
-        <button type="button" data-image-crop-toggle aria-pressed={cropping} disabled={!natural || failed}
-          onClick={() => setCropping(value => !value)}>{text('裁剪', 'Crop')}</button>
-        <button type="button" data-image-crop-reset disabled={!draft.crop} onClick={() => { latest.current.onBegin?.(); commit({ ...draftRef.current, crop: undefined }) }}>{text('重置裁剪', 'Reset crop')}</button>
-        <button type="button" data-image-open-original disabled={!draft.src} onClick={() => {
-          const { src, alt } = draftRef.current
-          void import('./AttachmentPreview').then(module => module.showImagePreview(src, alt))
-        }}>{text('查看原图', 'Open original image')}</button>
-        <button type="button" data-image-editor-close onClick={() => { cancelDrag(); setCropping(false); setSelected(false) }}>{text('完成', 'Done')}</button>
+        <span className="image-presentation-tools">
+          {(['left', 'center', 'right'] as const).map((align, index) => <button type="button" key={align} data-image-align-button={align}
+            aria-label={(props.isZh ? ['左对齐', '居中', '右对齐'] : ['Align left', 'Align center', 'Align right'])[index]}
+            aria-pressed={presentation.align === align} onClick={() => { latest.current.onBegin?.(); commit({ ...draftRef.current, align }) }}>
+            {(props.isZh ? ['左', '中', '右'] : ['Left', 'Center', 'Right'])[index]}</button>)}
+          <button type="button" data-image-crop-toggle aria-pressed={cropping} disabled={!natural || failed}
+            onClick={() => setCropping(value => !value)}>{text('裁剪', 'Crop')}</button>
+          <button type="button" data-image-crop-reset disabled={!draft.crop} onClick={() => { latest.current.onBegin?.(); commit({ ...draftRef.current, crop: undefined }) }}>{text('重置裁剪', 'Reset crop')}</button>
+          <button type="button" data-image-open-original disabled={!draft.src} onClick={() => {
+            const { src, alt } = draftRef.current
+            void import('./AttachmentPreview').then(module => module.showImagePreview(src, alt))
+          }}>{text('查看原图', 'Open original image')}</button>
+        </span>
+        <button type="button" className="primary-button image-presentation-done" data-image-editor-close
+          title={text('完成并收起图片编辑', 'Finish editing and close the image tools')} onClick={() => closeEditor(true)}>
+          <WorkspaceIcon name="check" size={17} />{text('完成', 'Done')}
+        </button>
       </span>
       {cropping && natural && <span className="image-presentation-crop-stage" data-image-crop-stage ref={cropStage}
         style={{ width: `${Math.min(natural.width, availableWidth())}px`, aspectRatio: `${natural.width}/${natural.height}` }}>
@@ -228,13 +274,13 @@ export function ImagePresentationEditor(props: ImagePresentationEditorProps) {
           onCompositionStart={() => { composing.current = true }} onCompositionEnd={event => { composing.current = false; editField('caption', event.currentTarget.value); if (pendingBlur.current) { pendingBlur.current = false; commit(draftRef.current) } }}
           onKeyDown={event => { event.stopPropagation(); if (!isImeKeyboardEvent(event.nativeEvent, composing.current) && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); commit(draftRef.current) } }} />
       </label>
-      <label className="image-presentation-field"><span>{text('替代文本', 'Alt text')}</span>
+      <label className="image-presentation-field" title={text('替代文本用于无障碍阅读', 'Alt text is used by screen readers')}><span>{text('替代文本', 'Alt text')}</span>
         <input data-image-alt-input aria-label={text('图片替代文本', 'Image alt text')} value={draft.alt}
           onFocus={() => latest.current.onBegin?.()} onChange={event => editField('alt', event.currentTarget.value)} onBlur={blurField}
           onCompositionStart={() => { composing.current = true }} onCompositionEnd={event => { composing.current = false; editField('alt', event.currentTarget.value); if (pendingBlur.current) { pendingBlur.current = false; commit(draftRef.current) } }}
           onKeyDown={event => { event.stopPropagation(); if (!isImeKeyboardEvent(event.nativeEvent, composing.current) && event.key === 'Enter') { event.preventDefault(); commit(draftRef.current) } }} />
       </label>
-      <span className="image-presentation-help">{text('拖动完成后保存 · Esc 取消当前操作 · 替代文本用于无障碍阅读', 'Release to save · Esc cancels the current action · Alt text is used by screen readers')}</span>
+      <span className="image-presentation-help">{text('点击图片或空白处收起 · Esc 取消当前操作', 'Click the image or outside to close · Esc cancels the current action')}</span>
     </span>}
   </span>
 }

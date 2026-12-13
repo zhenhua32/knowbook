@@ -108,6 +108,62 @@ test('read-only image presentation is SSR-safe and keeps caption separate from a
   assert.equal(renderToStaticMarkup(createElement(BlockImagePresentations, { content: '`![code](file:///image.svg)`', isZh: false })), '')
 })
 
+test('image tools toggle from the keyboard and return focus on Done without changing the image', async context => {
+  await withImage(context, async api => {
+    const frame = api.find('.image-presentation-frame')
+    const key = async (key: string) => {
+      await act(async () => frame.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+    }
+    assert.equal(frame.getAttribute('aria-expanded'), 'true')
+    await api.click('[data-image-resize]')
+    const done = api.find('[data-image-editor-close]')
+    done.focus()
+    await api.click('[data-image-editor-close]')
+    assert.equal(api.document.activeElement, frame)
+    assert.equal(frame.getAttribute('aria-expanded'), 'false')
+    assert.equal(api.document.querySelector('[data-image-controls]'), null)
+    await key('Enter')
+    assert.equal(frame.getAttribute('aria-expanded'), 'true')
+    await key(' ')
+    assert.equal(frame.getAttribute('aria-expanded'), 'false')
+    assert.equal(api.commits.length, 0)
+  })
+})
+
+test('a toolbar click without a native focus change still commits the active caption once before closing', async context => {
+  await withImage(context, async api => {
+    const input = api.find<HTMLTextAreaElement>('[data-image-caption-input]')
+    await act(async () => {
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'New caption')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    assert.equal(api.document.activeElement, input)
+    // The rich text format buttons prevent mousedown from moving focus.
+    const outside = api.document.createElement('button')
+    api.document.body.append(outside)
+    await act(async () => outside.click())
+    assert.deepEqual(api.commits, [{ ...initial, caption: 'New caption' }])
+    assert.equal(api.document.querySelector('[data-image-controls]'), null)
+  })
+})
+
+test('the margin dismisses image tools while cancelling a crop or composing text keeps them open', async context => {
+  await withImage(context, async api => {
+    await api.click('[data-image-crop-toggle]')
+    await api.escape()
+    assert.equal(api.document.querySelector('[data-image-crop-stage]'), null)
+    const caption = api.find('[data-image-caption-input]')
+    await act(async () => caption.dispatchEvent(new Event('compositionstart', { bubbles: true })))
+    await api.click('#mount')
+    assert.ok(api.document.querySelector('[data-image-controls]'))
+    await act(async () => caption.dispatchEvent(new Event('compositionend', { bubbles: true })))
+    await api.click('[data-image-presentation]')
+    assert.equal(api.document.querySelector('[data-image-controls]'), null)
+    assert.equal(api.commits.length, 0)
+  })
+})
+
 test('resize keeps its aspect ratio and submits once on release, while Escape cancels the next drag', async context => {
   await withImage(context, async api => {
     await api.pointer('[data-image-resize]', 'pointerdown', 200, 100)
@@ -163,6 +219,8 @@ test('original image opens only on request and the preview dialog keeps Escape',
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
     }
     const modal = api.find<HTMLDialogElement>('.attachment-image-dialog')
+    await api.click('.attachment-image-dialog img')
+    assert.ok(api.document.querySelector('[data-image-controls]'))
     assert.equal(modal.querySelector('h2')!.textContent, initial.alt)
     assert.equal(new URL(modal.querySelector('img')!.getAttribute('src')!).searchParams.get('source'), initial.src)
     const escape = new view.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
@@ -183,6 +241,7 @@ test('block image controls keep repeated asset occurrences separate and pass the
     assert.equal(api.document.querySelectorAll('.image-presentation-image')[1].getAttribute('alt'), 'Second')
     const second = '[data-image-presentation]:nth-of-type(2)'
     await api.click(`${second} .image-presentation-frame`)
+    assert.equal(api.document.querySelectorAll('[data-image-controls]').length, 1)
     await api.click(`${second} [data-image-align-button="right"]`)
     assert.equal(api.commits.length, 1)
     assert.equal(api.commits[0].alt, 'Second')

@@ -88,6 +88,26 @@ async function selectImage(image: Locator) {
   await expect(image.locator('[data-image-controls]')).toBeVisible()
 }
 
+async function expectDoneAction(image: Locator) {
+  const done = image.locator('[data-image-editor-close]')
+  await expect(done).toBeVisible()
+  await expect(done).toHaveText(/完成|Done/)
+  const layout = await done.evaluate(button => {
+    const panel = button.closest<HTMLElement>('[data-image-controls]')!
+    const style = getComputedStyle(panel)
+    const right = panel.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth)
+    const secondary = panel.querySelector('[data-image-open-original]')!
+    return {
+      rightGap: right - button.getBoundingClientRect().right,
+      overflow: panel.scrollWidth - panel.clientWidth,
+      distinct: getComputedStyle(button).backgroundColor !== getComputedStyle(secondary).backgroundColor
+    }
+  })
+  expect(Math.abs(layout.rightGap)).toBeLessThan(2)
+  expect(layout.overflow).toBeLessThan(2)
+  expect(layout.distinct).toBe(true)
+}
+
 async function drag(page: Page, handle: Locator, delta: { x: number; y: number }, cancel = false, interior = { x: .5, y: .5 }) {
   let precondition = 'visible'
   try {
@@ -188,6 +208,57 @@ async function drag(page: Page, handle: Locator, delta: { x: number; y: number }
 }
 
 for (const mode of ['rich', 'markdown'] as const) {
+  test(`${mode} image tools dismiss and switch in a narrow window without losing the caption @electron`, async ({}, testInfo) => {
+    const context = await launchElectronApp({}, { editorMode: mode })
+    try {
+      const { page } = context
+      await page.setViewportSize({ width: 760, height: 760 })
+      const { id, firstValue, secondValue } = await fixture(page, `Image tools ${mode}`)
+      const controls = images(page).locator('[data-image-controls]')
+      await selectImage(first(page))
+      await expectDoneAction(first(page))
+      await controls.screenshot({ path: testInfo.outputPath(`image-tools-${mode}-narrow.png`) })
+      await first(page).locator('[data-image-editor-close]').click()
+      await expect(controls).toHaveCount(0)
+
+      await selectImage(first(page))
+      await frame(first(page)).click()
+      await expect(controls).toHaveCount(0)
+
+      // Clicking the lower image must still reach it when the first panel collapses.
+      await selectImage(first(page))
+      await selectImage(second(page))
+      await expect(controls).toHaveCount(1)
+      await page.keyboard.press('Escape')
+      await expect(controls).toHaveCount(0)
+
+      await selectImage(first(page))
+      const caption = '保留图片说明 / keep on dismissal'
+      await first(page).locator('[data-image-caption-input]').fill(caption)
+      const body = page.locator(mode === 'markdown'
+        ? '.block-editor-row[data-block-id="presentation-before"] textarea.block-inline-textarea'
+        : '.knowbook-rich-text-editor [data-block-id="presentation-before"]')
+      await body.click()
+      await expect(controls).toHaveCount(0)
+      await save(page)
+      await expect.poll(() => savedImages(page, id)).toEqual([{ ...firstValue, caption }, secondValue])
+
+      if (mode === 'rich') {
+        // This toolbar prevents the native mousedown focus change. Dismissing
+        // must still submit the input and let the intended palette open.
+        await selectImage(first(page))
+        const alt = 'Edited before opening the colour picker'
+        await first(page).locator('[data-image-alt-input]').fill(alt)
+        await page.locator('.rich-format-bar').getByRole('button', { name: /^(Text color|文字颜色)$/ }).click()
+        await expect(controls).toHaveCount(0)
+        await expect(page.locator('.rich-text-color-palette')).toBeVisible()
+        await page.keyboard.press('Escape')
+        await save(page)
+        await expect.poll(() => savedImages(page, id)).toEqual([{ ...firstValue, caption, alt }, secondValue])
+      }
+    } finally { await closeElectronApp(context) }
+  })
+
   test(`${mode} image resize, crop, caption and alt edits preserve occurrences, history and original bytes @electron`, async ({}, testInfo) => {
     test.setTimeout(120000)
     const context = await launchElectronApp({}, { editorMode: mode })
@@ -211,6 +282,12 @@ for (const mode of ['rich', 'markdown'] as const) {
       await drag(page, first(page).locator('[data-image-resize]'), { x: 80, y: 45 })
       await expect.poll(() => width(first(page))).toBe(360)
       await drag(page, first(page).locator('[data-image-resize]'), { x: 55, y: 30 }, true)
+      await expect.poll(() => width(first(page))).toBe(360)
+      await expect(first(page).locator('[data-image-controls]')).toBeVisible()
+      // After Esc a smaller resize would otherwise release over the frame
+      // and trigger the same click that now toggles editing.
+      await drag(page, first(page).locator('[data-image-resize]'), { x: -65, y: -35 }, true)
+      await expect(first(page).locator('[data-image-controls]')).toBeVisible()
       await expect.poll(() => width(first(page))).toBe(360)
       await first(page).locator('[data-image-align-button="right"]').click()
       await expect(first(page)).toHaveAttribute('data-image-align', 'right')
@@ -236,6 +313,7 @@ for (const mode of ['rich', 'markdown'] as const) {
       // Save immediately blurs the caption. Its synchronous commit must be
       // included in this same save, without a second click or explicit wait.
       await save(page)
+      await expect(images(page).locator('[data-image-controls]')).toHaveCount(0)
       await expect.poll(async () => (await savedImages(page, id))[0].caption).toBe(editedCaption)
       const changed = await savedImages(page, id)
       expect(changed[0]).toMatchObject({ src: url, alt: '独立替代文本 / independent alt', caption: editedCaption, align: 'right', width: 360 })
@@ -254,7 +332,9 @@ for (const mode of ['rich', 'markdown'] as const) {
       await page.keyboard.press('Escape')
       await expect(preview).toHaveCount(0)
 
+      await expectDoneAction(first(page))
       await first(page).locator('[data-image-editor-close]').click()
+      await expect(images(page).locator('[data-image-controls]')).toHaveCount(0)
       await selectImage(second(page))
       await second(page).locator('[data-image-align-button="center"]').click()
       await second(page).locator('[data-image-caption-input]').fill('Only the second occurrence changed')
