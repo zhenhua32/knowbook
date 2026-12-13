@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { register } from 'node:module'
-import { act, createElement } from 'react'
+import { act, createElement, StrictMode } from 'react'
 import { EditorView } from '@codemirror/view'
 import { JSDOM } from 'jsdom'
 import type { SyncedBlocksApi, SyncedCanonicalEdit, SyncedGroupSnapshot, SyncedUpdateGroupInput } from '../src/shared/synced-blocks'
@@ -97,10 +97,13 @@ async function withSource(run: (fixture: Fixture) => Promise<void>) {
     return binding
   })
   const { createRoot } = await import('react-dom/client'), root = createRoot(dom.window.document.getElementById('mount')!)
-  const open = async (index = 0) => { await act(async () => root.render(createElement(SyncedCanonicalSourceDialog, {
-    binding: bindings[index], isZh: false, opener: dom.window.document.getElementById(index ? 'opener-b' : 'opener-a'),
-    onClose: () => { closed.push(index); root.render(null) }
-  }))) }
+  const open = async (index = 0) => {
+    const source = createElement(SyncedCanonicalSourceDialog, {
+      binding: bindings[index], isZh: false, opener: dom.window.document.getElementById(index ? 'opener-b' : 'opener-a'),
+      onClose: () => { closed.push(index); root.render(null) }
+    })
+    await act(async () => root.render(createElement(StrictMode, null, source)))
+  }
   const view = () => {
     const element = dom.window.document.querySelector<HTMLElement>('.cm-editor'); assert.ok(element)
     const result = EditorView.findFromDOM(element); assert.ok(result); return result

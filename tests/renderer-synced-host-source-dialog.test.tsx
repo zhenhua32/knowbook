@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { register } from 'node:module'
-import { act, createElement } from 'react'
+import { act, Activity, createElement, StrictMode } from 'react'
 import { EditorView } from '@codemirror/view'
 import { JSDOM } from 'jsdom'
 import type { SyncedHostWorkingBefore } from '../src/shared/synced-blocks'
@@ -40,7 +40,7 @@ type Fixture = {
   closes: () => number
   current: () => SyncedHostSourceCurrent
   setCurrent: (current: SyncedHostSourceCurrent) => void
-  render: (props: SyncedHostSourceDialogProps) => Promise<void>
+  render: (props: SyncedHostSourceDialogProps, mode?: 'visible' | 'hidden') => Promise<void>
   view: () => EditorView
   append: (text: string) => Promise<void>
   click: (label: string) => Promise<void>
@@ -54,6 +54,8 @@ async function withHost(run: (api: Fixture) => Promise<void>, options: {
   composition?: (composing: boolean) => void
   host?: SyncedHostWorkingBefore
   isZh?: boolean
+  strict?: boolean
+  activity?: boolean
 } = {}) {
   const dom = new JSDOM('<button id="opener-a">Host source A</button><button id="opener-b">Host source B</button><div id="mount"></div>',
     { url: 'https://fixture.local', pretendToBeVisual: true })
@@ -90,7 +92,11 @@ async function withHost(run: (api: Fixture) => Promise<void>, options: {
       return accepted
     }
   }
-  const render = async (next: SyncedHostSourceDialogProps) => { await act(async () => root.render(createElement(SyncedHostSourceDialog, next))) }
+  const render: Fixture['render'] = async (next, mode = 'visible') => {
+    const source = createElement(SyncedHostSourceDialog, next)
+    const content = options.activity ? createElement(Activity, { mode, children: source }) : source
+    await act(async () => root.render(options.strict ? createElement(StrictMode, null, content) : content))
+  }
   const view = () => {
     const element = dom.window.document.querySelector<HTMLElement>('.cm-editor'); assert.ok(element)
     const result = EditorView.findFromDOM(element); assert.ok(result); return result
@@ -112,6 +118,58 @@ async function withHost(run: (api: Fixture) => Promise<void>, options: {
     }
   }
 }
+
+test('StrictMode replays the ordinary Source opening with one live editor and one recovery draft until Apply', async () => {
+  const host = initialHost()
+  host.documentId = randomUUID()
+  host.workingBefore.blocks = host.workingBefore.blocks.filter(block => block.type !== 'synced-block')
+  const address = { kind: 'host' as const, documentId: host.documentId }
+  await withHost(async api => {
+    assert.equal(api.document.querySelectorAll('dialog[open] .cm-editor').length, 1)
+    await api.append(' edited')
+    const drafts = readRecoverySources(address)
+    assert.equal(drafts.length, 1)
+    assert.equal(drafts[0].source, 'Tail edited')
+    await api.click('Apply changes')
+    assert.equal(api.calls.length, 1)
+    assert.equal(api.closes(), 1)
+    assert.deepEqual(readRecoverySources(address), [])
+  }, { host, strict: true, submit: async () => true })
+})
+
+test('hiding and revealing an edited host Source retains the draft, reverse selection and recovery identity until Cancel', async () => {
+  const host = initialHost()
+  host.documentId = randomUUID()
+  const address = { kind: 'host' as const, documentId: host.documentId }
+  await withHost(async api => {
+    await api.append(' retained')
+    const view = api.view(), text = view.state.doc.toString()
+    const selection = { anchor: text.length, head: text.length - 4 }
+    await act(async () => view.dispatch({ selection }))
+    const drafts = readRecoverySources(address)
+    assert.equal(drafts.length, 1)
+    assert.equal(drafts[0].source, text)
+    assert.deepEqual(drafts[0].selection, selection)
+    await api.render(api.props, 'hidden')
+    assert.equal(api.document.querySelector('.cm-editor'), null)
+    assert.deepEqual(readRecoverySources(address), drafts)
+    await api.render(api.props, 'visible')
+    const restored = api.view().state
+    assert.equal(restored.doc.toString(), text)
+    assert.equal(restored.selection.main.anchor, selection.anchor)
+    assert.equal(restored.selection.main.head, selection.head)
+    assert.deepEqual(readRecoverySources(address), drafts)
+    await api.append(' again')
+    const updated = readRecoverySources(address)
+    assert.equal(updated.length, 1)
+    assert.equal(updated[0].sourceId, drafts[0].sourceId)
+    assert.equal(updated[0].source, text + ' again')
+    await api.click('Cancel')
+    assert.equal(api.calls.length, 0)
+    assert.equal(api.closes(), 1)
+    assert.deepEqual(readRecoverySources(address), [])
+  }, { host, activity: true })
+})
 
 test('host Source submits only exact prepared fields with complete W and closes after coordinator adoption advances editSequence', async () => {
   await withHost(async api => {

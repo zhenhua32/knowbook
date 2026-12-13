@@ -115,6 +115,7 @@ function MarkdownSourceDialogOpening<Draft extends { source: string }>(props: Ma
   const dialog = useRef<HTMLDialogElement>(null)
   const editorHost = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorView | null>(null)
+  const detachedState = useRef<EditorState | null>(null)
   const composing = useRef(false)
   const compositionCallback = useRef<((composing: boolean) => void) | undefined>(undefined)
   const mounted = useRef(false), applying = useRef<object | null>(null)
@@ -370,8 +371,7 @@ function MarkdownSourceDialogOpening<Draft extends { source: string }>(props: Ma
     } catch (error) { if (editor.current === view && canUse()) setError(String(error)) }
     finally { importLock.current = false; if (mounted.current) { setImporting(false); reportLocalState() } }
   }
-  // The view lives for the dialog's lifetime; event handlers use current props
-  // and callbacks without rebuilding its document or interrupting composition.
+  // The same editor state can attach to a new view. Its handlers read live props.
   const handlers = useRef<{ update: (update: ViewUpdate) => void; keydown: (event: KeyboardEvent) => boolean }>({
     update: (_update: ViewUpdate) => {},
     keydown: (_event: KeyboardEvent) => false
@@ -410,10 +410,14 @@ function MarkdownSourceDialogOpening<Draft extends { source: string }>(props: Ma
   }
   useLayoutEffect(() => {
     mounted.current = true
-    if (live.current.recoveryAddress) recovery.current = registerRecoverySource(live.current.sessionKey, live.current.recoveryAddress)
+    // StrictMode and Suspense can replay this effect without ending the keyed
+    // opening. Only an accepted close releases its recovery registration.
+    const { recoveryAddress, sessionKey } = live.current
+    if (recoveryAddress) recovery.current ??= registerRecoverySource(sessionKey, recoveryAddress)
     const returnFocus = live.current.getReturnFocus()
     if (canUse()) dialog.current?.showModal()
-    const view = new EditorView({ parent: editorHost.current!, state: EditorState.create({ doc: markdownSourceEditorText(current.current.draft.source),
+    const state = detachedState.current ?? EditorState.create({
+      doc: markdownSourceEditorText(current.current.draft.source),
       selection: { anchor: current.current.start, head: current.current.end },
       extensions: [session.extension, EditorState.tabSize.of(2), EditorView.lineWrapping, drawSelection(), keymap.of(standardKeymap),
         EditorView.theme({ '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
@@ -444,7 +448,9 @@ function MarkdownSourceDialogOpening<Draft extends { source: string }>(props: Ma
             return false
           }
         }))]
-    }) })
+    })
+    const view = new EditorView({ parent: editorHost.current!, state })
+    detachedState.current = null
     editor.current = view
     reportLocalState()
     if (canUse()) view.focus()
@@ -454,6 +460,8 @@ function MarkdownSourceDialogOpening<Draft extends { source: string }>(props: Ma
         && returnFocus?.isConnected && (active === document.body || active instanceof Node && dialog.current?.contains(active))
       mounted.current = false
       activePicker.current = null
+      // Preserve the draft field and selection direction across view teardown.
+      detachedState.current = view.state
       editor.current = null
       // Layout cleanup runs before React removes the modal. Close it first so
       // the background trigger is no longer inert when restoring its focus.
