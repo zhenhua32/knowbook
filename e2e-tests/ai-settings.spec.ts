@@ -19,13 +19,14 @@ type AiSettingsProbe = {
   pendingHome: { event: IpcMainInvokeEvent; resolve: (home: HomeData) => void; reject: (error: Error) => void }[]
 }
 type AiSettingsProbeGlobal = typeof globalThis & { __knowbookAiSettingsProbe?: AiSettingsProbe }
-type AiDraft = Omit<AiConfig, 'hasApiKey'> & { apiKey: string }
+type AiDraft = Omit<AiConfig, 'hasApiKey'> & { apiKey: string; timeoutSeconds: number }
 type AiFields = ReturnType<typeof aiFields>
 
-const savedConfig: Omit<AiConfig, 'hasApiKey'> = {
+const savedConfig: Omit<AiDraft, 'apiKey'> = {
   enabled: false,
   baseUrl: 'https://saved-ai.example.invalid/v1',
   model: 'saved-model',
+  timeoutSeconds: 300,
   autoSummaryOnSave: false,
   relatedNotesEnabled: true
 }
@@ -33,6 +34,7 @@ const dirtyDraft: AiDraft = {
   enabled: true,
   baseUrl: 'https://draft-ai.example.invalid/v1',
   model: 'draft-model',
+  timeoutSeconds: 600,
   autoSummaryOnSave: true,
   relatedNotesEnabled: false,
   apiKey: 'e2e-unsaved-new-key'
@@ -47,6 +49,7 @@ function aiFields(panel: Locator) {
     relatedNotes: panel.getByLabel(uiText('Retrieve related notes when asking AI', '询问 AI 时检索相关笔记'), { exact: true }),
     baseUrl: panel.getByLabel(uiText('Base URL', '基础地址'), { exact: true }),
     model: panel.getByLabel(uiText('Model', '模型'), { exact: true }),
+    timeout: panel.getByLabel(uiText('Request timeout (seconds)', '请求超时（秒）'), { exact: true }),
     apiKey: panel.getByLabel(uiText('API Key (leave blank to keep current)', 'API Key（留空表示保持当前值）'), { exact: true }),
     save: panel.locator('.settings-actions button.primary-button'),
     clear: panel.locator('.settings-inline-field button.secondary-button'),
@@ -79,6 +82,7 @@ async function setDraft(fields: AiFields, draft: AiDraft) {
   await fields.relatedNotes.setChecked(draft.relatedNotesEnabled)
   await fields.baseUrl.fill(draft.baseUrl)
   await fields.model.fill(draft.model)
+  await fields.timeout.fill(String(draft.timeoutSeconds))
   await fields.apiKey.fill(draft.apiKey)
 }
 
@@ -88,13 +92,14 @@ async function expectDraft(fields: AiFields, draft: AiDraft) {
   await expect(fields.relatedNotes).toBeChecked({ checked: draft.relatedNotesEnabled })
   await expect(fields.baseUrl).toHaveValue(draft.baseUrl)
   await expect(fields.model).toHaveValue(draft.model)
+  await expect(fields.timeout).toHaveValue(String(draft.timeoutSeconds))
   await expect(fields.apiKey).toHaveValue(draft.apiKey)
 }
 
 async function expectMutationLocked(panel: Locator, fields: AiFields, clearing: boolean) {
   await expect(panel.locator('.settings-form-fields')).toHaveAttribute('aria-busy', 'true')
   await expect(panel).not.toHaveAttribute('aria-busy', 'true')
-  for (const input of [fields.enabled, fields.autoSummary, fields.relatedNotes, fields.baseUrl, fields.model, fields.apiKey]) {
+  for (const input of [fields.enabled, fields.autoSummary, fields.relatedNotes, fields.baseUrl, fields.model, fields.timeout, fields.apiKey]) {
     await expect(input).toBeDisabled()
   }
   await expect(fields.save).toBeDisabled()
@@ -156,7 +161,8 @@ async function nativeDraft(page: Page, fields: AiFields, draft: AiDraft) {
     await nativeTabTo(page, field)
     if (await field.isChecked() !== checked) await page.keyboard.press('Space')
   }
-  for (const [field, value] of [[fields.baseUrl, draft.baseUrl], [fields.model, draft.model], [fields.apiKey, draft.apiKey]] as const) {
+  for (const [field, value] of [[fields.baseUrl, draft.baseUrl], [fields.model, draft.model],
+    [fields.timeout, String(draft.timeoutSeconds)], [fields.apiKey, draft.apiKey]] as const) {
     await nativeTabTo(page, field)
     await page.keyboard.press('ControlOrMeta+A')
     await page.keyboard.press('Backspace')
@@ -302,6 +308,7 @@ async function readStoredAiConfig(app: ElectronApplication) {
         enabled: value('ai.enabled') === 'true',
         baseUrl: value('ai.baseUrl'),
         model: value('ai.model'),
+        timeoutSeconds: Number(value('ai.timeoutSeconds')),
         autoSummaryOnSave: value('ai.autoSummaryOnSave') === 'true',
         relatedNotesEnabled: value('ai.relatedNotesEnabled') === 'true',
         hasApiKey: Boolean(storedKey),

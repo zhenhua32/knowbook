@@ -27,6 +27,7 @@ function settingsProps(isZh: boolean): SettingsProps {
     aiAutoSummaryOnSaveDraft: false, onAiAutoSummaryOnSaveChange: noop,
     aiRelatedNotesEnabledDraft: false, onAiRelatedNotesEnabledChange: noop,
     aiBaseUrlDraft: '', onAiBaseUrlChange: noop, aiModelDraft: '', onAiModelChange: noop,
+    aiTimeoutSecondsDraft: '300', onAiTimeoutSecondsChange: noop,
     aiApiKeyDraft: '', onAiApiKeyChange: noop, onClearAiApiKey: noop, aiSaving: false, aiClearingApiKey: false,
     aiSaveError: '', aiSettingsDirty: false, onResetAiSettingsDraft: noop,
     onSaveAiConfig: noop, onOpenPlugins: noop, onRestoreBackup: noop, onBackupNow: noop,

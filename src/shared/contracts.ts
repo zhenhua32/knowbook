@@ -481,6 +481,8 @@ export interface AiConfig {
   enabled: boolean
   baseUrl: string
   model: string
+  /** Per model request. Older clients may omit this field. */
+  timeoutSeconds?: number
   autoSummaryOnSave: boolean
   relatedNotesEnabled: boolean
   hasApiKey: boolean
@@ -890,6 +892,8 @@ export interface UpdateAiConfigInput {
   enabled: boolean
   baseUrl: string
   model: string
+  /** Omit to retain the saved timeout. */
+  timeoutSeconds?: number
   autoSummaryOnSave: boolean
   relatedNotesEnabled: boolean
   apiKey?: string
@@ -934,6 +938,12 @@ export interface PreviewDocumentBlockAiEditResult {
 
 export interface RunDocumentAiAutomationsResult {
   summaryGenerated: boolean
+  cancelled?: boolean
+}
+
+export interface ActiveAiSummary {
+  documentId: string
+  requestId: string
 }
 
 export interface RunPluginDocumentActionInput {
@@ -1059,8 +1069,10 @@ export interface ElectronApi {
   cancelAssistantTurn: (sessionId: AssistantSessionId) => Promise<void>
   onAssistantSessionChanged: (listener: (event: AssistantSessionChangedEvent) => void) => () => void
   searchSemanticNotes: (input: SearchSemanticNotesInput) => Promise<SemanticSearchResult[]>
-  askAiAboutDocument: (input: AskAiInput) => Promise<AskAiResult>
-  previewDocumentBlockAiEdit: (input: PreviewDocumentBlockAiEditInput) => Promise<PreviewDocumentBlockAiEditResult>
+  askAiAboutDocument: (input: AskAiInput, requestId?: string) => Promise<AskAiResult>
+  previewDocumentBlockAiEdit: (input: PreviewDocumentBlockAiEditInput, requestId?: string) => Promise<PreviewDocumentBlockAiEditResult>
+  cancelAiRequest: (requestId: string) => Promise<boolean>
+  onActiveAiSummaries: (listener: (requests: ActiveAiSummary[]) => void) => () => void
   runDocumentAiAutomations: (documentId: string) => Promise<RunDocumentAiAutomationsResult>
   runPluginDocumentAction: (input: RunPluginDocumentActionInput) => Promise<RunPluginDocumentActionResult>
   runPluginUiAction: (input: RunPluginUiActionInput) => Promise<RunPluginUiActionResult>

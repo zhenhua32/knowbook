@@ -283,8 +283,24 @@ const api: ElectronApi = {
     }
   },
   searchSemanticNotes: (input: SearchSemanticNotesInput) => ipcRenderer.invoke('knowbook:search-semantic-notes', input) as Promise<SemanticSearchResult[]>,
-  askAiAboutDocument: (input: AskAiInput) => ipcRenderer.invoke('knowbook:ask-ai-about-document', input) as Promise<AskAiResult>,
-  previewDocumentBlockAiEdit: (input: PreviewDocumentBlockAiEditInput) => ipcRenderer.invoke('knowbook:preview-document-block-ai-edit', input) as Promise<PreviewDocumentBlockAiEditResult>,
+  askAiAboutDocument: (input: AskAiInput, requestId?: string) => ipcRenderer.invoke('knowbook:ask-ai-about-document', input, requestId) as Promise<AskAiResult>,
+  previewDocumentBlockAiEdit: (input: PreviewDocumentBlockAiEditInput, requestId?: string) => ipcRenderer.invoke('knowbook:preview-document-block-ai-edit', input, requestId) as Promise<PreviewDocumentBlockAiEditResult>,
+  cancelAiRequest: (requestId) => ipcRenderer.invoke('knowbook:cancel-ai-request', requestId),
+  onActiveAiSummaries: (listener) => {
+    let awaitingSnapshot = true
+    const wrapped = (_event: Electron.IpcRendererEvent, requests: Parameters<typeof listener>[0]) => {
+      awaitingSnapshot = false
+      listener(requests)
+    }
+    ipcRenderer.on('knowbook:active-ai-summaries', wrapped)
+    void ipcRenderer.invoke('knowbook:active-ai-summaries').then(requests => {
+      if (awaitingSnapshot) listener(requests)
+    }).catch(() => { /* The renderer may already be navigating away. */ })
+    return () => {
+      awaitingSnapshot = false
+      ipcRenderer.removeListener('knowbook:active-ai-summaries', wrapped)
+    }
+  },
   runDocumentAiAutomations: (documentId: string) => ipcRenderer.invoke('knowbook:run-document-ai-automations', documentId) as Promise<RunDocumentAiAutomationsResult>,
   runPluginDocumentAction: (input: RunPluginDocumentActionInput) => ipcRenderer.invoke('knowbook:run-plugin-document-action', input) as Promise<RunPluginDocumentActionResult>,
   runPluginUiAction: (input: RunPluginUiActionInput) => ipcRenderer.invoke('knowbook:run-plugin-ui-action', input) as Promise<RunPluginUiActionResult>,

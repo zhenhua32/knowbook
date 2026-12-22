@@ -10,6 +10,7 @@ type DocumentSelectionAiPanelProps = {
   isPreviewStale: boolean
   mode: DocumentBlockAiEditMode
   onApplyPreview: () => void
+  onCancelPreview: () => void
   onClearPreview: () => void
   onCustomInstructionChange: (value: string) => void
   onGeneratePreview: () => void
@@ -33,6 +34,7 @@ export function DocumentSelectionAiPanel({
   isPreviewStale,
   mode,
   onApplyPreview,
+  onCancelPreview,
   onClearPreview,
   onCustomInstructionChange,
   onGeneratePreview,
@@ -62,7 +64,7 @@ export function DocumentSelectionAiPanel({
   return (
     <div className="preview-section">
       <p className="panel-label">{ui.aiSelectionLabel}</p>
-      <div className="ai-panel ai-selection-panel">
+      <div className="ai-panel ai-selection-panel" role="group" aria-label={ui.aiSelectionLabel}>
         <div className="ai-selection-summary">
           <strong>{ui.aiSelectionSummary(selectedBlockCount, selectedBlockActionCount)}</strong>
         </div>
@@ -91,20 +93,21 @@ export function DocumentSelectionAiPanel({
         ) : null}
 
         <div className="toolbar-inline ai-actions">
-          <button className="secondary-button" disabled={!canGeneratePreview} onClick={onGeneratePreview} type="button">
-            {previewBusy ? ui.aiSelectionGeneratingPreview : ui.aiSelectionGeneratePreview}
+          <button className="secondary-button" disabled={!previewBusy && !canGeneratePreview}
+            onClick={previewBusy ? onCancelPreview : onGeneratePreview} type="button">
+            {previewBusy ? ui.cancelAiRequest : ui.aiSelectionGeneratePreview}
           </button>
-          {previewText ? (
+          {previewText && !previewBusy ? (
             <button className="secondary-button" onClick={onClearPreview} type="button">
               {ui.aiSelectionDiscardPreview}
             </button>
           ) : null}
         </div>
 
-        <p className="mini-hint">{statusText}</p>
+        <p className="mini-hint" role="status">{previewBusy ? ui.aiSelectionGeneratingPreview : statusText}</p>
         {previewError ? <p className="mini-hint ai-context-error">{previewError}</p> : null}
 
-        {previewText ? (
+        {previewText && !previewBusy ? (
           <>
             <p className="panel-label">{ui.aiSelectionPreviewLabel}</p>
             <pre className="ai-answer ai-selection-preview">{previewText}</pre>

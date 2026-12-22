@@ -28,6 +28,7 @@ import { WebDavSyncService } from './sync/service'
 import { requestsEmptySyncReceiver } from './sync/receiver-bootstrap'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 import type {
+  ActiveAiSummary,
   AskAiInput,
   AskAiResult,
   BackupResult,
@@ -126,12 +127,15 @@ import type {
 import { encodeDocumentCatalogEntry, encodeDocumentIndexEntry } from '@shared/document-catalog-payload'
 import { scoreKeywordSearchCandidate } from '@shared/semantic-search'
 import { buildDocumentSummarySource } from '@shared/ai-summary'
+import { aiTimeoutMilliseconds } from '@shared/ai-timeout'
+import { aiFetchForTimeout, AiRequestRegistry } from './ai-request'
 import { samePluginFrameIdentity } from '@shared/plugin-frame-protocol'
 import {
   getDocumentSummarySourceVersion,
   normalizeDocumentBlockAiEditResponse,
   normalizeGeneratedDocumentSummary,
   requestAiChatCompletion,
+  sameAiEndpoint,
   resolveDocumentBlockAiEditInstruction,
   shouldGenerateDocumentSummary
 } from './ai-service'
@@ -360,7 +364,9 @@ const editorMutationChannels = new Set([
   'knowbook:delete-database-entity', 'knowbook:delete-database-entities', 'knowbook:clip-web-page',
   'knowbook:run-document-ai-automations', 'knowbook:run-plugin-document-action', 'knowbook:run-plugin-ui-action'
 ])
+const documentAiRequests = new AiRequestRegistry()
 const summaryGenerationRequests = new Map<string, {
+  requestId: string
   apiKey: string
   baseUrl: string
   controller: AbortController
@@ -781,6 +787,9 @@ function initializeServices(emptyReceiver: boolean): void {
       },
       electron,
       getMainWindow: () => mainWindow,
+      fetchImplementation: (input, init) => aiFetchForTimeout(
+        aiTimeoutMilliseconds(store.getAiConfigPublic().timeoutSeconds)
+      )(input, init),
       getAiCredentials: () => {
         const config = store.getAiConfigPublic()
         return {
@@ -880,6 +889,7 @@ function initializeServices(emptyReceiver: boolean): void {
           enabled: config.enabled,
           apiKey: getDecryptedAiApiKey(),
           baseUrl: config.baseUrl,
+          timeoutSeconds: config.timeoutSeconds,
           model: config.model
         }
       },
@@ -1126,6 +1136,7 @@ function createWindow(): ElectronBrowserWindow {
   editorCloseBarrier.registerWindow(mainWindow)
   const editorWindow = mainWindow
   const releaseRecoveryFrame = () => {
+    if (mainWindow === editorWindow) documentAiRequests.cancelAll()
     editorRecoveryService?.releaseSender(editorWindow.webContents)
     editorRecoveryReceipts?.releaseSender(editorWindow.webContents)
   }
@@ -2044,6 +2055,13 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('knowbook:update-ai-config', async (_event, input: UpdateAiConfigInput) => {
+    const previous = store.getAiConfigPublic()
+    if (previous.hasApiKey && !input.clearApiKey && !input.apiKey?.trim()
+      && !sameAiEndpoint(previous.baseUrl, input.baseUrl)) {
+      const isZh = (store.getSettingPublic('ui.language') ?? app.getLocale()).toLowerCase().startsWith('zh')
+      throw new Error(isZh ? '更换 AI 服务地址时，请填写新服务的 API Key，或先清除原密钥。'
+        : 'Enter an API key for the new AI endpoint or clear the previous key first.')
+    }
     const protectedApiKey = !input.clearApiKey && typeof input.apiKey === 'string' && input.apiKey.trim()
       ? protectAiApiKey(normalizeAiApiKey(input.apiKey))
       : undefined
@@ -2053,6 +2071,7 @@ function registerIpcHandlers(): void {
       clearApiKey: input.clearApiKey
     })
     const savedConfig = store.getAiConfigPublic()
+    assistantAgent.onAiConfigChanged(savedConfig)
     if (!savedConfig.enabled || !savedConfig.autoSummaryOnSave) {
       cancelAllDocumentSummaryGeneration()
     }
@@ -2066,7 +2085,7 @@ function registerIpcHandlers(): void {
     return savedConfig
   })
 
-  ipcMain.handle('knowbook:list-assistant-sessions', () => assistantAgent.listSessions())
+  ipcMain.handle('knowbook:list-assistant-sessions', () => assistantAgent.listSessions(store.getAiConfigPublic().baseUrl))
 
   ipcMain.handle('knowbook:create-assistant-session', (_event, input: CreateAssistantSessionRequest = {}) => {
     return assistantAgent.createSession(input)
@@ -2092,14 +2111,24 @@ function registerIpcHandlers(): void {
     return searchSemanticNotes(input)
   })
 
-  ipcMain.handle('knowbook:ask-ai-about-document', async (_event, input: AskAiInput) => {
-    const result = await askAiAboutDocument(input)
-    return result
+  ipcMain.handle('knowbook:ask-ai-about-document', (_event, input: AskAiInput, requestId?: string) => {
+    return documentAiRequests.run(requestId, signal => askAiAboutDocument(input, signal))
   })
 
-  ipcMain.handle('knowbook:preview-document-block-ai-edit', async (_event, input: PreviewDocumentBlockAiEditInput) => {
-    const result = await previewDocumentBlockAiEdit(input)
-    return result
+  ipcMain.handle('knowbook:preview-document-block-ai-edit', (_event, input: PreviewDocumentBlockAiEditInput, requestId?: string) => {
+    return documentAiRequests.run(requestId, signal => previewDocumentBlockAiEdit(input, signal))
+  })
+
+  ipcMain.handle('knowbook:active-ai-summaries', activeAiSummaries)
+  ipcMain.handle('knowbook:cancel-ai-request', (_event, requestId: string) => {
+    if (documentAiRequests.cancel(requestId)) return true
+    for (const [documentId, request] of summaryGenerationRequests) {
+      if (request.requestId === requestId) {
+        cancelDocumentSummaryGeneration(documentId)
+        return true
+      }
+    }
+    return false
   })
 
   ipcMain.handle('knowbook:run-document-ai-automations', async (_event, documentId: string) => {
@@ -2726,7 +2755,7 @@ async function updateWebClipBridgeSettings(input: UpdateWebClipBridgeSettingsInp
   })
 }
 
-async function askAiAboutDocument(input: AskAiInput): Promise<AskAiResult> {
+async function askAiAboutDocument(input: AskAiInput, signal: AbortSignal): Promise<AskAiResult> {
   const aiConfig = store.getAiConfigPublic()
   if (!aiConfig.enabled) {
     throw new Error('AI is disabled. Enable AI in settings first.')
@@ -2759,8 +2788,9 @@ async function askAiAboutDocument(input: AskAiInput): Promise<AskAiResult> {
     model: aiConfig.model,
     systemPrompt: 'You are an assistant helping users organize and improve their notes.',
     temperature: 0.3,
-    userPrompt: prompt
-  })
+    userPrompt: prompt,
+    signal
+  }, { timeoutMilliseconds: aiTimeoutMilliseconds(aiConfig.timeoutSeconds) })
 
   return {
     answer,
@@ -2769,7 +2799,8 @@ async function askAiAboutDocument(input: AskAiInput): Promise<AskAiResult> {
 }
 
 async function previewDocumentBlockAiEdit(
-  input: PreviewDocumentBlockAiEditInput
+  input: PreviewDocumentBlockAiEditInput,
+  signal: AbortSignal
 ): Promise<PreviewDocumentBlockAiEditResult> {
   if (input.selectedBlocks.length && !canAiEditBlockText(input.selectedBlocks)) {
     throw new Error('Database views cannot be edited as text by AI.')
@@ -2794,8 +2825,9 @@ async function previewDocumentBlockAiEdit(
     model: aiConfig.model,
     systemPrompt: 'You transform selected note content. Return only the edited replacement content, with no meta commentary.',
     temperature: input.mode === 'table' ? 0.2 : 0.3,
-    userPrompt: prompt
-  })
+    userPrompt: prompt,
+    signal
+  }, { timeoutMilliseconds: aiTimeoutMilliseconds(aiConfig.timeoutSeconds) })
 
   return {
     documentId: input.documentId,
@@ -2835,7 +2867,9 @@ async function runDocumentAiAutomations(documentId: string): Promise<RunDocument
     DEFAULT_DOCUMENT_SUMMARY
   )
   if (shouldGenerateSummary) {
-    const generatedSummary = await generateDocumentSummaryDeduplicated(detail, aiConfig, apiKey)
+    const request = getOrStartDocumentSummary(detail, aiConfig, apiKey)
+    const generatedSummary = await request.promise
+    if (request.controller.signal.aborted) return { summaryGenerated: false, cancelled: true }
     if (generatedSummary && generatedSummary !== detail.summary.trim()) {
       const latestAiConfig = store.getAiConfigPublic()
       const updatedDetail = latestAiConfig.enabled && latestAiConfig.autoSummaryOnSave
@@ -2896,15 +2930,25 @@ async function generateDocumentSummary(
       'Return only a compact one-sentence summary in the document language.'
     ].join('\n'),
     signal
-  })
+  }, { timeoutMilliseconds: aiTimeoutMilliseconds(aiConfig.timeoutSeconds) })
   return normalizeGeneratedDocumentSummary(summary)
 }
 
-async function generateDocumentSummaryDeduplicated(
+function activeAiSummaries(): ActiveAiSummary[] {
+  return Array.from(summaryGenerationRequests, ([documentId, { requestId }]) => ({ documentId, requestId }))
+}
+
+function notifyActiveAiSummaries(): void {
+  if (mainWindow && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send('knowbook:active-ai-summaries', activeAiSummaries())
+  }
+}
+
+function getOrStartDocumentSummary(
   detail: DocumentDetail,
   aiConfig: HomeData['aiConfig'],
   apiKey: string
-): Promise<string | null> {
+) {
   const sourceVersion = getDocumentSummarySourceVersion(detail)
   const existing = summaryGenerationRequests.get(detail.id)
   if (existing
@@ -2912,7 +2956,7 @@ async function generateDocumentSummaryDeduplicated(
     && existing.baseUrl === aiConfig.baseUrl
     && existing.model === aiConfig.model
     && existing.apiKey === apiKey) {
-    return existing.promise
+    return existing
   }
 
   existing?.controller.abort()
@@ -2927,30 +2971,39 @@ async function generateDocumentSummaryDeduplicated(
     .finally(() => {
       if (summaryGenerationRequests.get(detail.id)?.promise === promise) {
         summaryGenerationRequests.delete(detail.id)
+        notifyActiveAiSummaries()
       }
     })
 
-  summaryGenerationRequests.set(detail.id, {
+  const request = {
+    requestId: randomUUID(),
     apiKey,
     baseUrl: aiConfig.baseUrl,
     controller,
     model: aiConfig.model,
     promise,
     sourceVersion
-  })
-  return promise
+  }
+  summaryGenerationRequests.set(detail.id, request)
+  notifyActiveAiSummaries()
+  return request
 }
 
 function cancelDocumentSummaryGeneration(documentId: string): void {
-  summaryGenerationRequests.get(documentId)?.controller.abort()
+  const request = summaryGenerationRequests.get(documentId)
+  if (!request) return
+  request.controller.abort()
   summaryGenerationRequests.delete(documentId)
+  notifyActiveAiSummaries()
 }
 
 function cancelAllDocumentSummaryGeneration(): void {
+  if (!summaryGenerationRequests.size) return
   for (const request of summaryGenerationRequests.values()) {
     request.controller.abort()
   }
   summaryGenerationRequests.clear()
+  notifyActiveAiSummaries()
 }
 
 function commitGeneratedSummaryIfCurrent(
@@ -3086,6 +3139,7 @@ async function shutdownServices(): Promise<void> {
   workspaceMutationNotifier.dispose()
   await webdavSync.stop()
   pluginMutationNotifier.dispose()
+  documentAiRequests.cancelAll()
   cancelAllDocumentSummaryGeneration()
 
   try {

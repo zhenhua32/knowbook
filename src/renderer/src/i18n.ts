@@ -456,6 +456,8 @@ function createUiText(language: UiLanguage) {
       : 'Plugin actions run against the saved document. Finish editing first if you want the plugin to see your latest draft.',
     aiEditSelection: zh ? 'AI 编辑' : 'AI edit',
     askAiLabel: zh ? '询问 AI' : 'Ask AI',
+    cancelAiRequest: zh ? '取消请求' : 'Cancel request',
+    cancelAiSummary: zh ? '取消生成摘要' : 'Cancel summary',
     askAiPlaceholder: zh ? '例如：基于当前文档，给我 3 条结构优化建议' : 'For example: give me 3 structural improvement ideas for this document.',
     aiSelectionLabel: zh ? 'AI 编辑选区' : 'AI edit selection',
     aiSelectionModeSummarize: zh ? '总结' : 'Summarize',

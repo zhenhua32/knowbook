@@ -32,7 +32,7 @@ type Context = {
   render: (element: ReactNode) => Promise<void>
   change: (action: () => void) => Promise<void>
   key: (target: Element, key: string, options?: KeyboardEventInit) => Promise<KeyboardEvent>
-  fill: (input: HTMLInputElement, value: string) => Promise<void>
+  fill: (input: HTMLInputElement | HTMLTextAreaElement, value: string) => Promise<void>
 }
 async function withDom(run: (context: Context) => Promise<void>) {
   const dom = new JSDOM('<button id="opener">Block menu</button><input id="outside"><div id="mount"></div>', { pretendToBeVisual: true })
@@ -64,7 +64,7 @@ async function withDom(run: (context: Context) => Promise<void>) {
     },
     fill: async (input, value) => {
       await change(() => {
-        Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value)
         input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
       })
     }
@@ -95,8 +95,9 @@ function button(context: Context, label: string): HTMLButtonElement {
 }
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>(done => { resolve = done })
-  return { promise, resolve }
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 const tree: DocumentTreeNode[] = [
   { id: 'source', title: 'Source', path: 'Source', updatedAt: '2026-10-14', children: [] },
@@ -331,7 +332,7 @@ test('the actual text AI hook never submits a database subtree and cannot apply 
       selectedDocument: { id: 'source', title: 'Source', path: 'Source' }, getMultiBlockOperationRange: () => ({ start: 0, end: blocks.length - 1 }),
       onOpenAuxPanel: () => { opened++ }, handleBlockPaste: (_index, text) => { pasted.push(text); return true }, ui })
     return createElement(DocumentSelectionAiPanel, { ...ai, aiEnabled: true, hasApiKey: true, ui,
-      onApplyPreview: () => { ai.applyPreview() }, onClearPreview: ai.clearPreview, onCustomInstructionChange: ai.setCustomInstruction,
+      onApplyPreview: () => { ai.applyPreview() }, onCancelPreview: ai.cancelPreview, onClearPreview: ai.clearPreview, onCustomInstructionChange: ai.setCustomInstruction,
       onGeneratePreview: () => { void ai.generatePreview() }, onModeChange: ai.setMode,
       selectedBlockActionCount: ai.selectedBlockActionCount, selectedBlockCount: ai.selectedBlockCount })
   }
@@ -369,6 +370,67 @@ test('the actual text AI hook never submits a database subtree and cannot apply 
   assert.equal(recordedRequests().length, 2, 'the new protected selection must not issue another text AI request')
   assert.deepEqual(pasted, ['Valid prose'], 'a late text result must never be pasted into a database atom or its parent')
   assert.deepEqual(current, protectedSelection)
+}))
+
+test('cancelling a selection preview releases the editor and ignores late replies across retries and navigation', async () => withDom(async context => {
+  const { useDocumentSelectionAiState } = await import('../src/renderer/src/hooks/useDocumentSelectionAiState')
+  const { DocumentSelectionAiPanel } = await import('../src/renderer/src/components/DocumentSelectionAiPanel')
+  const requests: Array<{ id: string; response: ReturnType<typeof deferred<{ replacementText: string }>> }> = []
+  const cancelled: string[] = [], applied: string[] = []
+  Object.defineProperty(context.window, 'knowbook', { value: {
+    previewDocumentBlockAiEdit: (_input: unknown, id: string) => {
+      const response = deferred<{ replacementText: string }>()
+      requests.push({ id, response })
+      return response.promise
+    },
+    cancelAiRequest: async (id: string) => { cancelled.push(id); return true }
+  } })
+  const ui = getUiText('zh-CN')
+  function Harness({ id, open }: { id: string; open: boolean }) {
+    const ai = useDocumentSelectionAiState({ aiEnabled: true, hasApiKey: true, documentsAuxPanelOpen: open,
+      draftBlocks: [paragraph('original')], draftTitle: id, draftSummary: '', selectedBlockRange: { start: 0, end: 0 },
+      selectedDocument: { id, title: id, path: id }, getMultiBlockOperationRange: range => range,
+      onOpenAuxPanel: noop, handleBlockPaste: (_index, text) => { applied.push(text); return true }, ui })
+    return open ? createElement(DocumentSelectionAiPanel, { ...ai, aiEnabled: true, hasApiKey: true, ui,
+      onApplyPreview: ai.applyPreview, onCancelPreview: ai.cancelPreview, onClearPreview: ai.clearPreview,
+      onCustomInstructionChange: ai.setCustomInstruction, onGeneratePreview: ai.generatePreview, onModeChange: ai.setMode }) : null
+  }
+  const render = (id: string, open = true) => context.render(createElement(Harness, { id, open }))
+  const click = (label: string) => context.change(() => button(context, label).click())
+  await render('first')
+  await click(ui.aiSelectionModeCustom)
+  await context.fill(context.document.querySelector('textarea')!, '保持原意')
+  await click(ui.aiSelectionGeneratePreview)
+  assert.equal(context.document.querySelector('[role="status"]')?.textContent, ui.aiSelectionGeneratingPreview)
+  assert.ok(requests[0].id)
+  await click('取消请求')
+  assert.deepEqual(cancelled, [requests[0].id])
+  assert.equal(button(context, ui.aiSelectionGeneratePreview).disabled, false)
+  assert.equal(context.document.querySelector('textarea')?.value, '保持原意')
+
+  await click(ui.aiSelectionGeneratePreview)
+  assert.notEqual(requests[1].id, requests[0].id)
+  await context.change(() => requests[0].response.resolve({ replacementText: '迟到的回复' }))
+  assert.equal(context.document.querySelector('.ai-selection-preview'), null)
+  await click('取消请求')
+  await click(ui.aiSelectionGeneratePreview)
+  await context.change(() => requests[2].response.resolve({ replacementText: '本次回复' }))
+  await context.change(() => requests[1].response.reject(new Error('Cancelled')))
+  assert.equal(context.document.querySelector('.ai-context-error'), null)
+  assert.equal(context.document.querySelector('.ai-selection-preview')?.textContent, '本次回复')
+  await click(ui.aiSelectionApplyPreview)
+  assert.deepEqual(applied, ['本次回复'])
+
+  await click(ui.aiSelectionGeneratePreview)
+  await render('first', false)
+  await render('first')
+  await click(ui.aiSelectionGeneratePreview)
+  await render('second')
+  await context.change(() => requests[4].response.resolve({ replacementText: '上一文档' }))
+  assert.equal(context.document.querySelector('.ai-selection-preview'), null)
+  await click(ui.aiSelectionGeneratePreview)
+  await context.render(null)
+  assert.deepEqual(cancelled, [0, 1, 3, 4, 5].map(index => requests[index].id))
 }))
 
 test('source right-click freezes explicitly selected IDs without adding hidden descendants, while outside the selection targets itself', async () => withDom(async context => {

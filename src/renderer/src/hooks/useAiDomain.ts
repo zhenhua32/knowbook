@@ -72,17 +72,12 @@ export function useAiDomain({
     hasApiKey: aiConfig.hasApiKey,
     isZh,
     onAiPromptChange: aiState.setAiPromptDraft,
-    onAskAi: () => {
-      void aiState.askAiOnSelectedDocument()
-    },
-    onRetryAi: () => { void aiState.retryFailedAiRequest() },
-    onFindRelatedNotes: () => {
-      void aiState.findRelatedNotesForPrompt()
-    },
+    onCancelAiQuestion: aiState.cancelAiQuestion,
+    onAskAi: aiState.askAiOnSelectedDocument,
+    onRetryAi: aiState.retryFailedAiRequest,
+    onFindRelatedNotes: aiState.findRelatedNotesForPrompt,
     onOpenDocument,
-    onRunEnabledAutomations: () => {
-      void aiState.runEnabledAiAutomationsOnSelectedDocument()
-    },
+    onRunEnabledAutomations: aiState.runEnabledAiAutomationsOnSelectedDocument,
     selectedDocument,
     documentOptions,
     contextDocumentId,

@@ -3,8 +3,9 @@ import type {
   PreviewDocumentBlockAiEditInput
 } from '@shared/contracts'
 import { buildAiAuthorizationHeader } from './ai-auth'
+import { aiFetchForTimeout, waitForAiResponse } from './ai-request'
+import { aiTimeoutMilliseconds } from '../shared/ai-timeout'
 
-const DEFAULT_AI_REQUEST_TIMEOUT_MS = 60_000
 const MAX_AI_ERROR_BODY_LENGTH = 4_000
 
 type FetchImplementation = (
@@ -136,25 +137,37 @@ export function buildAiChatCompletionsEndpoint(baseUrl: string): string {
   return endpointUrl.toString()
 }
 
+/** Compare actual request destinations, including the tenant path and port. */
+export function sameAiEndpoint(previous: unknown, current: string): boolean {
+  if (typeof previous !== 'string') return false
+  try {
+    return buildAiChatCompletionsEndpoint(previous) === buildAiChatCompletionsEndpoint(current)
+  } catch {
+    return false
+  }
+}
+
 export async function requestAiChatCompletion(
   input: AiChatCompletionInput,
   options: AiChatCompletionOptions = {}
 ): Promise<string> {
   const endpoint = buildAiChatCompletionsEndpoint(input.baseUrl)
   const authorization = buildAiAuthorizationHeader(input.apiKey)
-  const fetchImplementation = options.fetchImplementation ?? fetch
-  const timeoutMilliseconds = options.timeoutMilliseconds ?? DEFAULT_AI_REQUEST_TIMEOUT_MS
+  const timeoutMilliseconds = options.timeoutMilliseconds ?? aiTimeoutMilliseconds()
+  const fetchImplementation = options.fetchImplementation ?? aiFetchForTimeout(timeoutMilliseconds)
   const timeoutController = new AbortController()
+  const signal = input.signal ? AbortSignal.any([input.signal, timeoutController.signal]) : timeoutController.signal
+  signal.throwIfAborted()
   // Node's AbortSignal.timeout() uses an unref'ed timer, so an otherwise idle
   // process can exit while an injected or mocked fetch is still pending.
   const timeout = setTimeout(() => {
-    timeoutController.abort()
+    timeoutController.abort(new Error(`${input.failureLabel} timed out after ${timeoutMilliseconds} ms. Endpoint: ${endpoint}.`))
   }, timeoutMilliseconds)
 
   try {
     let response: Response
     try {
-      response = await fetchImplementation(endpoint, {
+      response = await waitForAiResponse(fetchImplementation(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -174,19 +187,10 @@ export async function requestAiChatCompletion(
           ],
           temperature: input.temperature
         }),
-        signal: input.signal
-          ? AbortSignal.any([input.signal, timeoutController.signal])
-          : timeoutController.signal
-      })
+        signal
+      }), signal)
     } catch (error) {
-      if (input.signal?.aborted) {
-        throw error
-      }
-
-      if (timeoutController.signal.aborted) {
-        throw new Error(`${input.failureLabel} timed out after ${timeoutMilliseconds} ms. Endpoint: ${endpoint}.`)
-      }
-
+      signal.throwIfAborted()
       const reason = error instanceof Error ? error.message : String(error)
       throw new Error(`${input.failureLabel} failed before the AI service responded. Check the AI Base URL, network connectivity, proxy, and TLS certificate. Endpoint: ${endpoint}. Reason: ${reason}`)
     }
@@ -194,16 +198,9 @@ export async function requestAiChatCompletion(
     if (!response.ok) {
       let errorBody = ''
       try {
-        errorBody = (await raceRequestBodyAgainstTimeout(
-          response.text(),
-          timeoutController,
-          input,
-          timeoutMilliseconds
-        )).slice(0, MAX_AI_ERROR_BODY_LENGTH)
-      } catch (error) {
-        if (isRequestAbortError(error, timeoutController)) {
-          throw error
-        }
+        errorBody = (await waitForAiResponse(response.text(), signal)).slice(0, MAX_AI_ERROR_BODY_LENGTH)
+      } catch {
+        signal.throwIfAborted()
         errorBody = response.statusText
       }
       throw new Error(`${input.failureLabel} failed (${response.status}): ${errorBody}`)
@@ -211,20 +208,14 @@ export async function requestAiChatCompletion(
 
     let payload: unknown
     try {
-      payload = await raceRequestBodyAgainstTimeout(
-        response.json(),
-        timeoutController,
-        input,
-        timeoutMilliseconds
-      )
+      payload = await waitForAiResponse(response.json(), signal)
     } catch (error) {
-      if (isRequestAbortError(error, timeoutController)) {
-        throw error
-      }
+      signal.throwIfAborted()
       const reason = error instanceof Error ? error.message : String(error)
       throw new Error(`${input.failureLabel} returned invalid JSON. Endpoint: ${endpoint}. Reason: ${reason}`)
     }
 
+    signal.throwIfAborted()
     const content = getAiMessageContent(payload)
     if (!content) {
       throw new Error(input.emptyResponseMessage)
@@ -234,29 +225,6 @@ export async function requestAiChatCompletion(
   } finally {
     clearTimeout(timeout)
   }
-}
-
-function isRequestAbortError(error: unknown, timeoutController: AbortController): boolean {
-  return timeoutController.signal.aborted && error instanceof Error && error.message.includes('timed out')
-}
-
-async function raceRequestBodyAgainstTimeout<T>(
-  bodyTask: Promise<T>,
-  timeoutController: AbortController,
-  input: AiChatCompletionInput,
-  timeoutMilliseconds: number
-): Promise<T> {
-  const abortOutcome = new Promise<never>((_resolve, reject) => {
-    if (timeoutController.signal.aborted) {
-      reject(new Error(`${input.failureLabel} timed out after ${timeoutMilliseconds} ms.`))
-      return
-    }
-    timeoutController.signal.addEventListener('abort', () => {
-      reject(new Error(`${input.failureLabel} timed out after ${timeoutMilliseconds} ms.`))
-    }, { once: true })
-  })
-
-  return Promise.race([bodyTask, abortOutcome])
 }
 
 function getAiMessageContent(payload: unknown): string | null {

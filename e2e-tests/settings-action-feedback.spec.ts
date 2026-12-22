@@ -9,7 +9,7 @@ type Pending = { event: IpcMainInvokeEvent; input: unknown; resolve: (value: unk
 type Probe = { original: Handler; originalRead?: Handler; pending: Pending[]; calls: number; reads: number; failRead: boolean; bridgeWrites: UpdateWebClipBridgeSettingsInput[] }
 type ProbeGlobal = typeof globalThis & { __knowbookActionFeedbackProbe?: Probe }
 
-const savedAi = { enabled: false, autoSummaryOnSave: false, relatedNotesEnabled: true,
+const savedAi = { enabled: false, timeoutSeconds: 300, autoSummaryOnSave: false, relatedNotesEnabled: true,
   baseUrl: 'https://saved-feedback-ai.example.invalid/v1', model: 'saved-feedback-model' }
 const aiDraft = { ...savedAi, relatedNotesEnabled: false, baseUrl: 'https://draft-feedback-ai.example.invalid/v1',
   model: 'draft-feedback-model', apiKey: 'e2e-feedback-new-key' }

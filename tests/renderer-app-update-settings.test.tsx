@@ -31,6 +31,7 @@ function initialProps(isZh: boolean): Props {
     aiEnabledDraft: false, onAiEnabledChange: noop, aiAutoSummaryOnSaveDraft: false, onAiAutoSummaryOnSaveChange: noop,
     aiRelatedNotesEnabledDraft: false, onAiRelatedNotesEnabledChange: noop, aiBaseUrlDraft: '', onAiBaseUrlChange: noop,
     aiModelDraft: '', onAiModelChange: noop, aiApiKeyDraft: '', onAiApiKeyChange: noop, onClearAiApiKey: noop,
+    aiTimeoutSecondsDraft: '300', onAiTimeoutSecondsChange: noop,
     aiSaving: false, aiClearingApiKey: false, onSaveAiConfig: noop, onOpenPlugins: noop, onRestoreBackup: noop, onBackupNow: noop,
     aiSaveError: '', aiSettingsDirty: false, onResetAiSettingsDraft: noop,
     appUpdateState: null, appUpdateRefreshing: false, appUpdateLoading: false, appUpdateLoadError: null,

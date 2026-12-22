@@ -1021,12 +1021,35 @@ test('ai config persists defaults, api key, and auto-summary flag', () => {
   })
 })
 
+test('AI timeout defaults to 300 seconds, persists in seconds and tolerates older settings writers', () => {
+  withStore((store, backupRoot) => {
+    const config = { enabled: true, baseUrl: 'https://local.invalid/v1', model: 'local',
+      autoSummaryOnSave: false, relatedNotesEnabled: true }
+    assert.equal(store.getAiConfigPublic().timeoutSeconds, 300)
+    store.updateAiConfig({ ...config, timeoutSeconds: 1, apiKey: 'test-key' })
+    assert.equal(store.getHomeData(backupRoot).aiConfig.timeoutSeconds, 1)
+    store.updateAiConfig({ ...config, timeoutSeconds: 86_400 })
+    assert.equal(store.getSettingPublic('ai.timeoutSeconds'), '86400')
+    store.updateAiConfig({ ...config, clearApiKey: true })
+    assert.equal(store.getAiConfigPublic().timeoutSeconds, 86_400)
+    for (const timeoutSeconds of [0, -1, 0.5, 86_401, Infinity, NaN, '10', null]) {
+      assert.throws(() => store.updateAiConfig({ ...config, enabled: false, timeoutSeconds: timeoutSeconds as number }), /timeout/)
+    }
+    assert.deepEqual(store.getAiConfigPublic(), { ...config, hasApiKey: false, timeoutSeconds: 86_400 })
+    for (const value of ['', '0', '-15', '1e3', '123s', '999999']) {
+      store.saveSetting('ai.timeoutSeconds', value)
+      assert.equal(store.getAiConfigPublic().timeoutSeconds, 300)
+    }
+  })
+})
+
 test('AI config updates roll back as a unit when API key persistence fails', () => {
   withStore((store) => {
     store.updateAiConfig({
       enabled: false,
       baseUrl: 'https://old.example.test/v1',
       model: 'old-model',
+      timeoutSeconds: 600,
       autoSummaryOnSave: false,
       relatedNotesEnabled: false
     })
@@ -1046,6 +1069,7 @@ test('AI config updates roll back as a unit when API key persistence fails', () 
         enabled: true,
         baseUrl: 'https://new.example.test/v1',
         model: 'new-model',
+        timeoutSeconds: 1,
         autoSummaryOnSave: true,
         relatedNotesEnabled: true,
         apiKey: 'protected-secret'
@@ -1056,6 +1080,7 @@ test('AI config updates roll back as a unit when API key persistence fails', () 
       enabled: false,
       baseUrl: 'https://old.example.test/v1',
       model: 'old-model',
+      timeoutSeconds: 600,
       autoSummaryOnSave: false,
       relatedNotesEnabled: false,
       hasApiKey: false

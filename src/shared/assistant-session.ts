@@ -17,6 +17,8 @@ export interface AssistantSessionSummary {
   title: string
   activeDocumentId: string | null
   modelConfig: PluginJsonValue
+  /** Computed for the current settings, never stored in the session. */
+  providerChanged?: boolean
   status: AssistantSessionStatus
   activeTurnId: AssistantTurnId | null
   lastSeq: number

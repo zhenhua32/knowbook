@@ -436,6 +436,7 @@
 }
 
 .settings-bridge-read-error [role='alert'],
+.settings-ai-model-row [role='alert'],
 .settings-action-feedback [role='alert'],
 .settings-bridge-port-error {
   color: color-mix(in srgb, var(--kb-danger) 90%, var(--kb-text));
@@ -473,6 +474,21 @@
 .settings-toggle-list {
   display: grid;
   gap: 6px;
+}
+
+.settings-ai-model-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.settings-ai-model-row .editor-label {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+
+.settings-ai-model-row .editor-label:first-child {
+  flex: 2 1 220px;
 }
 
 .settings-inline-field {

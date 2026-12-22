@@ -1,119 +1,54 @@
 import type { AppMessageHandler } from '../notify'
 import type { ComponentProps } from 'react'
-import type { RecentDocument, WorkspaceSummary } from '@shared/contracts'
-import type { UiLanguage, UiText } from '../i18n'
+import type { AiDomainState } from '../types/appDomains'
 import { DashboardSettingsSection } from '../sections/DashboardSettingsSection'
 import { useSettingsState } from './useSettingsState'
 
 type DashboardSettingsSectionProps = ComponentProps<typeof DashboardSettingsSection>
 
-export type UseSettingsDomainParams = {
-  aiApiKeyDraft: string
-  aiAutoSummaryOnSaveDraft: boolean
-  aiBaseUrlDraft: string
-  aiEnabledDraft: boolean
-  aiRelatedNotesEnabledDraft: boolean
-  aiEndpoint: string
-  aiModelDraft: string
-  aiSaving: boolean
-  aiClearingApiKey: boolean
-  aiSaveError: string
-  aiSettingsDirty: boolean
-  onResetAiSettingsDraft: () => void
-  isSettingsPage: boolean
-  isZh: boolean
-  loading: boolean
-  onAiApiKeyChange: (value: string) => void
-  onClearAiApiKey: () => void
-  onAiAutoSummaryOnSaveChange: (value: boolean) => void
-  onAiBaseUrlChange: (value: string) => void
-  onAiEnabledChange: (value: boolean) => void
-  onAiModelChange: (value: string) => void
-  onAiRelatedNotesEnabledChange: (value: boolean) => void
-  onBackupNow: () => void
+export type UseSettingsDomainParams = Pick<DashboardSettingsSectionProps,
+  'aiEndpoint' | 'isSettingsPage' | 'isZh' | 'loading' | 'onBackupNow' | 'onOpenDocument' | 'onOpenPlugins'
+  | 'onRestoreBackup' | 'onUiLanguageChange' | 'recentDocuments' | 'summary' | 'ui' | 'uiLanguage'> & {
+  ai: AiDomainState
   onMessage: AppMessageHandler
-  onOpenDocument: (documentId: string) => void
-  onOpenPlugins: () => void
-  onRestoreBackup: () => void
-  onSaveAiConfig: () => void | Promise<void>
-  onUiLanguageChange: (language: UiLanguage) => void
-  recentDocuments: RecentDocument[]
-  summary: WorkspaceSummary
-  ui: UiText
-  uiLanguage: UiLanguage
 }
 
-export function useSettingsDomain({
-  aiApiKeyDraft,
-  aiAutoSummaryOnSaveDraft,
-  aiBaseUrlDraft,
-  aiEnabledDraft,
-  aiRelatedNotesEnabledDraft,
-  aiEndpoint,
-  aiModelDraft,
-  aiSaving,
-  aiClearingApiKey,
-  aiSaveError,
-  aiSettingsDirty,
-  onResetAiSettingsDraft,
-  isSettingsPage,
-  isZh,
-  loading,
-  onAiApiKeyChange,
-  onClearAiApiKey,
-  onAiAutoSummaryOnSaveChange,
-  onAiBaseUrlChange,
-  onAiEnabledChange,
-  onAiModelChange,
-  onAiRelatedNotesEnabledChange,
-  onBackupNow,
-  onMessage,
-  onOpenDocument,
-  onOpenPlugins,
-  onRestoreBackup,
-  onSaveAiConfig,
-  onUiLanguageChange,
-  recentDocuments,
-  summary,
-  ui,
-  uiLanguage
-}: UseSettingsDomainParams) {
+export function useSettingsDomain({ ai, onMessage, ...page }: UseSettingsDomainParams) {
   const settingsState = useSettingsState({
-    isSettingsPageActive: isSettingsPage,
-    ui,
+    isSettingsPageActive: page.isSettingsPage,
+    ui: page.ui,
     onMessage
   })
 
   const sectionProps: DashboardSettingsSectionProps = {
-    aiApiKeyDraft,
-    aiAutoSummaryOnSaveDraft,
-    aiBaseUrlDraft,
-    aiEnabledDraft,
-    aiRelatedNotesEnabledDraft,
-    aiEndpoint,
-    aiModelDraft,
-    aiSaving,
-    aiClearingApiKey,
-    aiSaveError,
-    aiSettingsDirty,
-    onResetAiSettingsDraft,
+    ...page,
+    aiApiKeyDraft: ai.aiApiKeyDraft,
+    aiAutoSummaryOnSaveDraft: ai.aiAutoSummaryOnSaveDraft,
+    aiBaseUrlDraft: ai.aiBaseUrlDraft,
+    aiEnabledDraft: ai.aiEnabledDraft,
+    aiRelatedNotesEnabledDraft: ai.aiRelatedNotesEnabledDraft,
+    aiModelDraft: ai.aiModelDraft,
+    aiTimeoutSecondsDraft: ai.aiTimeoutSecondsDraft,
+    aiSaving: ai.aiSaving,
+    aiClearingApiKey: ai.aiClearingApiKey,
+    aiSaveError: ai.aiSaveError,
+    aiSettingsDirty: ai.aiSettingsDirty,
+    onResetAiSettingsDraft: ai.resetAiSettingsDraft,
+    onAiApiKeyChange: ai.setAiApiKeyDraft,
+    onClearAiApiKey: ai.clearAiApiKey,
+    onAiAutoSummaryOnSaveChange: ai.setAiAutoSummaryOnSaveDraft,
+    onAiBaseUrlChange: ai.setAiBaseUrlDraft,
+    onAiEnabledChange: ai.setAiEnabledDraft,
+    onAiRelatedNotesEnabledChange: ai.setAiRelatedNotesEnabledDraft,
+    onAiModelChange: ai.setAiModelDraft,
+    onAiTimeoutSecondsChange: ai.setAiTimeoutSecondsDraft,
+    onSaveAiConfig: ai.saveAiConfig,
     appUpdateRefreshing: settingsState.appUpdateRefreshing,
     appUpdateState: settingsState.appUpdateState,
     appUpdateLoading: settingsState.appUpdateLoading,
     appUpdateLoadError: settingsState.appUpdateLoadError,
     appUpdateCheckError: settingsState.appUpdateCheckError,
     appUpdateCanCheck: settingsState.appUpdateCanCheck,
-    isSettingsPage,
-    isZh,
-    loading,
-    onAiApiKeyChange,
-    onClearAiApiKey,
-    onAiAutoSummaryOnSaveChange,
-    onAiBaseUrlChange,
-    onAiEnabledChange,
-    onAiRelatedNotesEnabledChange,
-    onAiModelChange,
-    onBackupNow,
     onCheckForAppUpdates: settingsState.checkForAppUpdates,
     onReloadAppUpdateState: settingsState.reloadAppUpdateState,
     onInstallAppUpdate: () => {
@@ -121,18 +56,9 @@ export function useSettingsDomain({
     },
     onCopyWebClipBridgeEndpoint: settingsState.copyWebClipBridgeEndpoint,
     onCopyWebClipBridgeToken: settingsState.copyWebClipBridgeToken,
-    onOpenDocument,
-    onOpenPlugins,
-    onRestoreBackup,
-    onSaveAiConfig,
     onRegenerateWebClipBridgeToken: () => settingsState.saveWebClipBridgeSettings(true),
     onSaveWebClipBridgeSettings: () => settingsState.saveWebClipBridgeSettings(false),
     onReloadWebClipBridgeStatus: settingsState.reloadWebClipBridgeStatus,
-    onUiLanguageChange,
-    recentDocuments,
-    summary,
-    ui,
-    uiLanguage,
     webClipBridgeEnabledDraft: settingsState.webClipBridgeEnabledDraft,
     webClipBridgePortDraft: settingsState.webClipBridgePortDraft,
     webClipBridgePortError: settingsState.webClipBridgePortError,

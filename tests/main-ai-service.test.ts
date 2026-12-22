@@ -13,6 +13,7 @@ import {
   resolveDocumentBlockAiEditInstruction,
   shouldGenerateDocumentSummary
 } from '../src/main/ai-service.ts'
+import { AiRequestRegistry } from '../src/main/ai-request.ts'
 import {
   buildAiAuthorizationHeader,
   normalizeAiApiKey
@@ -217,6 +218,47 @@ test('AI completion request distinguishes caller cancellation from timeout', asy
     }),
     /AI test request timed out after 5 ms/
   )
+})
+
+test('document AI defaults to a five-minute total deadline even if fetch ignores the signal', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let signal!: AbortSignal
+  const pending = requestAiChatCompletion(defaultRequest, {
+    fetchImplementation: async (_url, options) => {
+      signal = options!.signal!
+      return new Promise<Response>(() => {})
+    }
+  })
+  t.mock.timers.tick(299_999)
+  assert.equal(signal.aborted, false)
+  t.mock.timers.tick(1)
+  assert.equal(signal.aborted, true)
+  await assert.rejects(pending, /timed out after 300000 ms/)
+})
+
+test('cancelling a question during body read leaves a parallel preview running and ignores late results', async () => {
+  const requests = new AiRequestRegistry()
+  let reading!: () => void
+  const started = new Promise<void>(resolve => { reading = resolve })
+  let release!: (result: string) => void
+  const preview = requests.run('preview', () => new Promise<string>(resolve => { release = resolve }))
+  const question = requests.run('question', signal => requestAiChatCompletion({ ...defaultRequest, signal }, {
+    fetchImplementation: async () => ({
+      ok: true,
+      json: () => { reading(); return new Promise(() => {}) }
+    } as unknown as Response)
+  }))
+  await started
+  await assert.rejects(requests.run('question', async () => 'duplicate'), /duplicate/)
+  assert.equal(requests.cancel('question'), true)
+  await assert.rejects(question, { name: 'AbortError' })
+  assert.equal(requests.cancel('question'), false)
+  release('preview text')
+  assert.equal(await preview, 'preview text')
+  assert.equal(requests.cancel('preview'), false)
+  const obsolete = requests.run('obsolete', async () => 'late response')
+  requests.cancelAll()
+  await assert.rejects(obsolete, { name: 'AbortError' })
 })
 
 test('summary helpers enforce eligibility, stable source versions, and output cleanup', () => {

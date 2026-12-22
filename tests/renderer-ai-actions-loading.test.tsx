@@ -101,6 +101,53 @@ for (const operation of ['ask', 'related', 'automation'] as const) test(`cold AI
   })
 })
 
+test('cancel ignores a cold question and a late reply without touching a newer question or draft', async () => {
+  const chunk = deferred<Actions>()
+  const requests: Array<{ id: string; result: ReturnType<typeof deferred<{ answer: string; references: [] }>> }> = []
+  const cancelled: string[] = []
+  await withAi(() => chunk.promise, {
+    askAiAboutDocument: (_input, id) => {
+      assert.ok(id)
+      const result = deferred<{ answer: string; references: [] }>()
+      requests.push({ id, result })
+      return result.promise
+    },
+    cancelAiRequest: async id => { cancelled.push(id); return true }
+  }, async context => {
+    const cold = await context.begin(state => state.askAiOnSelectedDocument())
+    await context.edit(state => state.cancelAiQuestion())
+    await context.settle(() => chunk.resolve(actions), cold.completion)
+    assert.equal(requests.length, 0)
+    const pending = await context.begin(state => state.askAiOnSelectedDocument())
+    await context.edit(state => { state.setAiPromptDraft('next question'); state.cancelAiQuestion() })
+    assert.equal(cancelled.at(-1), requests[0].id)
+    assert.equal(context.state().aiAsking, false)
+    assert.equal(context.state().aiPromptDraft, 'next question')
+    const next = await context.begin(state => state.askAiOnSelectedDocument())
+    assert.notEqual(requests[1].id, requests[0].id)
+    await context.settle(() => requests[0].result.reject(new Error('cancelled')), pending.completion)
+    assert.equal(context.state().aiAsking, true)
+    assert.equal(context.state().aiAnswerError, '')
+    await context.settle(() => requests[1].result.resolve({ answer: 'fresh', references: [] }), next.completion)
+    assert.equal(context.state().aiAnswer, 'fresh')
+  })
+})
+
+test('cancelled manual summary never reloads or replaces a draft and never announces success', async () => {
+  let reads = 0
+  await withAi(async () => actions, {
+    runDocumentAiAutomations: async () => ({ summaryGenerated: false, cancelled: true }),
+    getHomeData: async () => { reads++; return {} as HomeData },
+    getDocumentDetail: async () => { reads++; return null }
+  }, async context => {
+    const pending = await context.begin(state => state.runEnabledAiAutomationsOnSelectedDocument())
+    await context.settle(() => {}, pending.completion)
+    assert.equal(context.state().aiAutomationsRunning, false)
+    assert.equal(reads, 0)
+    assert.deepEqual(context.messages, [])
+  })
+})
+
 test('unmount before the AI action chunk arrives cannot start a request or a clear-key confirmation', async () => {
   for (const operation of ['save', 'clear', 'ask', 'related', 'automation'] as const) {
     const chunk = deferred<Actions>(); let requests = 0

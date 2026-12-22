@@ -1,10 +1,11 @@
 import type { PluginJsonValue } from '@shared/plugin-platform'
+import { aiTimeoutMilliseconds } from '@shared/ai-timeout'
+import { aiFetchForTimeout, waitForAiResponse } from '../ai-request'
 import { buildAiChatCompletionsEndpoint } from '../ai-service'
 import { buildAiAuthorizationHeader } from '../ai-auth'
 import type { AssistantModelMessage } from './projection'
 import { clonePluginRuntimeJson } from '../plugin-platform/runtime-json'
 
-const DEFAULT_REQUEST_TIMEOUT_MS = 90_000
 const MAX_ERROR_BODY_CHARS = 4_000
 
 type FetchImplementation = (
@@ -24,6 +25,7 @@ export interface AssistantModelCompletionInput {
   apiKey: string
   baseUrl: string
   model: string
+  timeoutMilliseconds?: number
   systemPrompt: string
   messages: readonly AssistantModelMessage[]
   tools: readonly AssistantModelToolDefinition[]
@@ -68,12 +70,12 @@ export class OpenAiCompatibleAssistantModelAdapter implements AssistantModelAdap
     jsonSchema: true,
     multimodal: false
   })
-  private readonly fetchImplementation: FetchImplementation
-  private readonly timeoutMilliseconds: number
+  private readonly fetchImplementation?: FetchImplementation
+  private readonly timeoutMilliseconds?: number
 
   constructor(options: OpenAiCompatibleAssistantModelAdapterOptions = {}) {
-    this.fetchImplementation = options.fetchImplementation ?? fetch
-    this.timeoutMilliseconds = options.timeoutMilliseconds ?? DEFAULT_REQUEST_TIMEOUT_MS
+    this.fetchImplementation = options.fetchImplementation
+    this.timeoutMilliseconds = options.timeoutMilliseconds
   }
 
   async complete(input: AssistantModelCompletionInput): Promise<AssistantModelCompletion> {
@@ -81,16 +83,19 @@ export class OpenAiCompatibleAssistantModelAdapter implements AssistantModelAdap
     const authorization = buildAiAuthorizationHeader(input.apiKey)
     const toolByEventName = new Map(input.tools.map((tool) => [tool.eventName, tool]))
     const toolByProviderName = new Map(input.tools.map((tool) => [tool.name, tool]))
+    const timeoutMilliseconds = this.timeoutMilliseconds ?? input.timeoutMilliseconds ?? aiTimeoutMilliseconds()
     const timeoutController = new AbortController()
-    const timeout = setTimeout(() => timeoutController.abort(), this.timeoutMilliseconds)
+    const timeout = setTimeout(() => timeoutController.abort(), timeoutMilliseconds)
     const signal = input.signal
       ? AbortSignal.any([input.signal, timeoutController.signal])
       : timeoutController.signal
 
     try {
+      signal.throwIfAborted()
       let response: Response
       try {
-        response = await this.fetchImplementation(endpoint, {
+        const fetchImplementation = this.fetchImplementation ?? aiFetchForTimeout(timeoutMilliseconds)
+        response = await waitForAiResponse(fetchImplementation(endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -115,32 +120,34 @@ export class OpenAiCompatibleAssistantModelAdapter implements AssistantModelAdap
             temperature: 0.2
           }),
           signal
-        })
+        }), signal)
       } catch (error) {
-        if (input.signal?.aborted) {
-          throw new Error('Assistant request was cancelled.', { cause: error })
-        }
-        if (timeoutController.signal.aborted) {
-          throw new Error(`Assistant request timed out after ${this.timeoutMilliseconds} ms.`)
-        }
         throw new Error(`Assistant request failed before the model responded: ${errorMessage(error)}`)
       }
 
       if (!response.ok) {
-        const body = await readResponseText(response, signal).catch(() => response.statusText)
+        const body = await waitForAiResponse(response.text(), signal).catch(() => response.statusText)
         throw new Error(`Assistant request failed (${response.status}): ${body.slice(0, MAX_ERROR_BODY_CHARS)}`)
       }
 
       if (response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
-        return await parseStreamingCompletion(response, toolByProviderName, input.onChunk, signal)
+        return await waitForAiResponse(parseStreamingCompletion(response, toolByProviderName, input.onChunk, signal), signal)
       }
       let payload: unknown
       try {
-        payload = await response.json()
+        payload = await waitForAiResponse(response.json(), signal)
       } catch (error) {
         throw new Error(`Assistant model returned invalid JSON: ${errorMessage(error)}`)
       }
       return parseCompletion(payload, toolByProviderName)
+    } catch (error) {
+      if (input.signal?.aborted) {
+        throw new Error('Assistant request was cancelled.', { cause: error })
+      }
+      if (timeoutController.signal.aborted) {
+        throw new Error(`Assistant request timed out after ${timeoutMilliseconds} ms.`)
+      }
+      throw error
     } finally {
       clearTimeout(timeout)
     }
@@ -181,6 +188,7 @@ async function parseStreamingCompletion(
     pendingStreamText = ''
   }
   const consumeLine = async (line: string): Promise<void> => {
+    signal.throwIfAborted()
     const trimmed = line.trim()
     if (!trimmed.startsWith('data:')) return
     const data = trimmed.slice(5).trim()
@@ -241,10 +249,13 @@ async function parseStreamingCompletion(
       }
     }
   }
+  const stopReading = () => { void reader.cancel(signal.reason).catch(() => undefined) }
+  signal.addEventListener('abort', stopReading, { once: true })
   try {
     while (true) {
-      if (signal.aborted) throw new Error('Assistant response body was cancelled.')
+      signal.throwIfAborted()
       const { done, value } = await reader.read()
+      signal.throwIfAborted()
       buffer += decoder.decode(value, { stream: !done })
       const lines = buffer.split(/\r?\n/)
       buffer = done ? '' : lines.pop() ?? ''
@@ -255,6 +266,7 @@ async function parseStreamingCompletion(
       }
     }
   } finally {
+    signal.removeEventListener('abort', stopReading)
     reader.releaseLock()
   }
   const nativeToolCalls: AssistantModelToolCall[] = []
@@ -668,20 +680,6 @@ function requiredString(value: unknown, label: string, maxLength: number): strin
     throw new Error(`${label} is invalid.`)
   }
   return normalized
-}
-
-async function readResponseText(response: Response, signal: AbortSignal): Promise<string> {
-  if (signal.aborted) {
-    throw new Error('Assistant response body was cancelled.')
-  }
-  return await Promise.race([
-    response.text(),
-    new Promise<never>((_resolve, reject) => {
-      signal.addEventListener('abort', () => reject(new Error('Assistant response body was cancelled.')), {
-        once: true
-      })
-    })
-  ])
 }
 
 function errorMessage(error: unknown): string {

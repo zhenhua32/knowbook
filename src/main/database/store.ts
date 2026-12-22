@@ -10,6 +10,7 @@ import { isTaskBlockType, isOrderedListBlockType, canBlockHaveParent, canBlockNe
 import { assertColumnStructure } from '@shared/columns'
 import { assertDatabaseViewStructure } from '@shared/databaseViewBlock'
 import { canAiEditBlockText } from '@shared/blockAiEligibility'
+import { DEFAULT_AI_TIMEOUT_SECONDS, MAX_AI_TIMEOUT_SECONDS, isValidAiTimeoutSeconds, parseAiTimeoutSeconds } from '@shared/ai-timeout'
 import { normalizeListStart, parseMarkdownBlocks } from '@shared/markdown'
 import { createHash, randomUUID } from 'node:crypto'
 import { SyncRepository } from '../sync/repository'
@@ -1986,10 +1987,14 @@ export class KnowbookStore {
   }
 
   updateAiConfig(input: UpdateAiConfigInput): void {
+    if (input.timeoutSeconds !== undefined && !isValidAiTimeoutSeconds(input.timeoutSeconds)) {
+      throw new RangeError(`AI request timeout must be an integer from 1 to ${MAX_AI_TIMEOUT_SECONDS} seconds.`)
+    }
     const transaction = this.db.transaction(() => {
       this.saveSetting('ai.enabled', input.enabled ? 'true' : 'false')
       this.saveSetting('ai.baseUrl', input.baseUrl.trim() || 'https://api.openai.com/v1')
       this.saveSetting('ai.model', input.model.trim() || 'gpt-4.1-mini')
+      if (input.timeoutSeconds !== undefined) this.saveSetting('ai.timeoutSeconds', String(input.timeoutSeconds))
       this.saveSetting('ai.autoSummaryOnSave', input.autoSummaryOnSave ? 'true' : 'false')
       this.saveSetting('ai.relatedNotesEnabled', input.relatedNotesEnabled ? 'true' : 'false')
       if (input.clearApiKey) {
@@ -3963,9 +3968,10 @@ export class KnowbookStore {
       enabled: this.readSetting('ai.enabled') !== 'false',
       baseUrl,
       model: this.readSetting('ai.model') ?? 'gpt-4.1-mini',
-       autoSummaryOnSave: this.readSetting('ai.autoSummaryOnSave') === 'true',
-       relatedNotesEnabled: this.readSetting('ai.relatedNotesEnabled') !== 'false',
-       hasApiKey: Boolean(this.readSetting('ai.apiKey'))
+      timeoutSeconds: parseAiTimeoutSeconds(this.readSetting('ai.timeoutSeconds')) ?? DEFAULT_AI_TIMEOUT_SECONDS,
+      autoSummaryOnSave: this.readSetting('ai.autoSummaryOnSave') === 'true',
+      relatedNotesEnabled: this.readSetting('ai.relatedNotesEnabled') !== 'false',
+      hasApiKey: Boolean(this.readSetting('ai.apiKey'))
     }
   }
 

@@ -98,7 +98,8 @@ export function DocumentsPage({
     hasApiKey: aiConfig.hasApiKey,
     onOpenAuxPanel: documents.toggleDocumentsAuxPanel,
     selectedBlockRange: documents.selectedBlockRange,
-    selectedDocument: documents.selectedDocument,
+    selectedDocument: !documents.detailLoading && !documents.isReadingMode && documents.selectedDocument?.id === documents.selectedDocumentId
+      ? documents.selectedDocument : null,
     ui
   })
 
@@ -293,6 +294,7 @@ export function DocumentsPage({
       }
     },
     onAiPromptChange: ai.setAiPromptDraft,
+    onCancelAiQuestion: ai.cancelAiQuestion,
     onAskAi: () => {
       void ai.askAiOnSelectedDocument()
     },
@@ -359,6 +361,7 @@ export function DocumentsPage({
           onApplyPreview={() => {
             selectionAi.applyPreview()
           }}
+          onCancelPreview={selectionAi.cancelPreview}
           onClearPreview={selectionAi.clearPreview}
           onCustomInstructionChange={selectionAi.setCustomInstruction}
           onGeneratePreview={() => {

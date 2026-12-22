@@ -34,16 +34,21 @@ module.exports = {
     /** @param {Job} current @param {import('../../src/shared/contracts').DocumentDetail} source
      * @param {import('./translation.cjs').Plan} plan @param {AbortController} abort */
     async function translate(current, source, plan, abort) {
+      let timeoutSeconds = 300
       try {
         const translations = new Map()
         for (const batch of plan.batches) {
           abort.signal.throwIfAborted()
           // A background job keeps every Renderer bridge call below its 15 s budget.
-          const response = await api.ai.complete({
-            messages: translationMessages(batch),
-            signal: AbortSignal.any([abort.signal, AbortSignal.timeout(120_000)])
+          timeoutSeconds = api.settings.getAiConfig().timeoutSeconds ?? 300
+          const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(timeoutSeconds * 1_000)])
+          const response = await new Promise((resolve, reject) => {
+            const onAbort = () => reject(signal.reason)
+            signal.addEventListener('abort', onAbort, { once: true })
+            api.ai.complete({ messages: translationMessages(batch), signal })
+              .then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
           })
-          abort.signal.throwIfAborted()
+          signal.throwIfAborted()
           for (const [id, text] of readTranslations(response, batch)) translations.set(id, text)
           current.completed++
         }
@@ -68,7 +73,7 @@ module.exports = {
           // Do not forward provider error bodies (which can echo credentials or content).
           const message = error instanceof Error ? error.message : ''
           current.error = error instanceof Error && error.name === 'TimeoutError'
-            ? 'AI 请求超过 120 秒，请稍后重试或更换模型。'
+            ? `AI 请求超过 ${timeoutSeconds} 秒，请稍后重试或在 AI 设置中延长超时时间。`
             : /^(AI |原文|译文)/.test(message) && !message.startsWith('AI request failed')
               ? message.slice(0, 300) : '翻译失败，请检查 AI 配置、网络和模型额度后重试。'
         }

@@ -269,6 +269,39 @@ test('document translator keeps successful earlier batches in memory when a late
   }, ({ items }) => ++responses === 1 ? responseFor(items) : new Response('{}'))
 })
 
+test('document translator uses the current timeout for each batch and discards late responses', async (t) => {
+  const replies: Array<() => void> = []
+  await withTranslator(async ({ store, services, call, requests, settled }) => {
+    const source = await services.documents.create({ title: 'Guide', blocks: [
+      { type: 'paragraph', content: 'Hello '.repeat(1_100), checked: false, depth: 0 }
+    ] })
+    const before = services.documents.list().length
+    const deadlines: AbortController[] = []
+    const durations: number[] = []
+    t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+      const controller = new AbortController()
+      deadlines.push(controller)
+      durations.push(ms)
+      return controller.signal
+    })
+    await call('start-translation', { documentId: source.id, mode: 'chinese' })
+    assert.deepEqual(durations, [300_000])
+    store.updateAiConfig({ ...store.getAiConfigPublic(), timeoutSeconds: 17 })
+    replies[0]()
+    await nextTurn()
+    assert.deepEqual(durations, [300_000, 17_000])
+    deadlines[1].abort(new DOMException('Request timed out', 'TimeoutError'))
+    assert.equal(requests[1].signal.aborted, true)
+    const failed = await settled()
+    assert.equal(failed.job?.status, 'failed')
+    assert.match(failed.job?.error ?? '', /超过 17 秒/)
+    replies[1]()
+    await nextTurn()
+    assert.equal(services.documents.list().length, before)
+    assert.equal((await call('get-state')).job?.status, 'failed')
+  }, ({ items }) => new Promise((resolve) => { replies.push(() => resolve(responseFor(items))) }))
+})
+
 test('document translator cancels promptly, rejects concurrent jobs, and ignores late AI responses', async () => {
   let release: (() => void) | undefined
   await withTranslator(async ({ services, call, requests }) => {

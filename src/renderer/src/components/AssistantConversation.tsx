@@ -222,6 +222,7 @@ export function AssistantConversation({
   const latestContentSeq = useMemo(() => lastTranscriptContentSeq(events), [events])
   const selected = sessions.find((session) => session.id === selectedId) ?? null
   const canUseAi = aiEnabled && hasApiKey
+  const providerChanged = selected?.providerChanged === true
 
   useEffect(() => {
     if (selected) void refreshEvents(selected.id, selected.lastSeq)
@@ -359,7 +360,7 @@ export function AssistantConversation({
 
   const send = useCallback(async () => {
     const text = draft.trim()
-    if (!text || busy || !canUseAi) return
+    if (!text || busy || !canUseAi || providerChanged) return
     updateTranscriptNavigation(true)
     setBusy(true)
     setError('')
@@ -386,7 +387,7 @@ export function AssistantConversation({
       setError(errorMessage(reason))
       setBusy(false)
     }
-  }, [busy, canUseAi, commitDraft, createSession, draft, refreshEvents, refreshSessions, selected, updateTranscriptNavigation])
+  }, [busy, canUseAi, commitDraft, createSession, draft, providerChanged, refreshEvents, refreshSessions, selected, updateTranscriptNavigation])
 
   const resolveApproval = useCallback(async (
     approvalId: AssistantApprovalId,
@@ -527,7 +528,7 @@ export function AssistantConversation({
               ) : null}
             </div>
             <div className="toolbar-inline">
-              <button className="primary-button" disabled={busy} onClick={() => void resolveApproval(approval.payload.approvalId, 'allowed-once')} type="button">
+              <button className="primary-button" disabled={busy || providerChanged} onClick={() => void resolveApproval(approval.payload.approvalId, 'allowed-once')} type="button">
                 {isZh ? '仅本次允许' : 'Allow once'}
               </button>
               <button className="secondary-button" disabled={busy} onClick={() => void resolveApproval(approval.payload.approvalId, 'rejected')} type="button">
@@ -551,7 +552,7 @@ export function AssistantConversation({
           aria-label={isZh ? '扩展需求' : 'Extension request'}
           aria-describedby={promptHintId}
           className="editor-textarea"
-          disabled={!canUseAi}
+          disabled={!canUseAi || providerChanged}
           onChange={(event) => commitDraft(event.target.value)}
           onCompositionStart={() => { composingRef.current = true }}
           onCompositionEnd={() => { composingRef.current = false }}
@@ -566,11 +567,14 @@ export function AssistantConversation({
           rows={3}
           value={draft}
         />
-        <button className="primary-button" disabled={busy || !canUseAi || !draft.trim()} onClick={() => void send()} type="button" aria-keyshortcuts="Control+Enter Meta+Enter">
+        <button className="primary-button" disabled={busy || !canUseAi || providerChanged || !draft.trim()} onClick={() => void send()} type="button" aria-keyshortcuts="Control+Enter Meta+Enter">
           {busy ? (isZh ? '执行中' : 'Working') : (isZh ? '发送' : 'Send')}
         </button>
       </div>
-      <p className="assistant-composer-hint" id={promptHintId}>{isZh ? 'Enter 换行 · Ctrl / ⌘ + Enter 发送' : 'Enter for a new line · Ctrl / ⌘ + Enter to send'}</p>
+      <p className="assistant-composer-hint" id={promptHintId}>{providerChanged
+        ? (isZh ? 'AI 服务商已切换。请点击「新对话」，或切回原服务商继续此对话。'
+          : 'AI provider changed. Start a new session or switch back to the original provider to continue.')
+        : (isZh ? 'Enter 换行 · Ctrl / ⌘ + Enter 发送' : 'Enter for a new line · Ctrl / ⌘ + Enter to send')}</p>
     </div>
   )
 }

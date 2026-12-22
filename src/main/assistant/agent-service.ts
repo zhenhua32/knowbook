@@ -18,6 +18,8 @@ import {
 } from '@shared/assistant-session'
 import type { PluginJsonValue, PluginRevisionPackageInput } from '@shared/plugin-platform'
 import type { DocumentBlockDraft } from '@shared/contracts'
+import { aiTimeoutMilliseconds } from '@shared/ai-timeout'
+import { sameAiEndpoint } from '../ai-service'
 import type { PluginPlatformV2Service } from '../plugin-platform/platform-service'
 import { clonePluginRuntimeJson } from '../plugin-platform/runtime-json'
 import { listPluginStandardModules } from '../plugin-platform/standard-modules'
@@ -241,6 +243,7 @@ export interface AssistantAgentAiConfig {
   apiKey: string | null
   baseUrl: string
   model: string
+  timeoutSeconds?: number
 }
 
 export interface AssistantAgentServiceOptions {
@@ -269,7 +272,7 @@ class AssistantSteeringRequest extends Error {
 /** Durable, append-only assistant loop with a deliberately closed tool surface. */
 export class AssistantAgentService {
   private readonly modelAdapter: AssistantModelAdapter
-  private readonly runs = new Map<string, AgentRun>()
+  private readonly runs = new Map<AssistantSessionId, AgentRun>()
   private readonly toolRegistry = new AssistantToolRegistry()
   private readonly reconcilingSessions = new Set<string>()
   private destroyed = false
@@ -291,8 +294,19 @@ export class AssistantAgentService {
     })
   }
 
-  listSessions(): AssistantSessionSummary[] {
+  listSessions(currentBaseUrl?: string): AssistantSessionSummary[] {
     return this.sessions.listSessions().filter((session) => session.workspaceId === this.options.workspaceId)
+      .map(session => currentBaseUrl !== undefined && !matchesProvider(session, currentBaseUrl)
+        ? { ...session, providerChanged: true } : session)
+  }
+
+  onAiConfigChanged(config: { enabled: boolean; hasApiKey: boolean; baseUrl: string }): void {
+    for (const [id, run] of this.runs) {
+      const session = this.sessions.getSession(id)
+      if (!config.enabled || !config.hasApiKey || !session || !matchesProvider(session, config.baseUrl)) {
+        run.controller.abort()
+      }
+    }
   }
 
   getSession(sessionId: AssistantSessionId): AssistantSessionSummary | null {
@@ -326,6 +340,8 @@ export class AssistantAgentService {
   async sendMessage(input: SendAssistantMessageRequest): Promise<SendAssistantMessageResult> {
     this.assertUsable()
     const session = this.requireSession(input.sessionId)
+    // Refuse before recording a title, message, queued intent or steering event.
+    this.resolveSessionAiConfig(session)
     const text = normalizeText(input.text, 'Assistant message', MAX_MESSAGE_CHARS)
     const mode = input.mode ?? 'auto'
     const run = this.runs.get(session.id)
@@ -375,6 +391,7 @@ export class AssistantAgentService {
   async resolveApproval(input: ResolveAssistantApprovalRequest): Promise<SendAssistantMessageResult> {
     this.assertUsable()
     const session = this.requireSession(input.sessionId)
+    if (input.decision === 'allowed-once') this.resolveSessionAiConfig(session)
     if (!session.activeTurnId) {
       throw new Error('This assistant session has no active turn.')
     }
@@ -496,13 +513,13 @@ export class AssistantAgentService {
     let stepId: AssistantStepId | null = null
     let flushPendingChunk: (() => void) | null = null
     try {
-      const ai = this.resolveSessionAiConfig(sessionId)
       const visibleTools = this.modelAdapter.capabilities.nativeToolCalling
         ? this.toolRegistry.listModelTools()
         : []
       for (let index = 0; index < MAX_AGENT_STEPS; index += 1) {
         throwIfAborted(signal)
         const session = this.requireSession(sessionId)
+        const ai = this.resolveSessionAiConfig(session)
         const runtimeContext = this.platform.buildAssistantContext?.(
           sessionId,
           session.activeDocumentId
@@ -546,6 +563,7 @@ export class AssistantAgentService {
           apiKey: ai.apiKey,
           baseUrl: ai.baseUrl,
           model: ai.model,
+          timeoutMilliseconds: aiTimeoutMilliseconds(ai.timeoutSeconds),
           systemPrompt: visibleTools.length > 0
             ? `${SYSTEM_PROMPT}${runtimeContext.systemPromptSuffix}`
             : `${SYSTEM_PROMPT}\nThis provider does not support native tool calling. Plugin authoring tools are disabled; answer ordinary questions only.${runtimeContext.systemPromptSuffix}`,
@@ -591,6 +609,7 @@ export class AssistantAgentService {
         let awaitingApproval = false
         for (const modelCall of completion.toolCalls) {
           throwIfAborted(signal)
+          this.resolveSessionAiConfig(session)
           const toolCallId = assistantToolCallId(randomUUID())
           let args = modelCall.arguments
           let argumentError = modelCall.argumentsError
@@ -685,14 +704,13 @@ export class AssistantAgentService {
         let failureStepId = stepId
         if (!cancelled && !failureStepId) {
           failureStepId = assistantStepId(randomUUID())
-          const fallbackModel = this.options.getAiConfig().model.trim() || 'unconfigured'
           this.append(sessionId, {
             type: 'step.started',
             payload: {
               turnId,
               stepId: failureStepId,
               provider: 'openai-compatible',
-              model: fallbackModel,
+              model: 'unconfigured',
               visibleTools: this.modelAdapter.capabilities.nativeToolCalling
                 ? this.toolRegistry.listModelTools().map((tool) => tool.eventName)
                 : []
@@ -758,8 +776,6 @@ export class AssistantAgentService {
     if (!session || session.workspaceId !== this.options.workspaceId || session.activeTurnId) return
     const queued = nextQueuedInboxMessage(listAllEvents(this.sessions, sessionId))
     if (!queued) return
-    const config = this.options.getAiConfig()
-    if (!config.enabled || !config.apiKey?.trim()) return
     void this.startInboxMessageAsTurn(sessionId, queued.messageId, queued.text)
       .catch(() => undefined)
   }
@@ -843,6 +859,7 @@ export class AssistantAgentService {
     if (session.activeTurnId) {
       return { sessionId, turnId: session.activeTurnId, status: 'queued' }
     }
+    this.resolveSessionAiConfig(session)
     this.titleSessionFromFirstUserMessage(sessionId, text)
     const turnId = assistantTurnId(randomUUID())
     this.append(sessionId, { type: 'turn.started', payload: { turnId } })
@@ -1174,10 +1191,11 @@ export class AssistantAgentService {
     }
   }
 
-  private resolveSessionAiConfig(sessionId: AssistantSessionId): {
+  private resolveSessionAiConfig(session: AssistantSessionSummary): {
     apiKey: string
     baseUrl: string
     model: string
+    timeoutSeconds?: number
   } {
     const live = this.options.getAiConfig()
     if (!live.enabled) {
@@ -1187,17 +1205,17 @@ export class AssistantAgentService {
     if (!apiKey) {
       throw new Error('AI API key is missing. Save it in settings before using the assistant.')
     }
-    const session = this.requireSession(sessionId)
+    if (!matchesProvider(session, live.baseUrl)) {
+      throw new Error('AI provider changed. Start a new session or switch back to the original provider.')
+    }
     const snapshot = objectValue(session.modelConfig, 'Assistant model config')
-    const snapshotBaseUrl = typeof snapshot.baseUrl === 'string' && snapshot.baseUrl.trim()
-      ? snapshot.baseUrl
-      : live.baseUrl
     const snapshotModel = typeof snapshot.model === 'string' && snapshot.model.trim()
       ? snapshot.model
       : live.model
     return {
       apiKey,
-      baseUrl: requiredString(snapshotBaseUrl, 'AI Base URL', 2_000),
+      timeoutSeconds: live.timeoutSeconds,
+      baseUrl: requiredString(live.baseUrl, 'AI Base URL', 2_000),
       model: requiredString(snapshotModel, 'AI model', 500)
     }
   }
@@ -1242,6 +1260,12 @@ export class AssistantAgentService {
       throw new Error('Assistant service is shutting down.')
     }
   }
+}
+
+function matchesProvider(session: AssistantSessionSummary, baseUrl: string): boolean {
+  const snapshot = session.modelConfig
+  return !!snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
+    && sameAiEndpoint(snapshot.baseUrl, baseUrl)
 }
 
 function parseDefineRevisionInput(value: PluginJsonValue): DefinePluginRevisionInput {

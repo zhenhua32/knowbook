@@ -8,7 +8,7 @@ type SettingsDraft = Omit<AiConfig, 'hasApiKey'> & { apiKey: string }
 type Ref<T> = { current: T }
 type Set<T> = (value: T) => void
 export interface AiStateActionContext {
-  settingsDraftRef: Ref<SettingsDraft>; savedConfigRef: Ref<AiConfig>; settingsUiRef: Ref<UiText>
+  savedConfigRef: Ref<AiConfig>; settingsUiRef: Ref<UiText>
   settingsLockedRef: Ref<boolean>; selectedDocumentIdRef: Ref<string | null>
   applyAiConfig: (config: AiConfig, mode: 'save' | 'clear' | 'external') => void
   onAiConfigChange: (config: AiConfig) => void; onMessage: AppMessageHandler
@@ -25,7 +25,8 @@ type CurrentRequest = { isCurrentRequest: () => boolean }
 export type AiStateActionRequest = CurrentRequest & (
   | { kind: 'save'; submittedDraft: SettingsDraft }
   | { kind: 'clear' }
-  | { kind: 'related' | 'ask'; requestedDocumentId: string; requestedPrompt: string }
+  | { kind: 'related'; requestedDocumentId: string; requestedPrompt: string }
+  | { kind: 'ask'; requestId: string; requestedDocumentId: string; requestedPrompt: string }
   | { kind: 'automation'; requestedDocumentId: string }
 )
 
@@ -116,14 +117,14 @@ async function completeFindRelatedNotes(context: AiStateActionContext, prepared:
     }
 }
 
-async function completeAskAi(context: AiStateActionContext, prepared: CurrentRequest & { requestedDocumentId: string; requestedPrompt: string }): Promise<void> {
+async function completeAskAi(context: AiStateActionContext, prepared: Extract<AiStateActionRequest, { kind: 'ask' }>): Promise<void> {
   const { setAiAnswer, setAiAnsweredPrompt, setAiAnswerError, setAiFailedPrompt, setAiAsking, ui } = context
   const { isCurrentRequest, requestedDocumentId, requestedPrompt } = prepared
   try {
       const result = await window.knowbook.askAiAboutDocument({
         documentId: requestedDocumentId,
         prompt: requestedPrompt
-      })
+      }, prepared.requestId)
       if (isCurrentRequest()) {
         setAiAnswer(result.answer)
         setAiAnsweredPrompt(requestedPrompt)
@@ -146,6 +147,7 @@ async function completeRunAutomations(context: AiStateActionContext, prepared: {
   const { requestedDocumentId } = prepared
   try {
       const result = await window.knowbook.runDocumentAiAutomations(requestedDocumentId)
+      if (result.cancelled) return
       const [refreshedHome, refreshedDetail] = await Promise.all([
         window.knowbook.getHomeData(),
         window.knowbook.getDocumentDetail(requestedDocumentId)

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { listenOnFetchSafePort } from './helpers/http-server'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,9 +15,92 @@ import { KnowbookStore } from '../src/main/database/store.ts'
 import type { PluginPlatformV2Service } from '../src/main/plugin-platform/platform-service.ts'
 import { assistantToolCallId, assistantTurnId } from '../src/shared/assistant-session.ts'
 
+test('switching providers never sends a new credential to the old endpoint or old history to the new one', async () => {
+  const requests: Array<{ url: string; auth: string; body: string }> = []
+  const servers = ['A', 'B'].map(name => createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    requests.push({ url: name + req.url, auth: req.headers.authorization!, body })
+    res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }))
+  }))
+  try {
+    const [a, b] = await Promise.all(servers.map(async server => 'http://127.0.0.1:' + await listenOnFetchSafePort(server) + '/v1'))
+    await withStore(async store => {
+      const config = { enabled: true, apiKey: 'key-A', baseUrl: a, model: 'model-A' }
+      const service = new AssistantAgentService(store.assistantSessions, {} as PluginPlatformV2Service,
+        { workspaceId: 'workspace-1', getAiConfig: () => config })
+      try {
+        const old = service.createSession()
+        const send = (text: string) => service.sendMessage({ sessionId: old.id, text })
+        assert.equal((await send('private-A')).status, 'completed')
+        const before = service.listEvents(old.id)
+        Object.assign(config, { apiKey: 'key-B', baseUrl: b, model: 'model-B' })
+        assert.equal(service.listSessions(b)[0].providerChanged, true)
+        await assert.rejects(send('private-B'), /provider|服务商/i)
+        assert.equal(requests.length, 1)
+        assert.deepEqual(service.listEvents(old.id), before)
+        const fresh = service.createSession()
+        assert.equal((await service.sendMessage({ sessionId: fresh.id, text: 'private-B' })).status, 'completed')
+        assert.ok(!requests[1].body.includes('private-A'))
+        assert.equal(JSON.parse(requests[1].body).model, 'model-B')
+        config.baseUrl = a + '/other'
+        await assert.rejects(send('different tenant'), /provider|服务商/i)
+        config.baseUrl = a + '/chat/completions/'
+        config.apiKey = 'key-A-rotated'
+        assert.ok(!service.listSessions(config.baseUrl).find(session => session.id === old.id)?.providerChanged)
+        assert.equal((await send('back on A')).status, 'completed')
+        assert.deepEqual(requests.map(({ url, auth }) => [url, auth]), [
+          ['A/v1/chat/completions', 'Bearer key-A'], ['B/v1/chat/completions', 'Bearer key-B'],
+          ['A/v1/chat/completions', 'Bearer key-A-rotated']
+        ])
+        assert.ok(!requests[2].body.includes('private-B'))
+      } finally { await service.destroy() }
+    })
+  } finally {
+    for (const server of servers) { server.closeAllConnections(); server.close() }
+  }
+})
+
+test('a provider switch during a turn stops the next tool and leaves queued history unconsumed', async () => {
+  await withStore(async store => {
+    const config = { enabled: true, apiKey: 'key-A', baseUrl: 'https://a.invalid/v1', model: 'model' }
+    let reads = 0, calls = 0
+    let release!: () => void
+    const waiting = new Promise<void>(resolve => { release = resolve })
+    const service = new AssistantAgentService(store.assistantSessions, {
+      getSessionScope: () => ({ kind: 'session', workspaceId: 'workspace-1', sessionId: 'test' }),
+      listWorkspaceDocuments: () => { reads++; return [] }
+    } as unknown as PluginPlatformV2Service, {
+      workspaceId: 'workspace-1', getAiConfig: () => config,
+      modelAdapter: {
+        capabilities: { streaming: false, nativeToolCalling: true, jsonSchema: true, multimodal: false },
+        complete: async () => {
+          if (++calls > 1) return { content: 'unexpected', toolCalls: [] }
+          await waiting
+          return { content: '', toolCalls: [{ name: 'documents.list', arguments: {} }] }
+        }
+      }
+    })
+    try {
+      const { id: sessionId } = service.createSession()
+      const first = service.sendMessage({ sessionId, text: 'list documents' })
+      await service.sendMessage({ sessionId, text: 'queued', mode: 'next-turn' })
+      Object.assign(config, { baseUrl: 'https://b.invalid/v1', apiKey: 'key-B' })
+      release()
+      await first
+      await new Promise<void>(resolve => setImmediate(resolve))
+      assert.equal(reads, 0)
+      assert.equal(calls, 1)
+      assert.equal(service.getSession(sessionId)?.activeTurnId, null)
+      assert.ok(!service.listEvents(sessionId).some(event => event.type === 'inbox.message.consumed'))
+    } finally { release(); await service.destroy() }
+  })
+})
+
 test('assistant loop exposes only closed plugin tools and persists calls/results before continuing', async () => {
   await withStore(async (store) => {
     const calls: AssistantModelCompletionInput[] = []
+    let timeoutSeconds: number | undefined
     const model: AssistantModelAdapter = {
       capabilities: {
         streaming: false,
@@ -26,6 +111,7 @@ test('assistant loop exposes only closed plugin tools and persists calls/results
       complete: async (input) => {
         calls.push(input)
         if (calls.length === 1) {
+          timeoutSeconds = 42
           return {
             content: '',
             reasoningContent: '需要先检查平台能力。',
@@ -55,6 +141,7 @@ test('assistant loop exposes only closed plugin tools and persists calls/results
         enabled: true,
         apiKey: 'not-persisted',
         baseUrl: 'https://example.invalid/v1',
+        timeoutSeconds,
         model: 'test-model'
       }),
       modelAdapter: model
@@ -68,6 +155,7 @@ test('assistant loop exposes only closed plugin tools and persists calls/results
       })
       assert.equal(result.status, 'completed')
       assert.equal(calls.length, 2)
+      assert.deepEqual(calls.map(call => call.timeoutMilliseconds), [300_000, 42_000])
       assert.deepEqual(calls[0].tools.map((tool) => tool.eventName), [
         'knowbook.inspect_capabilities',
         'knowbook.inspect_ui_slots',
@@ -288,6 +376,42 @@ test('OpenAI-compatible adapter maps canonical tool facts without trusting provi
   assert.equal(messages[1].reasoning_content, 'provider replay context')
   assert.equal(messages[2].tool_call_id, 'host-call-id')
   assert.equal(JSON.stringify(requestBody).includes('secret'), false)
+})
+
+test('assistant times out during fetch, JSON, error and streaming reads, and can still cancel manually', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const stage of ['fetch', 'json', 'http-error', 'stream', 'cancel'] as const) {
+    const controller = new AbortController()
+    let requestSignal!: AbortSignal
+    let readerCancelled = false
+    let response: Response | undefined
+    const adapter = new OpenAiCompatibleAssistantModelAdapter({
+      fetchImplementation: async (_url, init) => {
+        requestSignal = init!.signal!
+        if (stage === 'fetch') return new Promise<Response>(() => {})
+        const stream = new ReadableStream<Uint8Array>({ cancel() { readerCancelled = true } })
+        response = new Response(stream, {
+          status: stage === 'http-error' ? 503 : 200,
+          headers: { 'content-type': stage === 'stream' || stage === 'cancel' ? 'text/event-stream' : 'application/json' }
+        })
+        return response
+      }
+    })
+    const pending = adapter.complete({
+      apiKey: 'secret', baseUrl: 'https://example.invalid/v1', model: 'test', systemPrompt: 'test',
+      messages: [], tools: [], signal: controller.signal,
+      ...(stage === 'fetch' ? {} : { timeoutMilliseconds: 7_000 })
+    })
+    if (stage !== 'fetch') await waitUntil(() => response?.body?.locked === true)
+    const duration = stage === 'fetch' ? 300_000 : 7_000
+    t.mock.timers.tick(duration - 1)
+    assert.equal(requestSignal.aborted, false, stage)
+    if (stage === 'cancel') controller.abort()
+    else t.mock.timers.tick(1)
+    assert.equal(requestSignal.aborted, true, stage)
+    await assert.rejects(pending, stage === 'cancel' ? /was cancelled/ : new RegExp(`timed out after ${duration} ms`))
+    if (stage === 'stream' || stage === 'cancel') assert.equal(readerCancelled, true)
+  }
 })
 
 test('OpenAI-compatible adapter rejects invalid API keys before invoking fetch', async () => {

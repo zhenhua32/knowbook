@@ -22,6 +22,7 @@ function initialProps(isZh: boolean): Props {
     aiEnabledDraft: true, onAiEnabledChange: noop, aiAutoSummaryOnSaveDraft: false, onAiAutoSummaryOnSaveChange: noop,
     aiRelatedNotesEnabledDraft: true, onAiRelatedNotesEnabledChange: noop, aiBaseUrlDraft: 'https://example.invalid/v1', onAiBaseUrlChange: noop,
     aiModelDraft: 'unsaved-model', onAiModelChange: noop, aiApiKeyDraft: 'unsaved-key', onAiApiKeyChange: noop, onClearAiApiKey: noop,
+    aiTimeoutSecondsDraft: '300', onAiTimeoutSecondsChange: noop,
     aiSaving: false, aiSaveError: '', aiSettingsDirty: false, onResetAiSettingsDraft: noop, aiClearingApiKey: false, onSaveAiConfig: noop, onOpenPlugins: noop, onRestoreBackup: noop, onBackupNow: noop,
     appUpdateState: null, appUpdateRefreshing: false, appUpdateLoading: false, appUpdateLoadError: null,
     appUpdateCheckError: null, appUpdateCanCheck: false, onReloadAppUpdateState: async () => undefined,
@@ -137,6 +138,35 @@ function assertTokenOnlyInInputValue(bridge: HTMLElement, token: string) {
   }
   assert.equal(bridge.textContent!.includes(token), false, 'Token visibility belongs to its input rather than surrounding text')
 }
+
+test('AI timeout feedback is localized and invalid drafts cannot trigger Save', async () => {
+  for (const isZh of [true, false]) await withSettings(isZh, async context => {
+    let saves = 0
+    await context.patch({ aiSettingsDirty: true, onSaveAiConfig: () => { saves++ },
+      onAiTimeoutSecondsChange: value => context.patchNow({ aiTimeoutSecondsDraft: value }) })
+    await context.select('AI')
+    const input = context.ai.querySelector<HTMLInputElement>('#ai-timeout-seconds')!
+    const hint = () => context.document.getElementById(input.getAttribute('aria-describedby')!)!
+    const save = button(context.ai, context.ui.saveAiSettings)
+    assert.equal(input.labels![0].textContent, isZh ? '请求超时（秒）' : 'Request timeout (seconds)')
+    assert.match(hint().textContent!, /300/)
+    for (const draft of ['', '-1', '0', '1.2', '1e3', '86401']) {
+      await context.edit(input, draft)
+      assert.equal(input.value, draft)
+      assert.equal(input.getAttribute('aria-invalid'), 'true')
+      assert.equal(hint().getAttribute('role'), 'alert')
+      assert.match(hint().textContent!, isZh ? /86400.*整数/ : /whole number.*86400/)
+      assert.equal(save.getAttribute('aria-disabled'), 'true')
+      await context.activate(save)
+    }
+    assert.equal(saves, 0)
+    await context.edit(input, '720')
+    assert.equal(input.getAttribute('aria-invalid'), 'false')
+    assert.equal(hint().getAttribute('role'), null)
+    await context.activate(save)
+    assert.equal(saves, 1)
+  })
+})
 
 test('a clean AI Save stays focusable in either language and never invokes its handler or clears existing feedback', async () => {
   for (const isZh of [true, false]) await withSettings(isZh, async context => {

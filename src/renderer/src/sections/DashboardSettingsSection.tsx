@@ -1,4 +1,5 @@
 import type { AppUpdateState, RecentDocument, WebClipBridgeStatus, WorkspaceSummary } from '@shared/contracts'
+import { DEFAULT_AI_TIMEOUT_SECONDS, MAX_AI_TIMEOUT_SECONDS, parseAiTimeoutSeconds } from '@shared/ai-timeout'
 import type { UiLanguage, UiText } from '../i18n'
 import { WorkspaceIcon, type WorkspaceIconName } from '../components/WorkspaceIcon'
 import './management-sections.css'
@@ -47,6 +48,8 @@ type DashboardSettingsSectionProps = {
   onAiBaseUrlChange: (value: string) => void
   aiModelDraft: string
   onAiModelChange: (value: string) => void
+  aiTimeoutSecondsDraft: string
+  onAiTimeoutSecondsChange: (value: string) => void
   aiApiKeyDraft: string
   onAiApiKeyChange: (value: string) => void
   onClearAiApiKey: () => void
@@ -139,6 +142,8 @@ export function DashboardSettingsSection({
   onAiBaseUrlChange,
   aiModelDraft,
   onAiModelChange,
+  aiTimeoutSecondsDraft,
+  onAiTimeoutSecondsChange,
   aiApiKeyDraft,
   onAiApiKeyChange,
   onClearAiApiKey,
@@ -193,6 +198,8 @@ export function DashboardSettingsSection({
   const bridgeToken = webClipBridgeStatus?.token ?? ''
   const bridgeTokenVisible = Boolean(bridgeToken && visibleBridgeToken === bridgeToken && isSettingsPage && activeCategory === 'clipping')
   const aiPanelRef = useRef<HTMLElement>(null)
+  const invalidTimeout = parseAiTimeoutSeconds(aiTimeoutSecondsDraft) === undefined
+  const canSaveAi = aiSettingsDirty && !aiSaving && !invalidTimeout
   const bridgePanelRef = useRef<HTMLElement>(null)
   const updatesPanelRef = useRef<HTMLElement>(null)
   const bridgePortRef = useRef<HTMLInputElement>(null)
@@ -375,10 +382,25 @@ export function DashboardSettingsSection({
                   {ui.baseUrl}
                   <input className="editor-input" disabled={aiSaving} onChange={(event) => onAiBaseUrlChange(event.target.value)} type="text" value={aiBaseUrlDraft} />
                 </label>
-                <label className="editor-label">
-                  {ui.model}
-                  <input className="editor-input" disabled={aiSaving} onChange={(event) => onAiModelChange(event.target.value)} type="text" value={aiModelDraft} />
-                </label>
+                <div className="settings-ai-model-row">
+                  <label className="editor-label">
+                    {ui.model}
+                    <input className="editor-input" disabled={aiSaving} onChange={(event) => onAiModelChange(event.target.value)} type="text" value={aiModelDraft} />
+                  </label>
+                  <div className="editor-label">
+                    <label htmlFor="ai-timeout-seconds">{isZh ? '请求超时（秒）' : 'Request timeout (seconds)'}</label>
+                    <input id="ai-timeout-seconds" className="editor-input" type="text" inputMode="numeric" pattern="[0-9]+"
+                      required disabled={aiSaving} aria-invalid={invalidTimeout} aria-describedby="ai-timeout-hint"
+                      value={aiTimeoutSecondsDraft} onChange={event => onAiTimeoutSecondsChange(event.target.value)} />
+                    {invalidTimeout
+                      ? <span id="ai-timeout-hint" className="mini-hint" role="alert">{isZh
+                        ? `请输入 1 到 ${MAX_AI_TIMEOUT_SECONDS} 之间的整数。`
+                        : `Enter a whole number from 1 to ${MAX_AI_TIMEOUT_SECONDS}.`}</span>
+                      : <span id="ai-timeout-hint" className="mini-hint">{isZh
+                        ? `每次请求默认等待 ${DEFAULT_AI_TIMEOUT_SECONDS} 秒。`
+                        : `Each request defaults to ${DEFAULT_AI_TIMEOUT_SECONDS} seconds.`}</span>}
+                  </div>
+                </div>
                 <div className="editor-label">
                   <label htmlFor="ai-api-key">{ui.apiKeyLabel}</label>
                   <div className="settings-inline-field">
@@ -395,10 +417,17 @@ export function DashboardSettingsSection({
                   {aiSaveError && <p className="settings-ai-save-error" role="alert">{aiSaveError}</p>}
                   {aiSaving && <p className="mini-hint" role="status">{aiClearingApiKey ? (isZh ? '正在清除已保存的 API Key…' : 'Clearing the saved API key…') : (isZh ? '正在保存 AI 设置…' : 'Saving AI settings…')}</p>}
                 </div>
-                <div className="settings-actions">
-                  <button aria-busy={aiSaving && !aiClearingApiKey} aria-disabled={!aiSettingsDirty || aiSaving}
+                <div className="settings-actions"
+                  onMouseDown={event => {
+                    // Focusing a button makes the action bar sticky. Keep it under the pointer until click.
+                    if (event.button === 0 && event.target instanceof HTMLButtonElement) event.preventDefault()
+                  }}
+                  onClickCapture={event => {
+                    if (event.target instanceof HTMLButtonElement) event.target.focus({ preventScroll: true })
+                  }}>
+                  <button aria-busy={aiSaving && !aiClearingApiKey} aria-disabled={!canSaveAi}
                     className="primary-button settings-save-button" disabled={aiSaving}
-                    onClick={event => { if (aiSettingsDirty && !aiSaving) runAiAction(event.currentTarget, onSaveAiConfig) }} type="button">
+                    onClick={event => { if (canSaveAi) runAiAction(event.currentTarget, onSaveAiConfig) }} type="button">
                     {aiSaving && !aiClearingApiKey ? ui.common.saving : ui.saveAiSettings}
                   </button>
                   <button className="secondary-button settings-discard-button" disabled={aiSaving} aria-disabled={!aiSettingsDirty || aiSaving}

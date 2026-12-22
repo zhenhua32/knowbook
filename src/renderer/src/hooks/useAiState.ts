@@ -2,6 +2,7 @@ import type { AppMessageHandler } from '../notify'
 import type { AiStateActionContext, AiStateActionRequest } from './aiStateActions'
 import { useCallback, useLayoutEffect, useRef, useState, type SetStateAction } from 'react'
 import type { AiConfig, DocumentDetail, HomeData, SemanticSearchResult } from '@shared/contracts'
+import { DEFAULT_AI_TIMEOUT_SECONDS, parseAiTimeoutSeconds } from '@shared/ai-timeout'
 import type { UiText } from '../i18n'
 import { getErrorMessage } from '../utils/errorMessage'
 
@@ -53,13 +54,14 @@ type UseAiStateParams = {
   onMessage: AppMessageHandler
 }
 
-type AiSettingsDraft = Omit<AiConfig, 'hasApiKey'> & { apiKey: string }
+type AiSettingsDraft = Omit<AiConfig, 'hasApiKey' | 'timeoutSeconds'> & { apiKey: string; timeoutSeconds: string }
 
 function createAiSettingsDraft(config: AiConfig): AiSettingsDraft {
   return {
     enabled: config.enabled,
     baseUrl: config.baseUrl,
     model: config.model,
+    timeoutSeconds: String(config.timeoutSeconds ?? DEFAULT_AI_TIMEOUT_SECONDS),
     autoSummaryOnSave: config.autoSummaryOnSave,
     relatedNotesEnabled: config.relatedNotesEnabled,
     apiKey: ''
@@ -91,6 +93,7 @@ export function useAiState({
   settingsUiRef.current = ui
   const {
     enabled: aiEnabledDraft, baseUrl: aiBaseUrlDraft, model: aiModelDraft,
+    timeoutSeconds: aiTimeoutSecondsDraft,
     autoSummaryOnSave: aiAutoSummaryOnSaveDraft, relatedNotesEnabled: aiRelatedNotesEnabledDraft,
     apiKey: aiApiKeyDraft
   } = settingsDraft
@@ -111,7 +114,7 @@ export function useAiState({
   const [aiContextHasSearched, setAiContextHasSearched] = useState(false)
   const selectedDocumentIdRef = useRef(selectedDocumentId)
   const aiDocumentSessionRef = useRef(0)
-  const aiAnswerRequestIdRef = useRef(0)
+  const aiAnswerRequestIdRef = useRef<string | null>(null)
   const aiContextRequestIdRef = useRef(0)
 
   useLayoutEffect(() => {
@@ -125,20 +128,18 @@ export function useAiState({
 
   const applyAiConfig = useCallback((config: AiConfig, mode: 'save' | 'clear' | 'external') => {
     const draft = settingsDraftRef.current
-    const previous = savedConfigRef.current
-    const next = mode === 'save' ? createAiSettingsDraft(config) : {
-      enabled: draft.enabled === previous.enabled ? config.enabled : draft.enabled,
-      baseUrl: draft.baseUrl === previous.baseUrl ? config.baseUrl : draft.baseUrl,
-      model: draft.model === previous.model ? config.model : draft.model,
-      autoSummaryOnSave: draft.autoSummaryOnSave === previous.autoSummaryOnSave ? config.autoSummaryOnSave : draft.autoSummaryOnSave,
-      relatedNotesEnabled: draft.relatedNotesEnabled === previous.relatedNotesEnabled ? config.relatedNotesEnabled : draft.relatedNotesEnabled,
-      apiKey: mode === 'clear' ? '' : draft.apiKey
+    const saved = createAiSettingsDraft(config)
+    const next = { ...saved }
+    if (mode !== 'save') {
+      // Preserve unsaved fields (including an incomplete timeout) during external refreshes.
+      const previous = createAiSettingsDraft(savedConfigRef.current)
+      for (const key of Object.keys(draft) as (keyof AiSettingsDraft)[]) {
+        if (draft[key] !== previous[key]) Object.assign(next, { [key]: draft[key] })
+      }
+      if (mode === 'clear') next.apiKey = ''
     }
     savedConfigRef.current = config
-    setSavedSettings(previousSettings => {
-      const nextSettings = createAiSettingsDraft(config)
-      return aiDraftsDiffer(nextSettings, previousSettings) ? nextSettings : previousSettings
-    })
+    setSavedSettings(previousSettings => aiDraftsDiffer(saved, previousSettings) ? saved : previousSettings)
     if (aiDraftsDiffer(next, draft)) {
       settingsDraftRef.current = next
       setSettingsDraft(next)
@@ -148,7 +149,7 @@ export function useAiState({
   useLayoutEffect(() => {
     applyAiConfig(aiConfig, 'external')
   }, [aiConfig.autoSummaryOnSave, aiConfig.baseUrl, aiConfig.enabled, aiConfig.hasApiKey,
-    aiConfig.model, aiConfig.relatedNotesEnabled, applyAiConfig])
+    aiConfig.model, aiConfig.relatedNotesEnabled, aiConfig.timeoutSeconds, applyAiConfig])
 
   const updateAiDraft = useCallback(<K extends keyof AiSettingsDraft>(key: K, value: SetStateAction<AiSettingsDraft[K]>) => {
     if (!settingsMountedRef.current || settingsLockedRef.current) return
@@ -162,6 +163,7 @@ export function useAiState({
   const setAiEnabledDraft = useCallback((value: SetStateAction<boolean>) => updateAiDraft('enabled', value), [updateAiDraft])
   const setAiBaseUrlDraft = useCallback((value: SetStateAction<string>) => updateAiDraft('baseUrl', value), [updateAiDraft])
   const setAiModelDraft = useCallback((value: SetStateAction<string>) => updateAiDraft('model', value), [updateAiDraft])
+  const setAiTimeoutSecondsDraft = useCallback((value: string) => updateAiDraft('timeoutSeconds', value), [updateAiDraft])
   const setAiAutoSummaryOnSaveDraft = useCallback((value: SetStateAction<boolean>) => updateAiDraft('autoSummaryOnSave', value), [updateAiDraft])
   const setAiRelatedNotesEnabledDraft = useCallback((value: SetStateAction<boolean>) => updateAiDraft('relatedNotesEnabled', value), [updateAiDraft])
   const setAiApiKeyDraft = useCallback((value: SetStateAction<string>) => updateAiDraft('apiKey', value), [updateAiDraft])
@@ -174,19 +176,26 @@ export function useAiState({
     setAiSaveError('')
   }, [])
 
+  const cancelAiQuestion = useCallback(() => {
+    const id = aiAnswerRequestIdRef.current
+    if (!id) return
+    aiAnswerRequestIdRef.current = null
+    setAiAsking(false)
+    void window.knowbook.cancelAiRequest?.(id).catch(error => console.warn('AI cancellation failed', error))
+  }, [])
+
   const resetAiSession = useCallback(() => {
-    aiAnswerRequestIdRef.current += 1
+    cancelAiQuestion()
     aiContextRequestIdRef.current += 1
     setAiAnswer('')
     setAiAnsweredPrompt('')
     setAiAnswerError('')
     setAiFailedPrompt('')
-    setAiAsking(false)
     setAiContextResults([])
     setAiContextSearching(false)
     setAiContextError('')
     setAiContextHasSearched(false)
-  }, [])
+  }, [cancelAiQuestion])
 
   useLayoutEffect(() => {
     selectedDocumentIdRef.current = selectedDocumentId
@@ -194,25 +203,27 @@ export function useAiState({
     resetAiSession()
 
     return () => {
-      aiAnswerRequestIdRef.current += 1
+      cancelAiQuestion()
       aiContextRequestIdRef.current += 1
     }
-  }, [resetAiSession, selectedDocumentId])
+  }, [cancelAiQuestion, resetAiSession, selectedDocumentId])
 
   // Each original callback captures this same render closure and its original
   // request/session refs; no latest render can replace a queued operation.
-  const createActionContext = (): AiStateActionContext => ({ settingsDraftRef, savedConfigRef, settingsUiRef, settingsLockedRef, selectedDocumentIdRef, applyAiConfig, onAiConfigChange, onMessage, onHomeDataChange, onSelectedDocumentChange, onDraftSummaryChange, setAiSaveError, setAiSaving, setAiClearingApiKey, setAiContextResults, setAiContextHasSearched, setAiContextError, setAiContextSearching, setAiAnswer, setAiAnsweredPrompt, setAiAnswerError, setAiFailedPrompt, setAiAsking, setAiAutomationsRunning, ui })
+  const createActionContext = (): AiStateActionContext => ({ savedConfigRef, settingsUiRef, settingsLockedRef, selectedDocumentIdRef, applyAiConfig, onAiConfigChange, onMessage, onHomeDataChange, onSelectedDocumentChange, onDraftSummaryChange, setAiSaveError, setAiSaving, setAiClearingApiKey, setAiContextResults, setAiContextHasSearched, setAiContextError, setAiContextSearching, setAiAnswer, setAiAnsweredPrompt, setAiAnswerError, setAiFailedPrompt, setAiAsking, setAiAutomationsRunning, ui })
 
   const saveAiConfig = useCallback(async () => {
     if (!settingsMountedRef.current || settingsLockedRef.current) return
     if (!aiDraftsDiffer(settingsDraftRef.current, createAiSettingsDraft(savedConfigRef.current))) return
+    const timeoutSeconds = parseAiTimeoutSeconds(settingsDraftRef.current.timeoutSeconds)
+    if (timeoutSeconds === undefined) return
     settingsLockedRef.current = true
     const requestId = ++settingsRequestIdRef.current
     const isCurrentRequest = () => settingsMountedRef.current && settingsRequestIdRef.current === requestId
     setAiSaving(true)
     setAiSaveError('')
 
-    const submittedDraft = { ...settingsDraftRef.current }
+    const submittedDraft = { ...settingsDraftRef.current, timeoutSeconds }
     await runDeferredAiAction(createActionContext(), { kind: 'save', isCurrentRequest, submittedDraft }, loadActions)
   }, [applyAiConfig, onAiConfigChange, onMessage, ui, loadActions])
 
@@ -248,7 +259,9 @@ export function useAiState({
       return
     }
 
-    const requestId = ++aiAnswerRequestIdRef.current
+    cancelAiQuestion()
+    const requestId = crypto.randomUUID()
+    aiAnswerRequestIdRef.current = requestId
     // A new question also replaces its reference context. Late results or
     // errors from the previous note search must not repopulate that context.
     aiContextRequestIdRef.current += 1
@@ -265,8 +278,12 @@ export function useAiState({
     setAiContextSearching(false)
     setAiContextHasSearched(false)
 
-    await runDeferredAiAction(createActionContext(), { kind: 'ask', isCurrentRequest, requestedDocumentId, requestedPrompt }, loadActions)
-  }, [aiConfig.enabled, aiConfig.hasApiKey, selectedDocumentId, ui, loadActions])
+    try {
+      await runDeferredAiAction(createActionContext(), { kind: 'ask', requestId, isCurrentRequest, requestedDocumentId, requestedPrompt }, loadActions)
+    } finally {
+      if (isCurrentRequest()) aiAnswerRequestIdRef.current = null
+    }
+  }, [aiConfig.enabled, aiConfig.hasApiKey, cancelAiQuestion, selectedDocumentId, ui, loadActions])
 
   const askAiOnSelectedDocument = useCallback(() => askAiWithPrompt(aiPromptDraft), [aiPromptDraft, askAiWithPrompt])
   const retryFailedAiRequest = useCallback(() => askAiWithPrompt(aiFailedPrompt), [aiFailedPrompt, askAiWithPrompt])
@@ -291,6 +308,8 @@ export function useAiState({
     setAiBaseUrlDraft,
     aiModelDraft,
     setAiModelDraft,
+    aiTimeoutSecondsDraft,
+    setAiTimeoutSecondsDraft,
      aiAutoSummaryOnSaveDraft,
      setAiAutoSummaryOnSaveDraft,
      aiRelatedNotesEnabledDraft,
@@ -318,6 +337,7 @@ export function useAiState({
     clearAiApiKey,
     findRelatedNotesForPrompt,
     askAiOnSelectedDocument,
+    cancelAiQuestion,
     retryFailedAiRequest,
     runEnabledAiAutomationsOnSelectedDocument,
     resetAiSession

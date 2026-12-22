@@ -6,6 +6,7 @@ import { WorkspaceIcon } from '../components/WorkspaceIcon'
 import { AiTaskSwitcher } from '../components/AiTaskSwitcher'
 import { AiAnswerCard } from '../components/AiAnswerCard'
 import { AiRequestError } from '../components/AiRequestError'
+import { AiSummaryButton } from '../components/AiSummaryButton'
 import { isImeKeyboardEvent } from '../utils/imeKeyboard'
 import './management-sections.css'
 import './ai-workspace.css'
@@ -32,6 +33,7 @@ type AISectionProps = {
   onFindRelatedNotes: () => void
   aiAsking: boolean
   onAskAi: () => void
+  onCancelAiQuestion: () => void
   aiContextError: string
   aiContextResults: SemanticSearchResult[]
   onOpenDocument: (documentId: string) => void
@@ -87,8 +89,8 @@ export function AISection(props: AISectionProps) {
             {documentReady ? <button type="button" className="ai-context-open" onClick={() => onOpenDocument(selectedDocument!.id)}>
               {isZh ? '打开文档' : 'Open document'}<WorkspaceIcon name="open" size={14} />
             </button> : null}
-            <button className="secondary-button ai-summary-action" disabled={!documentReady || aiAutomationsRunning || !canUseAi}
-              onClick={onRunEnabledAutomations} type="button">{aiAutomationsRunning ? ui.generatingSummary : ui.runEnabledAutomations}</button>
+            <AiSummaryButton ui={ui} documentId={contextDocumentId} disabled={!documentReady || !canUseAi}
+              running={aiAutomationsRunning} onRun={onRunEnabledAutomations} />
           </div>
           {contextDocumentLoading ? <p className="ai-context-loading" role="status">{isZh ? '正在加载文档上下文…' : 'Loading document context…'}</p>
             : documentReady ? <p className="ai-context-description"><strong>{selectedDocument!.title}</strong><span>{isZh ? '已加入提问上下文' : 'Included in your question context'}</span></p> : null}
@@ -143,6 +145,7 @@ export function AISection(props: AISectionProps) {
               }
             }} />
           <div className="ai-document-actions">
+            {aiAsking && <button className="secondary-button" onClick={props.onCancelAiQuestion} type="button">{ui.cancelAiRequest}</button>}
             <button className="primary-button" disabled={!canAsk} onClick={onAskAi} type="button" aria-keyshortcuts="Control+Enter Meta+Enter">
               <WorkspaceIcon name="send" size={15} />
               {aiAsking ? ui.thinking : ui.askAiLabel}

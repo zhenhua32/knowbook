@@ -5,6 +5,7 @@ import { isImeKeyboardEvent } from '../utils/imeKeyboard'
 import { WorkspaceIcon } from './WorkspaceIcon'
 import { AiAnswerCard } from './AiAnswerCard'
 import { AiRequestError } from './AiRequestError'
+import { AiSummaryButton } from './AiSummaryButton'
 import { useAuxiliaryFocusVisibility } from '../hooks/useAuxiliaryFocusVisibility'
 
 type DocumentsAuxPanelProps = {
@@ -31,6 +32,8 @@ type DocumentsAuxPanelProps = {
   onFindRelatedNotes: () => void
   aiAsking: boolean
   onAskAi: () => void
+  onCancelAiQuestion: () => void
+  documentId: string
   aiContextError: string
   aiContextResults: SemanticSearchResult[]
   onOpenDocument: (documentId: string) => void
@@ -204,17 +207,12 @@ export function DocumentsAuxPanel(props: DocumentsAuxPanelProps) {
               <button className="primary-button" disabled={!canAsk} onClick={onAskAi} type="button" aria-keyshortcuts="Control+Enter Meta+Enter">
                 {aiAsking ? ui.thinking : ui.askAiLabel}
               </button>
+              {aiAsking && <button className="secondary-button" onClick={props.onCancelAiQuestion} type="button">{ui.cancelAiRequest}</button>}
               <button className="secondary-button" disabled={!canFindRelated} onClick={onFindRelatedNotes} type="button">
                 {aiContextSearching ? ui.searching : ui.findRelatedNotes}
               </button>
-              <button
-                className="secondary-button"
-                disabled={aiAutomationsRunning || !canUseAi}
-                onClick={onRunEnabledAutomations}
-                type="button"
-              >
-                {aiAutomationsRunning ? ui.generatingSummary : ui.runEnabledAutomations}
-              </button>
+              <AiSummaryButton ui={ui} documentId={props.documentId} disabled={!canUseAi}
+                running={aiAutomationsRunning} onRun={onRunEnabledAutomations} />
             </div>
             <p className="mini-hint document-aux-ai-shortcut" id={promptHintId}>{isZh ? 'Enter 换行 · Ctrl / ⌘ + Enter 发送' : 'Enter for a new line · Ctrl / ⌘ + Enter to send'}</p>
             {aiAsking ? <div className="document-aux-ai-pending" role="status">{isZh ? '正在结合文档思考…' : 'Thinking with your document…'}</div> : null}

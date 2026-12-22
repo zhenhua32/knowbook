@@ -23,9 +23,9 @@ function deferred<T>() {
 }
 
 const initialConfig: AiConfig = { enabled: true, baseUrl: 'https://saved.example/v1', model: 'saved-model',
-  autoSummaryOnSave: false, relatedNotesEnabled: true, hasApiKey: true }
+  timeoutSeconds: 300, autoSummaryOnSave: false, relatedNotesEnabled: true, hasApiKey: true }
 type State = ReturnType<typeof useAiState>
-type Drafts = { enabled: boolean; baseUrl: string; model: string; autoSummaryOnSave: boolean;
+type Drafts = { enabled: boolean; baseUrl: string; model: string; timeoutSeconds: string; autoSummaryOnSave: boolean;
   relatedNotesEnabled: boolean; apiKey: string }
 type View = { drafts: Drafts; config: AiConfig; saving: boolean; clearing: boolean; saveError: string; dirty: boolean }
 type Request = ReturnType<typeof deferred<AiConfig>> & { input: UpdateAiConfigInput }
@@ -44,10 +44,12 @@ type Context = {
 
 function draftsFrom(config: AiConfig, apiKey = ''): Drafts {
   return { enabled: config.enabled, baseUrl: config.baseUrl, model: config.model,
+    timeoutSeconds: String(config.timeoutSeconds ?? 300),
     autoSummaryOnSave: config.autoSummaryOnSave, relatedNotesEnabled: config.relatedNotesEnabled, apiKey }
 }
-const settingsInput = (drafts: Drafts): UpdateAiConfigInput => ({ ...drafts })
+const settingsInput = (drafts: Drafts): UpdateAiConfigInput => ({ ...drafts, timeoutSeconds: Number(drafts.timeoutSeconds) })
 const clearInput = (config: AiConfig): UpdateAiConfigInput => ({ enabled: config.enabled,
+  timeoutSeconds: config.timeoutSeconds,
   baseUrl: config.baseUrl, model: config.model, autoSummaryOnSave: config.autoSummaryOnSave,
   relatedNotesEnabled: config.relatedNotesEnabled, clearApiKey: true })
 
@@ -55,6 +57,7 @@ function setDrafts(state: State, drafts: Partial<Drafts>) {
   if (drafts.enabled !== undefined) state.setAiEnabledDraft(drafts.enabled)
   if (drafts.baseUrl !== undefined) state.setAiBaseUrlDraft(drafts.baseUrl)
   if (drafts.model !== undefined) state.setAiModelDraft(drafts.model)
+  if (drafts.timeoutSeconds !== undefined) state.setAiTimeoutSecondsDraft(drafts.timeoutSeconds)
   if (drafts.autoSummaryOnSave !== undefined) state.setAiAutoSummaryOnSaveDraft(drafts.autoSummaryOnSave)
   if (drafts.relatedNotesEnabled !== undefined) state.setAiRelatedNotesEnabledDraft(drafts.relatedNotesEnabled)
   if (drafts.apiKey !== undefined) state.setAiApiKeyDraft(drafts.apiKey)
@@ -106,6 +109,7 @@ async function withSettings(run: (context: Context) => Promise<void>, language: 
       onDraftSummaryChange: () => {}, onMessage: (message, level) => messages.push([message, level]) }, async () => aiStateActions)
     const view: View = { config, saving: state.aiSaving, clearing: state.aiClearingApiKey, saveError: state.aiSaveError, dirty: state.aiSettingsDirty,
       drafts: { enabled: state.aiEnabledDraft, baseUrl: state.aiBaseUrlDraft, model: state.aiModelDraft,
+        timeoutSeconds: state.aiTimeoutSecondsDraft,
         autoSummaryOnSave: state.aiAutoSummaryOnSaveDraft, relatedNotesEnabled: state.aiRelatedNotesEnabledDraft,
         apiKey: state.aiApiKeyDraft } }
     return createElement('output', null, JSON.stringify(view))
@@ -168,9 +172,9 @@ async function withSettings(run: (context: Context) => Promise<void>, language: 
 }
 
 const editedDrafts: Drafts = { enabled: false, baseUrl: ' https://draft.example/v1 ', model: ' draft-model ',
-  autoSummaryOnSave: true, relatedNotesEnabled: false, apiKey: 'new-api-key' }
+  timeoutSeconds: '600', autoSummaryOnSave: true, relatedNotesEnabled: false, apiKey: 'new-api-key' }
 const acknowledgedConfig: AiConfig = { enabled: false, baseUrl: 'https://draft.example/v1', model: 'draft-model',
-  autoSummaryOnSave: true, relatedNotesEnabled: false, hasApiKey: true }
+  timeoutSeconds: 600, autoSummaryOnSave: true, relatedNotesEnabled: false, hasApiKey: true }
 
 async function expectNoSettingsSave(context: Context, action = () => context.state().saveAiConfig()) {
   const requests = context.requests.length
@@ -206,7 +210,7 @@ test('AI settings dirty state tracks each public field exactly and clears when c
     assert.equal(context.view().dirty, false)
     const edits: Partial<Drafts>[] = [
       { enabled: false }, { baseUrl: initialConfig.baseUrl + ' ' }, { model: 'another-model' },
-      { autoSummaryOnSave: true }, { relatedNotesEnabled: false }
+      { timeoutSeconds: '500' }, { autoSummaryOnSave: true }, { relatedNotesEnabled: false }
     ]
     for (const edit of edits) {
       await context.edit(edit)
@@ -224,6 +228,30 @@ test('AI settings dirty state tracks each public field exactly and clears when c
     assert.equal(context.homeReads(), 0)
     assert.deepEqual(context.changes, [])
     assert.deepEqual(context.messages, [])
+  })
+})
+
+test('an unfinished timeout survives external refreshes, is never sent, and resets to the latest saved value', async () => {
+  await withSettings(async context => {
+    const save = context.state().saveAiConfig
+    await context.external({ ...initialConfig, timeoutSeconds: undefined })
+    assert.equal(context.view().drafts.timeoutSeconds, '300')
+    await context.edit({ timeoutSeconds: '' })
+    await context.external({ ...initialConfig, timeoutSeconds: 500 })
+    assert.equal(context.view().drafts.timeoutSeconds, '')
+    for (const timeoutSeconds of ['', '0', '1.2', '86401', '2e2', 'test']) {
+      await context.edit({ timeoutSeconds })
+      await expectNoSettingsSave(context, save)
+      assert.equal(context.view().saving, false)
+    }
+    await context.settle(context.state().resetAiSettingsDraft)
+    assert.equal(context.view().drafts.timeoutSeconds, '500')
+    assert.equal(context.view().dirty, false)
+    await context.edit({ timeoutSeconds: '1' })
+    const saving = await context.start(save)
+    assert.equal(context.requests[0].input.timeoutSeconds, 1)
+    await context.settle(() => context.requests[0].resolve({ ...initialConfig, timeoutSeconds: 1 }), saving.completion)
+    assert.equal(context.view().dirty, false)
   })
 })
 
@@ -279,7 +307,7 @@ test('external saved settings can converge with dirty values while preserving a 
     const retainedDrafts = context.view().drafts
     const converged = { ...initialConfig, model: 'externally-saved-model' }
     await context.external(converged)
-    assert.deepEqual(context.view().drafts, retainedDrafts, 'Only the saved model baseline changes; all six draft values remain untouched')
+    assert.deepEqual(context.view().drafts, retainedDrafts, 'Only the saved model baseline changes; all draft values remain untouched')
     assert.deepEqual(context.view().drafts, draftsFrom(converged))
     assert.equal(context.view().dirty, false, 'Baseline-only convergence must clear dirty state even without a draft update')
     await expectNoSettingsSave(context, capturedSave)
@@ -412,7 +440,7 @@ test('AI settings acquire a synchronous save lock, block every draft setter and 
   })
 })
 
-test('a failed AI settings save retains all six drafts, reports the clean error and allows a successful retry', async () => {
+test('a failed AI settings save retains all drafts, reports the clean error and allows a successful retry', async () => {
   for (const language of ['zh-CN', 'en-US'] as const) {
     await withSettings(async context => {
       await context.edit(editedDrafts)
@@ -468,7 +496,7 @@ test('external AI configuration changes update pristine fields while retaining d
       autoSummaryOnSave: true, relatedNotesEnabled: false, hasApiKey: false }
     await context.external(latest)
     assert.deepEqual(context.view().drafts, { enabled: false, baseUrl: latest.baseUrl, model: 'unsaved-model',
-      autoSummaryOnSave: true, relatedNotesEnabled: false, apiKey: 'unsaved-key' })
+      timeoutSeconds: '300', autoSummaryOnSave: true, relatedNotesEnabled: false, apiKey: 'unsaved-key' })
     await context.external({ ...latest })
     assert.equal(context.view().drafts.apiKey, 'unsaved-key', 'an identical refreshed object cannot clear an unsaved credential')
     const saving = await context.start(() => context.state().saveAiConfig())
@@ -514,10 +542,10 @@ test('opening the clear-key confirmation owns the operation until cancel, preser
 
 test('clear-key confirmation submits the latest saved settings instead of dirty drafts and merges its public result without losing them', async () => {
   await withSettings(async context => {
-    await context.edit({ model: 'unsaved-model', apiKey: 'unsaved-key' })
+    await context.edit({ model: 'unsaved-model', timeoutSeconds: '900', apiKey: 'unsaved-key' })
     const clearing = await context.start(() => context.state().clearAiApiKey())
     const latest = { ...initialConfig, enabled: false, baseUrl: 'https://latest.example/v1', model: 'latest-model',
-      autoSummaryOnSave: true, relatedNotesEnabled: false }
+      timeoutSeconds: 600, autoSummaryOnSave: true, relatedNotesEnabled: false }
     await context.external(latest)
     await context.confirm()
     assert.equal(context.requests.length, 1)
@@ -538,7 +566,7 @@ test('clear-key confirmation submits the latest saved settings instead of dirty 
     const acknowledged = { ...latest, baseUrl: 'https://canonical.example/v1', hasApiKey: false }
     await context.settle(() => context.requests[0].resolve(acknowledged), clearing.completion)
     assert.equal(context.document.querySelector('.app-confirm-dialog'), null)
-    assert.deepEqual(context.view().drafts, { ...draftsFrom(acknowledged), model: 'unsaved-model' })
+    assert.deepEqual(context.view().drafts, { ...draftsFrom(acknowledged), model: 'unsaved-model', timeoutSeconds: '900' })
     assert.deepEqual(context.view().config, acknowledged)
     assert.equal(context.view().saving, false)
     assert.equal(context.view().clearing, false)

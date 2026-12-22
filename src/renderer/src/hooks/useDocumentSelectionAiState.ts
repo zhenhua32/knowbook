@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { DocumentBlockAiEditMode, DocumentBlockDraft, PreviewDocumentBlockAiEditInput } from '@shared/contracts'
 import type { UiText } from '../i18n'
 import { getErrorMessage } from '../utils/errorMessage'
@@ -60,6 +60,16 @@ export function useDocumentSelectionAiState({
   const [previewError, setPreviewError] = useState('')
   const [previewText, setPreviewText] = useState('')
   const [previewSourceSignature, setPreviewSourceSignature] = useState<string | null>(null)
+  const activeRequest = useRef<string | null>(null)
+
+  const cancelPreview = useCallback(() => {
+    const requestId = activeRequest.current
+    if (!requestId) return
+    // Invalidate first. A reply may already be on its way, or a retry may start before Main acknowledges.
+    activeRequest.current = null
+    setPreviewBusy(false)
+    void window.knowbook.cancelAiRequest(requestId).catch(error => console.warn('Failed to cancel AI preview.', error))
+  }, [])
 
   const clearPreview = useCallback(() => {
     setPreviewText('')
@@ -104,9 +114,15 @@ export function useDocumentSelectionAiState({
   const canGeneratePreview = Boolean(previewInput && aiEnabled && hasApiKey && !previewBusy && (mode !== 'custom' || customInstruction.trim()))
   const canApplyPreview = Boolean(previewInput && previewText && operationRange && !previewBusy && !isPreviewStale)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     clearPreview()
-  }, [clearPreview, selectedDocument?.id])
+    return cancelPreview
+  }, [cancelPreview, clearPreview, selectedDocument?.id])
+
+  const panelVisible = documentsAuxPanelOpen && selectedBlocks.length > 0
+  useLayoutEffect(() => {
+    if (!panelVisible) cancelPreview()
+  }, [cancelPreview, panelVisible])
 
   const openSelectionAiEditor = useCallback(() => {
     if (operationRange && !canAiEditBlockText(draftBlocks, operationRange)) return
@@ -116,46 +132,48 @@ export function useDocumentSelectionAiState({
   }, [documentsAuxPanelOpen, draftBlocks, onOpenAuxPanel, operationRange])
 
   const setMode = useCallback((nextMode: DocumentBlockAiEditMode) => {
-    setModeState((previous) => {
-      if (previous !== nextMode) {
-        setPreviewText('')
-        setPreviewError('')
-        setPreviewSourceSignature(null)
-      }
-      return nextMode
-    })
-  }, [])
+    if (mode === nextMode) return
+    cancelPreview()
+    setModeState(nextMode)
+    clearPreview()
+  }, [cancelPreview, clearPreview, mode])
 
   const setCustomInstruction = useCallback((value: string) => {
+    cancelPreview()
     setCustomInstructionState(value)
-    setPreviewText('')
-    setPreviewError('')
-    setPreviewSourceSignature(null)
-  }, [])
+    clearPreview()
+  }, [cancelPreview, clearPreview])
 
   const generatePreview = useCallback(async () => {
-    if (!previewInput || !aiEnabled || !hasApiKey || (previewInput.mode === 'custom' && !previewInput.instruction)) {
+    if (activeRequest.current || !canGeneratePreview || !previewInput) {
       return
     }
 
+    const requestId = crypto.randomUUID()
+    activeRequest.current = requestId
     setPreviewBusy(true)
     setPreviewError('')
 
     try {
-      const result = await window.knowbook.previewDocumentBlockAiEdit(previewInput)
+      const result = await window.knowbook.previewDocumentBlockAiEdit(previewInput, requestId)
+      if (activeRequest.current !== requestId) return
       setPreviewText(result.replacementText)
       setPreviewSourceSignature(previewSignature)
     } catch (error) {
+      if (activeRequest.current !== requestId) return
       setPreviewText('')
       setPreviewSourceSignature(null)
       setPreviewError(getErrorMessage(error, ui.aiRequestFailed))
     } finally {
-      setPreviewBusy(false)
+      if (activeRequest.current === requestId) {
+        activeRequest.current = null
+        setPreviewBusy(false)
+      }
     }
-  }, [aiEnabled, hasApiKey, previewInput, previewSignature, ui.aiRequestFailed])
+  }, [canGeneratePreview, previewInput, previewSignature, ui.aiRequestFailed])
 
   const applyPreview = useCallback(() => {
-    if (!previewInput || !previewText || !operationRange || isPreviewStale) {
+    if (activeRequest.current || !canApplyPreview || !operationRange) {
       return false
     }
 
@@ -165,10 +183,11 @@ export function useDocumentSelectionAiState({
     }
 
     return applied
-  }, [clearPreview, handleBlockPaste, isPreviewStale, operationRange, previewInput, previewText])
+  }, [canApplyPreview, clearPreview, handleBlockPaste, operationRange, previewText])
 
   return {
     applyPreview,
+    cancelPreview,
     canApplyPreview,
     canGeneratePreview,
     clearPreview,

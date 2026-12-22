@@ -50,30 +50,11 @@ export function useAppFeatureDomains({
   })
 
   const settingsParams: UseSettingsDomainParams = {
-    aiApiKeyDraft: ai.aiApiKeyDraft,
-    aiAutoSummaryOnSaveDraft: ai.aiAutoSummaryOnSaveDraft,
-    aiBaseUrlDraft: ai.aiBaseUrlDraft,
-    aiEnabledDraft: ai.aiEnabledDraft,
-    aiRelatedNotesEnabledDraft: ai.aiRelatedNotesEnabledDraft,
+    ai,
     aiEndpoint: shell.homeData.aiConfig.baseUrl,
-    aiModelDraft: ai.aiModelDraft,
-    aiSaving: ai.aiSaving,
-    aiClearingApiKey: ai.aiClearingApiKey,
-    aiSaveError: ai.aiSaveError,
-    aiSettingsDirty: ai.aiSettingsDirty,
-    onResetAiSettingsDraft: ai.resetAiSettingsDraft,
     isSettingsPage: shell.activePage === 'settings',
     isZh: shell.isZh,
     loading: shell.loading,
-    onAiApiKeyChange: ai.setAiApiKeyDraft,
-    onClearAiApiKey: () => {
-      void ai.clearAiApiKey()
-    },
-    onAiAutoSummaryOnSaveChange: ai.setAiAutoSummaryOnSaveDraft,
-    onAiBaseUrlChange: ai.setAiBaseUrlDraft,
-    onAiEnabledChange: ai.setAiEnabledDraft,
-    onAiModelChange: ai.setAiModelDraft,
-    onAiRelatedNotesEnabledChange: ai.setAiRelatedNotesEnabledDraft,
     onBackupNow: () => {
       void handleBackup()
     },
@@ -85,7 +66,6 @@ export function useAppFeatureDomains({
     onRestoreBackup: () => {
       void handleRestoreBackup()
     },
-    onSaveAiConfig: ai.saveAiConfig,
     onUiLanguageChange: shell.setUiLanguage,
     recentDocuments: shell.homeData.recentDocuments,
     summary: shell.homeData.summary,

@@ -51,6 +51,7 @@ type UseDocumentsDetailPresentationParams = {
   onAddChild: DocumentPreviewHeaderProps['onAddChild']
   onAiPromptChange: DocumentsAuxPanelProps['onAiPromptChange']
   onAskAi: DocumentsAuxPanelProps['onAskAi']
+  onCancelAiQuestion: DocumentsAuxPanelProps['onCancelAiQuestion']
   onRetryAi: DocumentsAuxPanelProps['onRetryAi']
   onOpenAiSettings: DocumentsAuxPanelProps['onOpenAiSettings']
   onCopyMarkdown: DocumentPreviewHeaderProps['onCopyMarkdown']
@@ -113,6 +114,7 @@ export function useDocumentsDetailPresentation({
   onAddChild,
   onAiPromptChange,
   onAskAi,
+  onCancelAiQuestion,
   onRetryAi,
   onOpenAiSettings,
   onCopyMarkdown,
@@ -232,9 +234,11 @@ export function useDocumentsDetailPresentation({
         isOpen: documentsAuxPanelOpen,
         isZh,
         documentReady: !detailLoading && selectedDocument.id === selectedDocumentId,
+        documentId: selectedDocument.id,
         onClipWebPage,
         onAiPromptChange,
         onAskAi,
+        onCancelAiQuestion,
         onRetryAi,
         onOpenAiSettings,
         onFindRelatedNotes,
