@@ -46,7 +46,7 @@ const destroyedInspectorContext = 'electronApplication.evaluate: Execution conte
 export function hasBuiltElectronApp(): boolean {
   // An explicitly requested packaged app must fail loudly if missing, rather
   // than letting every acceptance test pass as skipped.
-  return Boolean(getElectronLaunchTarget().executablePath) || existsSync(builtMainEntry)
+  return Boolean(getElectronLaunchTarget().executablePath) || process.env.KNOWBOOK_E2E_FAST === '1' || existsSync(builtMainEntry)
 }
 
 export function getElectronLaunchTarget(executable = process.env.KNOWBOOK_E2E_EXECUTABLE): {
@@ -62,6 +62,13 @@ export function getElectronLaunchTarget(executable = process.env.KNOWBOOK_E2E_EX
       throw new Error(`Packaged KnowBook executable is missing: ${executablePath}`)
     }
     return { executablePath, args, cwd: repoRoot }
+  }
+  if (process.env.KNOWBOOK_E2E_FAST === '1') {
+    const app = join(repoRoot, '.tmp', 'electron-fast')
+    for (const entry of ['package.json', 'out/main/index.cjs', 'out/preload/index.cjs', 'out/renderer/index.html']) {
+      if (!existsSync(join(app, entry))) throw new Error(`Fast Electron build is missing ${entry}. Run npm run build:fast.`)
+    }
+    return { args: [...args, app], cwd: repoRoot }
   }
   return { args: [...args, '.'], cwd: repoRoot }
 }

@@ -38,16 +38,33 @@ npm run dev
 
 开发服务器只监听 `127.0.0.1`，由系统分配可用端口，实际地址会打印在终端；Electron 自动使用该地址。
 
-常用验证命令：
+### 本地验证
+
+日常改动用 `npm run check`。它先对三个 TypeScript 配置执行增量检查，再运行本次改动的相关测试。首次运行会生成 `.tmp/typecheck/` 下的编译缓存。完整检查与增量检查都会按可用 CPU 和内存安排并发，最多同时运行三个项目。内存紧张时可用 `npm run typecheck:incremental -- --serial`。
+
+连续编辑时，在一个终端运行 `npm run typecheck:watch`，另一个终端按需执行目标测试。监听模式会常驻三个 TypeScript 进程，首次完成后修改文件即可看到检查结果。用 Ctrl+C 停止监听。
+
+| 场景 | 命令 |
+|---|---|
+| 快速验证一个测试文件 | `npm test -- tests/main-ai-service.test.ts` |
+| 查看本轮选中哪些测试 | `npm run test:changed -- --list` |
+| 只跑相关测试 | `npm run test:changed` |
+| 工作区内有其他改动，只检查指定范围的测试 | `npm run check -- src/main/ai-service.ts tests/main-ai-service.test.ts` |
+| 仅增量类型检查 | `npm run typecheck:incremental` |
+| 本地功能验收，构建并运行指定用例 | `npm run test:e2e:fast -- e2e-tests/ai-provider-switch.spec.ts` |
+| 全量类型检查和全部单元、集成测试 | `npm run typecheck && npm test` |
+
+默认选测合并 Git 暂存、未暂存和未跟踪的变更，指定路径时以传入的仓库相对路径为准。新增、修改的测试文件直接执行。源码按导入、测试夹具和源码路径引用查找最近的测试。公共入口使用对应的基础测试，每个源码文件最多选 12 个相关文件。未命中时补跑冒烟测试。只有文档变更或没有变更时不会启动测试。
+
+选测不能覆盖所有动态引用或跨模块行为。根据清单补充相关用例。Electron 测试独立运行。
+
+`npm run build:fast` 使用 esbuild 在 `.tmp/electron-fast/` 生成本地应用，不覆盖 `out/`。它跳过类型检查、生产压缩和包体积校验。快速包的样式加载时机、代码分块和字体资源可能与正式包不同。涉及布局、懒加载、打包、性能或发布验收时请运行正式构建对应的测试。
 
 ```bash
-npm run typecheck
-npm run test
-npm run build
-npm run test:e2e
+npm run test:e2e -- e2e-tests/ai-timeout-cancellation.spec.ts
 ```
 
-`npm run test:e2e` 会先构建应用，再运行 Electron Playwright 用例。
+`npm run test:e2e` 会先构建正式应用，再运行 Electron Playwright 用例。已确认 `out/` 对应当前源码时，可用 `npm run test:e2e:built -- e2e-tests/ai-timeout-cancellation.spec.ts` 省去重复构建。
 
 本地打包与发布预检：
 

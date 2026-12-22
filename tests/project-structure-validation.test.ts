@@ -24,7 +24,15 @@ test('package.json keeps the expected build and test scripts', () => {
   assert.ok(runner.includes("ELECTRON_RUN_AS_NODE: '1'"))
   assert.equal(scripts?.['test:e2e'], 'npm run build && playwright test --grep @electron')
   assert.equal(scripts?.['verify:renderer-bundle'], 'node scripts/verify-renderer-bundle.mjs')
-  assert.equal(scripts?.typecheck?.includes('tsconfig.test.json'), true)
+  assert.equal(scripts?.typecheck, 'node scripts/typecheck.mjs')
+  assert.equal(scripts?.['typecheck:incremental'], 'node scripts/typecheck.mjs --incremental')
+  const checker = readFileSync(join(projectRoot, 'scripts/typecheck.mjs'), 'utf8')
+  for (const project of ['tsconfig.json', 'tsconfig.node.json', 'tsconfig.test.json']) {
+    assert.ok(checker.includes(`'${project}'`))
+  }
+  assert.ok(checker.includes("'--noEmit'"))
+  assert.equal(scripts?.['build:fast'], 'node scripts/build-fast.mjs')
+  assert.match(scripts?.['test:e2e:fast'] ?? '', /^npm run build:fast && cross-env KNOWBOOK_E2E_FAST=1 playwright test /)
 })
 
 test('tsconfig.json exposes core compiler settings', () => {

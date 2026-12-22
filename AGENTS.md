@@ -14,17 +14,21 @@
 - `npm run dev` — Start dev server + Electron in development
 - `npm run build` — Type-check then build for production
 - `npm run preview` — Preview production build
-- `npm run test` — Run all tests (main + renderer) via `electron --test`
-- `npm run typecheck` — Run `tsc --noEmit` on both configs
+- `npm run check` — 日常验证，三个配置的增量类型检查和按变更选测
+- `npm run typecheck:watch` — 连续编辑时监听三个 TypeScript 项目，配合目标测试使用
+- `npm run test:e2e:fast -- e2e-tests/ai-provider-switch.spec.ts` — 本地功能验收，单独构建到 `.tmp/electron-fast/`，不改写正式包
+- `npm run test:changed` — 仅运行与当前变更相关的单元和集成测试
+- `npm test` — 显式全量测试，供 CI 和发布等完整验收使用
+- `npm run typecheck` — 对三个配置运行完整的 `tsc --noEmit`
 - `npm run postinstall` — Rebuild `better-sqlite3` native module
 
 ## Test / Verification
 - Unit/integration tests: `tests/` (Node-style `node:test` in main process)
 - E2E tests: `e2e-tests/` (Playwright Electron; `npm run test:e2e` builds the app first)
-- 全量测试：`npm run test`，留到改动完成后的最终验证阶段统一运行。
-- Lint/typecheck: `npm run typecheck` (no separate lint script; use tsc)
-- 本地修改、调试代码时，优先只运行与改动相关的测试文件或用例；不要一开始或每次修改后直接运行全量测试。
-- 代码改动完成后的最终验证至少运行：`npm run typecheck && npm run test`。
+- 本地迭代先用 `npm test -- tests/main-ai-service.test.ts` 这类明确的文件路径运行目标用例。一般代码改动完成后用 `npm run check`，无需再跑全量。只有说明文档变化时检查文档即可。
+- 需要缩小到本次任务时，用 `npm run check -- src/main/ai-service.ts tests/main-ai-service.test.ts` 明确列出本次修改的文件。尤其在工作区还有其他任务改动时，避免反复验证不相干的文件。
+- 用 `npm run test:changed -- --list` 预览选测。自动选择基于字面引用和公共入口映射。检查抽样、未命中和 E2E 提示，按改动补充必要的领域用例。选测结果只代表实际运行的范围。
+- 用户要求、发版或需要完整跨域验收时使用 `npm run typecheck && npm test`。CI 保留全量分片。全量出现与当前任务无关的失败时如实记录，不默认重复整套测试。
 - 测试不得弹出原生窗口或抢占用户前台应用的焦点。Electron E2E 使用 `e2e-tests/helpers/electron.ts` 的默认后台模式（`KNOWBOOK_E2E_BACKGROUND=1` + 独立用户数据目录）；原生文件选择、确认弹窗和外部应用操作须使用测试夹具，不得自行移除后台限制。
 - 查看 GitHub CI 状态及日志时，优先用已登录的 GitHub CLI。用 `gh run list --commit <完整提交 SHA>` 定位本次运行，用 `gh run view <运行 ID> --log-failed` 读取失败日志，用 `gh run watch <运行 ID> --exit-status` 等待结束。若 `gh` 未加入 `PATH`，先查找本机已有的安装或便携版，使用其绝对路径。禁止使用匿名 GitHub API 查询 CI 状态或日志。
 
@@ -80,7 +84,7 @@
 - `better-sqlite3` is native — after `npm install`, `postinstall` rebuilds it. CI/test environments must provide build tools or skip native modules.
 - Always run `npm run typecheck` before committing — strict TypeScript with path mappings (`@renderer`, `@shared`).
 - IPC payloads must match `contracts.ts` exactly — mismatches cause runtime type errors in renderer.
-- E2E tests launch the built Electron app through `e2e-tests/helpers/electron.ts`; run `npm run test:e2e` so `out/` exists first.
+- E2E 通过 `e2e-tests/helpers/electron.ts` 启动。日常功能回归用 `npm run test:e2e:fast -- <用例路径>`，仍应单独验证类型。快速包的样式加载、分块和字体资源与正式包可能不同。涉及布局、懒加载、打包、性能或发布验收时用 `npm run test:e2e -- <用例路径>`。已确认 `out/` 对应当前源码时用 `npm run test:e2e:built -- <用例路径>` 复用正式构建。
 
 ## Adding Tests
 - Main-process tests: use `node:test` + temp DB factory (`withStore` pattern from existing tests).
