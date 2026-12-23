@@ -524,10 +524,14 @@ export class FullTrustPluginRegistry {
       },
       injectCss: (cssText: string, options?: FullTrustStyleOptions) =>
         this.injectCss(record, cssText, options),
-      createUnsandboxedFrame: (options: FullTrustFrameOptions) =>
-        this.createUnsandboxedFrame(record, options),
-      openPrivilegedPopup: (options: FullTrustPopupOptions) =>
-        this.openPrivilegedPopup(record, options),
+      createUnsandboxedFrame: async (options: FullTrustFrameOptions) => {
+        const host = this.frameHost(record)
+        return (await import('./full-trust-plugin-frames')).createUnsandboxedFrame(host, options)
+      },
+      openPrivilegedPopup: async (options: FullTrustPopupOptions) => {
+        const host = this.frameHost(record)
+        return (await import('./full-trust-plugin-frames')).openPrivilegedPopup(host, options)
+      },
       registerCommand: <TArguments = unknown, TResult = unknown>(
         input: FullTrustCommandInput<TArguments, TResult>
       ) => this.registerCommand(record, input),
@@ -943,127 +947,12 @@ export class FullTrustPluginRegistry {
     )
   }
 
-  private async createUnsandboxedFrame(
-    record: ActivePluginRecord,
-    options: FullTrustFrameOptions
-  ): Promise<FullTrustFrameHandle> {
+  private frameHost(record: ActivePluginRecord): import('./full-trust-plugin-frames').PluginFrameHost {
     this.assertActiveRecord(record)
-    const token = createPolicyToken()
-    const frameName = `knowbook-full-trust-frame:${record.identity.id}:${token}`
-    const popupName = `knowbook-full-trust-popup:${record.identity.id}:${token}`
-    const policy = {
-      pluginId: record.identity.id,
-      revisionHash: record.identity.revisionHash,
-      frameName,
-      popupName,
-      allowedOrigins: resolveFrameOrigins(options.src, options.allowedOrigins),
-      allowPopups: options.allowPopups ?? true,
-      allowNavigation: options.allowNavigation ?? true,
-      allowDownloads: options.allowDownloads ?? true,
-      allowPermissions: options.allowPermissions ?? true
-    }
-    let policyRegistered = false
-    try {
-      await window.knowbook.registerSystemPluginFramePolicy(policy)
-      policyRegistered = true
-      this.assertActiveRecord(record)
-      const frame = document.createElement('iframe')
-      frame.name = frameName
-      frame.dataset.fullTrustPlugin = record.identity.id
-      frame.dataset.fullTrustPopupName = popupName
-      if (options.className) frame.className = options.className
-      if (options.title) frame.title = options.title
-      if (options.allow) frame.allow = options.allow
-      frame.src = options.src
-      const dispose = this.trackDisposable(
-        record,
-        async () => {
-          frame.remove()
-          if (!policyRegistered) return
-          policyRegistered = false
-          await window.knowbook.removeSystemPluginFramePolicy({
-            pluginId: record.identity.id,
-            revisionHash: record.identity.revisionHash,
-            frameName
-          })
-        },
-        `unsandboxed frame ${frameName}`,
-        () => {
-          if (options.container) options.container.appendChild(frame)
-        }
-      )
-      return Object.freeze({ frame, frameName, popupName, dispose })
-    } catch (error) {
-      if (policyRegistered) {
-        policyRegistered = false
-        await window.knowbook.removeSystemPluginFramePolicy({
-          pluginId: record.identity.id,
-          revisionHash: record.identity.revisionHash,
-          frameName
-        }).catch(() => undefined)
-      }
-      throw error
-    }
-  }
-
-  private async openPrivilegedPopup(
-    record: ActivePluginRecord,
-    options: FullTrustPopupOptions
-  ): Promise<FullTrustPopupHandle> {
-    this.assertActiveRecord(record)
-    const token = createPolicyToken()
-    const frameName = `knowbook-full-trust-frame:${record.identity.id}:${token}`
-    const popupName = `knowbook-full-trust-popup:${record.identity.id}:${token}`
-    const policy = {
-      pluginId: record.identity.id,
-      revisionHash: record.identity.revisionHash,
-      frameName,
-      popupName,
-      allowedOrigins: resolveFrameOrigins(options.url, options.allowedOrigins),
-      allowPopups: true,
-      allowNavigation: true,
-      allowDownloads: true,
-      allowPermissions: true
-    }
-    let policyRegistered = false
-    let opened: Window | null = null
-    try {
-      await window.knowbook.registerSystemPluginFramePolicy(policy)
-      policyRegistered = true
-      this.assertActiveRecord(record)
-      const dispose = this.trackDisposable(
-        record,
-        async () => {
-          opened?.close()
-          opened = null
-          if (!policyRegistered) return
-          policyRegistered = false
-          await window.knowbook.removeSystemPluginFramePolicy({
-            pluginId: record.identity.id,
-            revisionHash: record.identity.revisionHash,
-            frameName
-          })
-        },
-        `privileged popup ${popupName}`,
-        () => {
-          opened = window.open(options.url, popupName, options.features)
-        }
-      )
-      return Object.freeze({
-        get window() { return opened },
-        popupName,
-        dispose
-      })
-    } catch (error) {
-      if (policyRegistered) {
-        policyRegistered = false
-        await window.knowbook.removeSystemPluginFramePolicy({
-          pluginId: record.identity.id,
-          revisionHash: record.identity.revisionHash,
-          frameName
-        }).catch(() => undefined)
-      }
-      throw error
+    return {
+      identity: record.identity,
+      assertActive: () => this.assertActiveRecord(record),
+      trackDisposable: (dispose, label, commit) => this.trackDisposable(record, dispose, label, commit)
     }
   }
 
@@ -1443,28 +1332,6 @@ function normalizeRoute(value: string): string {
   }
   if (route.length > 1) route = route.replace(/\/+$/u, '')
   return route
-}
-
-function resolveFrameOrigins(url: string, declaredOrigins?: string[]): string[] {
-  const values = declaredOrigins?.length ? declaredOrigins : [url]
-  const origins = values.map((value) => {
-    if (value === '*') {
-      throw new Error('Full Trust frame origins must be explicit; wildcard origin is not allowed.')
-    }
-    const parsed = new URL(value, document.baseURI)
-    if (parsed.protocol === 'javascript:') {
-      throw new Error('Full Trust frame policy cannot register a javascript: origin.')
-    }
-    return parsed.origin && parsed.origin !== 'null' ? parsed.origin : parsed.protocol
-  })
-  return [...new Set(['about:', ...origins])]
-}
-
-function createPolicyToken(): string {
-  if (typeof crypto?.randomUUID !== 'function') {
-    throw new Error('Full Trust frame policies require crypto.randomUUID().')
-  }
-  return crypto.randomUUID()
 }
 
 declare global {
