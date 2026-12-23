@@ -344,6 +344,34 @@ test('failed, warning, running, queued, cancelled and approval records remain pr
   })
 })
 
+test('workspace activation shows actual changes outside collapsed activity only after success', async () => {
+  const a = eventList('a')
+  for (const id of ['live', 'failed']) {
+    const toolCallId = assistantToolCallId(id)
+    const approvalId = assistantApprovalId(id)
+    const run = { pluginId: 'sample', revisionId: id, runId: id }
+    a.call(id, 'plugins.activate_revision')
+    a.add('plugin.run.requested', { ...run, turnId, toolCallId, operation: 'activate' })
+    a.add('approval.requested', {
+      turnId, toolCallId, approvalId, pluginId: run.pluginId, revisionId: id,
+      scope: { kind: 'workspace', workspaceId: 'workspace' }, summary: '变更 ' + id, risk: 'low',
+      expiresAt: '2099-01-01T00:00:00Z', permissions: [], revisionPreview: {
+        diff: { workerChanged: true, permissionsAdded: ['ui.notify@1'], permissionsRemoved: ['documents.read@1'] }
+      }
+    })
+    a.add('approval.resolved', { approvalId, decision: 'allowed-once' })
+    if (id === 'live') a.add('plugin.run.succeeded', { ...run, epoch: 1 })
+    else a.add('plugin.run.failed', { ...run, error: 'inactive' })
+  }
+  await withConversation({ sessions: { a: a.events }, isZh: true }, async ({ document }) => {
+    const cards = document.querySelectorAll('.assistant-plugin-change')
+    assert.equal(cards.length, 1)
+    assert.equal(cards[0].closest('.assistant-activity-group'), null)
+    assert.match(cards[0].textContent!, /已在工作区生效.*变更 live.*插件代码.*新增权限.*ui.notify@1.*移除权限.*documents.read@1/)
+    assert.equal(document.querySelector('.assistant-approval'), null)
+  })
+})
+
 test('run histories keep one stable card per run and approval decisions cannot overwrite another run or its completed terminal state', async () => {
   const a = eventList('a')
   const request = (id: string, operation: 'activate' | 'rollback' = 'activate') => {

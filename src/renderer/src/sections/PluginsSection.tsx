@@ -825,8 +825,8 @@ export function PluginsSection({
               <span>{customizingPlugin.revisionCount} revisions</span>
             </div>
             <p className="plugin-customizer-intro">{isZh
-              ? '描述你想增加、删除或调整的行为。助手会先检查现有实现，再生成并验证新 revision；应用前会清楚展示变更与权限差异。'
-              : 'Describe what to add, remove, or adjust. The assistant inspects the current implementation, creates and validates a new revision, and shows the change and permission diff before applying it.'}</p>
+              ? '助手可以直接激活新版本。插件和新增权限会立即在工作区生效，无需再次确认。你可以在对话中查看变更和权限差异。'
+              : 'The assistant can activate a new version directly. Changes and new permissions take effect immediately in this workspace without another confirmation. Review the changes in this conversation.'}</p>
             <AssistantConversation
               activeDocumentId={null}
               aiEnabled={aiEnabled}
@@ -852,8 +852,8 @@ export function PluginsSection({
 
 function pluginCustomizationDraft(plugin: PluginV2InstallationSummary, isZh: boolean): string {
   return isZh
-    ? `请检查并继续定制插件“${plugin.name}”（ID: ${plugin.pluginId}）。先使用 plugins.inspect 查看当前 revision 和诊断，保留未明确要求改动的现有行为，然后根据我的要求创建并验证新的 revision；激活前请清楚展示变更与权限差异。我的定制要求是：`
-    : `Inspect and continue customizing plugin "${plugin.name}" (ID: ${plugin.pluginId}). Use plugins.inspect to review the current revision and diagnostics, preserve behavior I do not explicitly change, then create and validate a new revision. Show the change and permission diff before activation. My customization request is: `
+    ? `请检查并继续定制插件“${plugin.name}”（ID: ${plugin.pluginId}）。先使用 plugins.inspect 查看当前版本和诊断，保留未明确要求改动的现有行为。创建并验证新版本，说明实际变更与权限差异。我的定制要求是：`
+    : `Inspect and continue customizing plugin "${plugin.name}" (ID: ${plugin.pluginId}). Use plugins.inspect to review the current revision and diagnostics, preserve behavior I do not explicitly change, then create and validate a new revision. Explain the actual changes and permission differences. My customization request is: `
 }
 
 function V2PluginInspector({

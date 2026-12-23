@@ -2,6 +2,7 @@ import { Component, useCallback, useEffect, useId, useLayoutEffect, useMemo, use
 import { isImeKeyboardEvent } from '../utils/imeKeyboard'
 import { AiAnswerContent } from './AiAnswerContent'
 import { withoutLegacyAssistantErrors, type AssistantFailure } from '@shared/assistant-session'
+import type { PluginJsonValue } from '@shared/plugin-platform'
 import type {
   AssistantApprovalId,
   AssistantEvent,
@@ -620,12 +621,13 @@ export function assistantSessionLabel(session: Pick<AssistantSessionSummary, 'cr
 }
 
 type LifecycleRecord = { eventType: AssistantEvent['type']; status: string; detail: string }
+type RevisionChange = { summary: string; diff: Record<string, PluginJsonValue> }
 
 type ProjectionItem =
   | { kind: 'failure'; key: string; failure: AssistantFailure }
   | { kind: 'message'; key: string; role: 'user' | 'assistant'; text: string; streaming?: boolean; incomplete?: boolean }
   | { kind: 'tool'; key: string; toolCallId: string; tool: string; status: string; detail?: string }
-  | ({ kind: 'lifecycle'; key: string; runId?: string; history?: LifecycleRecord[] } & LifecycleRecord)
+  | ({ kind: 'lifecycle'; key: string; runId?: string; history?: LifecycleRecord[]; change?: RevisionChange } & LifecycleRecord)
 
 type ReadingPosition = {
   selectionVersion: number
@@ -642,6 +644,7 @@ type ActivityGrouping = {
 }
 
 function completedActivity(item: ProjectionItem): boolean {
+  if (item.kind === 'lifecycle' && item.change) return false
   return item.kind !== 'message' && item.kind !== 'failure' && (item.status === 'succeeded' || item.status === 'passed')
     && !(item.kind === 'lifecycle' && item.history?.some(step => ['failed', 'warning', 'cancelled'].includes(step.status)))
 }
@@ -751,6 +754,7 @@ function renderTranscriptItem(item: ProjectionItem, isZh: boolean): ReactNode {
       <strong>{assistantEventTitle(item.eventType, isZh)}</strong>
       {item.detail ? <code>{item.detail}</code> : null}
       <span>{toolStatusText(item.status, isZh)}</span>
+      {item.change && <PluginChangeSummary change={item.change} isZh={isZh} />}
       {item.history && item.history.length > 1 ? (
         <div className="assistant-run-history">
           {item.history.map((step, index) => (
@@ -760,6 +764,32 @@ function renderTranscriptItem(item: ProjectionItem, isZh: boolean): ReactNode {
           ))}
         </div>
       ) : null}
+    </div>
+  )
+}
+
+function PluginChangeSummary({ change, isZh }: { change: RevisionChange; isZh: boolean }) {
+  const { diff, summary } = change
+  const list = (key: string) => {
+    const values = diff[key]
+    return Array.isArray(values) ? values.filter(value => typeof value === 'string').join(', ') : ''
+  }
+  const added = list('permissionsAdded')
+  const removed = list('permissionsRemoved')
+  const changed = [
+    diff.workerChanged && (isZh ? '插件代码' : 'Plugin code'),
+    diff.viewsChanged && (isZh ? '界面' : 'Views'),
+    (list('assetsAdded') || list('assetsChanged') || list('assetsRemoved')) && (isZh ? '资源文件' : 'Assets'),
+    (list('standardModulesAdded') || list('standardModulesRemoved')) && (isZh ? '标准模块' : 'Standard modules')
+  ].filter(Boolean)
+  return (
+    <div className="assistant-plugin-change">
+      <strong>{isZh ? '已在工作区生效' : 'Applied to workspace'}</strong>
+      <div>{summary}</div>
+      {changed.length > 0 && <div>{isZh ? '变更内容' : 'Changed'} · {changed.join(isZh ? '、' : ', ')}</div>}
+      {added && <strong>{isZh ? '新增权限' : 'Permissions added'} · {added}</strong>}
+      {removed && <div>{isZh ? '移除权限' : 'Permissions removed'} · {removed}</div>}
+      {!added && !removed && <div>{isZh ? '权限未变' : 'Permissions unchanged'}</div>}
     </div>
   )
 }
@@ -774,12 +804,13 @@ export function projectEvents(events: readonly AssistantEvent[]): {
   const streamingIndexes = new Map<string, number>()
   const pending = new Map<string, Extract<AssistantEvent, { type: 'approval.requested' }>>()
   const runIndexes = new Map<string, number>()
-  const runRequests = new Map<string, string>()
+  const runRequests = new Map<string, Extract<AssistantEvent, { type: 'plugin.run.requested' }>['payload']>()
+  const changes = new Map<string, RevisionChange>()
   const updateApprovalStatus = (request: Extract<AssistantEvent, { type: 'approval.requested' }>, status: string, decision?: string) => {
     const toolIndex = toolIndexes.get(request.payload.toolCallId)
     const tool = toolIndex === undefined ? undefined : items[toolIndex]
     if (tool?.kind === 'tool' && (tool.status === 'running' || tool.status === 'awaiting-approval')) tool.status = status
-    const runId = runRequests.get(request.payload.toolCallId)
+    const runId = runRequests.get(request.payload.toolCallId)?.runId
     const runIndex = runId === undefined ? undefined : runIndexes.get(runId)
     const run = runIndex === undefined ? undefined : items[runIndex]
     if (run?.kind === 'lifecycle' && run.eventType === 'plugin.run.requested') {
@@ -840,7 +871,7 @@ export function projectEvents(events: readonly AssistantEvent[]): {
           ...toolResultStatus(toolNames.get(event.payload.toolCallId) ?? 'tool', event)
         })
       }
-      const runId = runRequests.get(event.payload.toolCallId)
+      const runId = runRequests.get(event.payload.toolCallId)?.runId
       const runIndex = runId === undefined ? undefined : runIndexes.get(runId)
       const run = runIndex === undefined ? undefined : items[runIndex]
       if (run?.kind === 'lifecycle' && (run.eventType === 'plugin.run.requested' || run.eventType === 'plugin.run.started')) {
@@ -854,17 +885,29 @@ export function projectEvents(events: readonly AssistantEvent[]): {
       updateApprovalStatus(event, 'awaiting-approval')
     } else if (event.type === 'approval.resolved') {
       const request = pending.get(event.payload.approvalId)
+      if (request && event.payload.decision === 'allowed-once') {
+        const { toolCallId, summary, revisionPreview } = request.payload
+        const run = runRequests.get(toolCallId)
+        const diff = revisionPreview && typeof revisionPreview === 'object' && !Array.isArray(revisionPreview)
+          ? revisionPreview.diff : null
+        if (run && run.operation !== 'rollback' && run.pluginId === request.payload.pluginId
+          && run.revisionId === request.payload.revisionId && diff && typeof diff === 'object' && !Array.isArray(diff)) {
+          changes.set(run.runId, { summary, diff })
+        }
+      }
       if (request) updateApprovalStatus(request, event.payload.decision === 'allowed-once' ? 'running'
         : event.payload.decision === 'cancelled' ? 'cancelled' : 'failed', event.payload.decision)
       pending.delete(event.payload.approvalId)
     } else {
       const lifecycle = lifecycleProjection(event)
       if (!lifecycle) continue
-      if (event.type === 'plugin.run.requested') runRequests.set(event.payload.toolCallId, event.payload.runId)
+      if (event.type === 'plugin.run.requested') runRequests.set(event.payload.toolCallId, event.payload)
       if (event.type === 'plugin.run.requested' || event.type === 'plugin.run.started'
         || event.type === 'plugin.run.succeeded' || event.type === 'plugin.run.failed'
         || event.type === 'plugin.run.stopped' || event.type === 'plugin.rollback.completed') {
         const runId = event.payload.runId
+        // A grant alone does not imply that the new revision activated successfully.
+        if (event.type === 'plugin.run.succeeded' && changes.has(runId)) lifecycle.change = changes.get(runId)
         const index = runIndexes.get(runId)
         const previous = index === undefined ? undefined : items[index]
         const history = [...(previous?.kind === 'lifecycle' ? previous.history ?? [] : []), {

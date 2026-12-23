@@ -2927,6 +2927,17 @@ del {
   border-radius: 8px;
 }
 
+.assistant-plugin-change {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid var(--kb-accent);
+  border-radius: 8px;
+  color: var(--kb-text);
+  overflow-wrap: anywhere;
+}
+
 .assistant-run-history,
 .assistant-lifecycle-event code {
   grid-column: 1 / -1;
