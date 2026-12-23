@@ -26,7 +26,9 @@ import { AttachmentStore } from './attachments'
 import { registerAttachmentHandlers } from './attachment-ipc'
 import { WebDavSyncService } from './sync/service'
 import { requestsEmptySyncReceiver } from './sync/receiver-bootstrap'
-import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
+import type { IpcMainInvokeEvent, OpenDialogOptions, WebFrameMain } from 'electron'
+import { PluginRendererLifecycle } from './system-plugin/renderer-lifecycle'
+import type { SystemPluginRendererActivationInput } from './system-plugin/manager'
 import type {
   ActiveAiSummary,
   AskAiInput,
@@ -288,6 +290,7 @@ protocol.registerSchemesAsPrivileged([
 app.on('render-process-gone', (_event, webContents, details) => {
   console.error('Renderer process exited unexpectedly.', details)
   if (servicesInitialized && mainWindow?.webContents === webContents) {
+    pluginRenderer.invalidate()
     store.releaseAllSyncedEditingSessions()
     systemPluginManager.rendererUnavailable(new Error(`Renderer process exited: ${details.reason}`))
   }
@@ -306,6 +309,7 @@ process.on('uncaughtException', (error) => {
 })
 
 let mainWindow: ElectronBrowserWindow | null = null
+const pluginRenderer = new PluginRendererLifecycle<WebFrameMain>(activateRendererFrame, commitRendererFrame)
 let backupTimer: NodeJS.Timeout | null = null
 const backupHealth = new BackupHealthTracker((state) => {
   if (mainWindow && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send(BACKUP_HEALTH_CHANNEL, state)
@@ -806,7 +810,7 @@ function initializeServices(emptyReceiver: boolean): void {
         }),
         activate: async (input) => {
           await activateFullTrustRenderer(input)
-          await commitFullTrustRenderer(input.pluginId, input.revisionHash)
+          await pluginRenderer.commit(input.pluginId, input.revisionHash)
         },
         deactivate: deactivateFullTrustRenderer
       },
@@ -858,7 +862,7 @@ function initializeServices(emptyReceiver: boolean): void {
       logRoot: systemPluginLogRoot
     }),
     activateRenderer: activateFullTrustRenderer,
-    commitRenderer: commitFullTrustRenderer,
+    commitRenderer: (id, hash) => pluginRenderer.commit(id, hash),
     deactivateRenderer: deactivateFullTrustRenderer,
     getRendererProcessId: () => mainWindow && !mainWindow.webContents.isDestroyed()
       ? mainWindow.webContents.getOSProcessId() || null : null,
@@ -949,16 +953,15 @@ async function createRestoreSafetyBackup(): Promise<string> {
   return destinationPath
 }
 
-async function activateFullTrustRenderer(input: {
-  pluginId: string
-  version: string
-  revisionHash: string
-  source: string
-}): Promise<void> {
+async function activateFullTrustRenderer(input: SystemPluginRendererActivationInput): Promise<void> {
   const window = mainWindow
   if (!window || window.webContents.isDestroyed()) {
     throw new Error('Full Trust renderer activation requires an active KnowBook window.')
   }
+  await pluginRenderer.activate(input)
+}
+
+async function activateRendererFrame(frame: WebFrameMain, input: SystemPluginRendererActivationInput): Promise<void> {
   const payload = JSON.stringify(input)
   const script = `
     (async () => {
@@ -1011,17 +1014,13 @@ async function activateFullTrustRenderer(input: {
       });
     })()
   `
-  await window.webContents.executeJavaScript(script, true)
+  await frame.executeJavaScript(script, true)
 }
 
-async function commitFullTrustRenderer(pluginId: string, revisionHash: string): Promise<void> {
-  const window = mainWindow
-  if (!window || window.webContents.isDestroyed()) {
-    throw new Error('Full Trust renderer commit requires an active KnowBook window.')
-  }
+async function commitRendererFrame(frame: WebFrameMain, pluginId: string, revisionHash: string): Promise<void> {
   const encodedPluginId = JSON.stringify(pluginId)
   const encodedRevisionHash = JSON.stringify(revisionHash)
-  await window.webContents.executeJavaScript(
+  await frame.executeJavaScript(
     `(() => {
       const registry = window.knowbookFullTrust;
       if (!registry || typeof registry.commitPlugin !== 'function') {
@@ -1034,11 +1033,12 @@ async function commitFullTrustRenderer(pluginId: string, revisionHash: string): 
 }
 
 async function deactivateFullTrustRenderer(pluginId: string): Promise<void> {
+  pluginRenderer.deactivate(pluginId)
   try {
-    const window = mainWindow
-    if (!window || window.webContents.isDestroyed()) return
+    const frame = pluginRenderer.frame
+    if (!frame || frame.isDestroyed()) return
     const encodedPluginId = JSON.stringify(pluginId)
-    await window.webContents.executeJavaScript(
+    await frame.executeJavaScript(
       `window.knowbookFullTrust?.deactivatePlugin(${encodedPluginId})`,
       true
     )
@@ -1063,9 +1063,16 @@ async function deactivateAllFullTrustRenderers(): Promise<void> {
   }
 }
 
-async function synchronizeFullTrustRendererPlugins(): Promise<void> {
+async function synchronizeFullTrustRendererPlugins(
+  isCurrent: () => boolean,
+  restore: (input: SystemPluginRendererActivationInput) => Promise<void>
+): Promise<void> {
   if (!servicesInitialized) return
+  // Startup and replay share the renderer registry's single staging slot.
+  await systemPluginManager.waitForStartup()
+  if (!isCurrent()) return
   for (const summary of systemPluginManager.list()) {
+    if (!isCurrent()) return
     const packageRecord = summary.currentPackage
     if (
       summary.installation.status !== 'active'
@@ -1083,15 +1090,16 @@ async function synchronizeFullTrustRendererPlugins(): Promise<void> {
       continue
     }
     try {
-      await activateFullTrustRenderer({
+      await restore({
         pluginId: manifest.id,
         version: manifest.version,
         revisionHash: `sha256:${packageRecord.contentHash}`,
         source: readFileSync(entryPath, 'utf8')
       })
-      await commitFullTrustRenderer(manifest.id, `sha256:${packageRecord.contentHash}`)
+      if (!isCurrent()) return
       systemPluginManager.rendererReady(manifest.id, `sha256:${packageRecord.contentHash}`)
     } catch (error) {
+      if (!isCurrent()) return
       console.error(`Full Trust renderer activation failed for ${manifest.id}.`, error)
       systemPluginManager.rendererFailed(manifest.id, `sha256:${packageRecord.contentHash}`, error)
       await systemPluginManager.disable(manifest.id).catch(() => undefined)
@@ -1284,6 +1292,8 @@ function createWindow(): ElectronBrowserWindow {
   })
 
   mainWindow.on('closed', () => {
+    if (mainWindow !== editorWindow) return
+    pluginRenderer.invalidate()
     if(servicesInitialized)store.releaseAllSyncedEditingSessions()
     rejectPendingPluginUiPreparations('Plugin iframe UI preparation was cancelled because the renderer closed.')
     mainWindow = null
@@ -1295,12 +1305,14 @@ function createWindow(): ElectronBrowserWindow {
   })
 
   mainWindow.webContents.on('did-finish-load', () => {
-    void synchronizeFullTrustRendererPlugins().catch((error) => {
+    if (mainWindow !== editorWindow) return
+    void pluginRenderer.loaded(editorWindow.webContents.mainFrame, synchronizeFullTrustRendererPlugins).catch((error) => {
       console.error('Full Trust renderer synchronization failed.', error)
     })
   })
   mainWindow.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    if (servicesInitialized && isMainFrame && !isInPlace) {
+    if (servicesInitialized && mainWindow === editorWindow && isMainFrame && !isInPlace) {
+      pluginRenderer.invalidate()
       store.releaseAllSyncedEditingSessions()
       systemPluginManager.rendererUnavailable()
     }

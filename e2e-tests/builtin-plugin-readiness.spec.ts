@@ -27,6 +27,35 @@ test('fresh built-in renderers commit before fixture setup and rebuild after an 
   })
 })
 
+test('duplicate load notifications cannot reactivate or disable the built-in renderers @electron', async () => {
+  test.skip(!hasBuiltElectronApp(), 'Run npm run build before Electron tests.')
+  await withElectronApp(async context => {
+    const before = await waitForBuiltinPluginReadiness(context, { freshProfile: true })
+    const attempts = await context.page.evaluateHandle(() => {
+      const registry = window.knowbookFullTrust
+      const activate = registry.activatePlugin.bind(registry)
+      const started: string[] = []
+      registry.activatePlugin = (identity, initializer) => {
+        started.push(identity.id)
+        return activate(identity, initializer)
+      }
+      return started
+    })
+    await context.app.evaluate(async ({ BrowserWindow }) => {
+      const contents = BrowserWindow.getAllWindows()[0].webContents
+      contents.emit('did-finish-load')
+      contents.emit('did-finish-load')
+      await contents.executeJavaScript('void 0')
+    })
+    expect(await attempts.jsonValue()).toEqual([])
+    const after = await waitForBuiltinPluginReadiness(context, { freshProfile: true })
+    expect(after.contributions).toEqual(before.contributions)
+    await context.page.reload()
+    const reloaded = await waitForBuiltinPluginReadiness(context, { freshProfile: true })
+    expect(reloaded.contributions).toEqual(before.contributions)
+  })
+})
+
 test('a retained theme opt-out stays disabled while the translator commits on restart @electron', async ({}, info) => {
   test.skip(!hasBuiltElectronApp(), 'Run npm run build before Electron tests.')
   test.setTimeout(90_000)

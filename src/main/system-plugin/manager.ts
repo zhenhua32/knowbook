@@ -2906,6 +2906,11 @@ export class SystemPluginManager<TServices extends object = Record<never, never>
     }
   }
 
+  /** Replay must not compete with startup's two-phase renderer activation. */
+  async waitForStartup(): Promise<void> {
+    await this.startupOperation
+  }
+
   /** The shared renderer can reload while Main and detached services remain alive. */
   rendererUnavailable(error?: unknown): void {
     for (const runtime of this.active.values()) {
