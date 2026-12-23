@@ -88,12 +88,14 @@ test('undo history is only pushed when an operation will actually mutate', () =>
   const inputActions = readSource('src/renderer/src/hooks/useBlockInputActions.ts')
   const paste = extractUseCallback(inputActions, 'handleBlockPaste')
   const containerStart = paste.indexOf('if (!activeRange && isContainerBlockType(current.type))')
-  const ordinaryStart = paste.indexOf('let parsed = parsePastedMarkdown(before + text + after)')
+  const ordinaryStart = paste.indexOf('if (singleReplacement &&')
   const singleLineGuard = paste.indexOf("if (!activeRange && !text.includes('\\n'))")
   assert.ok(containerStart > singleLineGuard && singleLineGuard !== -1 && ordinaryStart > containerStart,
     'both paste paths must follow the native single-line/no-op guard')
   const containerPaste = paste.slice(containerStart, ordinaryStart)
   const ordinaryPaste = paste.slice(ordinaryStart)
+  assert.ok(ordinaryPaste.indexOf('parsePastedMarkdown(before + text + after)') > 0,
+    'ordinary clipboard text must still be parsed after the guarded single-block AI path')
   for (const [label, path] of [['container title', containerPaste], ['ordinary block', ordinaryPaste]]) {
     const planGuard = path.indexOf('if (!plan) return false')
     const push = path.indexOf('pushToHistory(draftBlocks)')

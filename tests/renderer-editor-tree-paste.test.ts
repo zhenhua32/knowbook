@@ -103,9 +103,15 @@ test('one-block AI replacement preserves a nested task identity and is undoable 
     await withEditor(tree(), async current => {
       const original = current().editor.draftBlocks
       const index = original.findIndex(block => block.id === 'grandchild')
-      await act(async () => current().selection.selectBlockRange(index))
       const replacement = { ...original[index], content: 'Polished' }
+      const calls = current().historyCalls()
+      await act(async () => current().selection.selectBlockRange(0))
+      await act(async () => assert.equal(current().input.handleBlockPaste(0, 'Polished', 0, 0, undefined, replacement), false))
+      assert.equal(current().historyCalls(), calls, 'a single-block AI replacement cannot overwrite a parent with descendants')
+      assert.deepEqual(current().editor.draftBlocks, original)
+      await act(async () => current().selection.selectBlockRange(index))
       await act(async () => assert.ok(current().input.handleBlockPaste(index, 'Polished', 0, 0, undefined, replacement)))
+      assert.equal(current().historyCalls(), calls + 1)
       const after = current().editor.draftBlocks
       assert.deepEqual(serializable(after), serializable(original.map((block, i) => i === index ? replacement : block)))
       assertValid(after)
