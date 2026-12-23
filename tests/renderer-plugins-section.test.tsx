@@ -92,6 +92,42 @@ test('plugin overview counts v3 installations and failures alongside dynamic plu
   }
 })
 
+test('pending installs are separate from dated history and results follow the exact package', () => {
+  const resolvedAt = '2026-12-23T15:00:00Z'
+  const confirmed = { status: 'confirmed-restart-required' as const, installationId: 'installed', resolvedAt }
+  const dom = new JSDOM(renderToStaticMarkup(<PluginsSection {...props({
+    ui: getUiText('zh-CN'),
+    systemPlugins: [
+      systemPlugin({ currentArtifactSha256: 'a'.repeat(64) }),
+      systemPlugin({ pluginId: 'next', status: 'pending-restart', pendingArtifactSha256: 'b'.repeat(64) })
+    ],
+    systemPluginInstallRequests: [
+      installRequest({ id: 'todo' }),
+      installRequest({ id: 'live', ...confirmed }),
+      installRequest({ id: 'old', ...confirmed, artifactSha256: 'c'.repeat(64) }),
+      installRequest({ id: 'next', ...confirmed, pluginId: 'next', artifactSha256: 'b'.repeat(64) }),
+      installRequest({ id: 'gone', ...confirmed, pluginId: 'gone' }),
+      installRequest({ id: 'cancel', status: 'cancelled', resolvedAt }),
+      installRequest({ id: 'error', status: 'cancelled', resolvedAt, error: { message: 'invalid package' } })
+    ]
+  })} />))
+  try {
+    const { document } = dom.window
+    assert.equal(document.querySelectorAll('.plugin-security-requests [data-request-id]').length, 1)
+    assert.equal(document.querySelector('[data-request-id="todo"] .plugin-status')?.textContent, '待确认')
+    const history = document.querySelector('details.plugin-install-history')!
+    assert.equal(history.hasAttribute('open'), false)
+    assert.equal(history.querySelectorAll('input,button').length, 0)
+    assert.deepEqual([...history.querySelectorAll('.plugin-status')].map(status => status.textContent),
+      ['运行中', '非当前版本', '待重启', '已卸载', '已取消', '安装失败'])
+    assert.equal(history.querySelector('time')?.dateTime, resolvedAt)
+    assert.match(history.textContent!, /invalid package/)
+    assert.doesNotMatch(document.body.textContent!, /confirmed-restart-required|awaiting-confirmation|cancelled/i)
+  } finally {
+    dom.window.close()
+  }
+})
+
 test('built-in v3 displays its source and disable control without uninstall or rollback', () => {
   const dom = new JSDOM(renderToStaticMarkup(<PluginsSection {...props({
     ui: getUiText('zh-CN'), systemPlugins: [systemPlugin({ source: 'builtin',

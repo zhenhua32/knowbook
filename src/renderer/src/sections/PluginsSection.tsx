@@ -90,6 +90,48 @@ function systemStatusLabel(plugin: SystemPluginSummary, isZh: boolean): string {
   return labels[plugin.status][isZh ? 0 : 1]
 }
 
+function installResultLabel(request: SystemPluginInstallRequest, plugin: SystemPluginSummary | undefined, isZh: boolean): string {
+  if (request.error) return isZh ? '安装失败' : 'Install failed'
+  if (request.status === 'cancelled') return isZh ? '已取消' : 'Cancelled'
+  if (!plugin) return request.installationId
+    ? (isZh ? '已卸载' : 'Uninstalled')
+    : (isZh ? '未安装' : 'Not installed')
+  if (plugin.pendingArtifactSha256 === request.artifactSha256) return systemStatusLabel(plugin, isZh)
+  if (plugin.currentArtifactSha256 === request.artifactSha256) {
+    if (plugin.status === 'pending-restart' && plugin.pendingArtifactSha256) return isZh ? '当前版本' : 'Current version'
+    return systemStatusLabel(plugin, isZh)
+  }
+  const artifact = plugin.availablePackages.find(item => item.artifactSha256 === request.artifactSha256)
+  if (artifact?.status === 'failed') return isZh ? '安装失败' : 'Install failed'
+  return isZh ? '非当前版本' : 'Not current'
+}
+
+function InstallRequestInfo({ request, isZh, status }: {
+  request: SystemPluginInstallRequest
+  isZh: boolean
+  status: string
+}) {
+  const date = request.resolvedAt ?? request.createdAt
+  const pending = request.status === 'awaiting-confirmation'
+  return (
+    <>
+      <div className="plugin-item-head">
+        <div>
+          <strong>{request.name}</strong>
+          <p>{request.publisher} · {request.pluginId} · {request.version}</p>
+          <time dateTime={date}>{formatUpdatedAt(date, isZh)}</time>
+        </div>
+        <span className={`plugin-status ${pending || request.error ? 'plugin-status-error' : 'plugin-status-disabled'}`}>{status}</span>
+      </div>
+      <p>{request.reason}</p>
+      <code>SHA-256: {request.artifactSha256}</code>
+      <code>{request.systemPermissions.join(' · ')}</code>
+      {request.dependencyPlan ? <code>{isZh ? '依赖计划' : 'Dependency plan'} · {JSON.stringify(request.dependencyPlan)}</code> : null}
+      {request.error ? <p className="plugin-error">{errorDetail(request.error)}</p> : null}
+    </>
+  )
+}
+
 function statusLabel(status: ReturnType<typeof getInventoryStatus>, isZh: boolean): string {
   const labels = {
     running: isZh ? '运行中' : 'Running',
@@ -181,6 +223,7 @@ export function PluginsSection({
   const [systemAcknowledgements, setSystemAcknowledgements] = useState<Record<string, boolean>>({})
   const [systemPluginIdConfirmations, setSystemPluginIdConfirmations] = useState<Record<string, string>>({})
   const pendingInstalls = systemPluginInstallRequests.filter(request => request.status === 'awaiting-confirmation')
+  const installHistory = systemPluginInstallRequests.filter(request => request.status !== 'awaiting-confirmation')
   const [reviewId, setReviewId] = useState<string | null>(null)
   const reviewRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -749,59 +792,61 @@ export function PluginsSection({
         </div>
       ) : null}
 
-      {systemPluginInstallRequests.length > 0 ? (
+      {pendingInstalls.length > 0 && (
         <section className="panel plugin-security-requests">
           <div className="plugin-section-title">
-            <div><span>{isZh ? '安全队列' : 'Security queue'}</span><h4>{isZh ? '系统插件请求' : 'System plugin requests'}</h4></div>
+            <div><span>{isZh ? '安全队列' : 'Security queue'}</span><h4>{isZh ? '待确认安装' : 'Pending installs'}</h4></div>
             <strong>{pendingInstalls.length}</strong>
           </div>
           <div className="system-plugin-request-list">
-            {systemPluginInstallRequests.map((request) => (
-              <div className="system-plugin-request" key={`system:${request.id}`}
+            {pendingInstalls.map(request => (
+              <div className="system-plugin-request" key={request.id} data-request-id={request.id}
                 ref={reviewId === request.id ? reviewRef : null} tabIndex={-1} aria-label={request.name} role="group">
-                <div className="plugin-item-head">
-                  <div><strong>{request.name}</strong><p>{request.publisher} · {request.version}</p></div>
-                  <span className={`plugin-status ${request.status === 'awaiting-confirmation' ? 'plugin-status-error' : 'plugin-status-disabled'}`}>{request.status}</span>
+                <InstallRequestInfo request={request} isZh={isZh} status={isZh ? '待确认' : 'Awaiting confirmation'} />
+                <label className="toggle-row system-plugin-acknowledgement">
+                  <input
+                    checked={Boolean(systemAcknowledgements[request.id])}
+                    onChange={(event) => setSystemAcknowledgements((current) => ({ ...current, [request.id]: event.target.checked }))}
+                    type="checkbox"
+                  />
+                  <span>{isZh ? '我核对了上方精确 SHA-256，并理解 Full Trust 可读取密钥、泄露数据、损坏数据库、执行任意代码或导致主进程崩溃；此风险声明不是安全边界。' : 'I verified the exact SHA-256 and understand Full Trust can read secrets, exfiltrate data, corrupt the database, execute arbitrary code, or crash the main process; this disclosure is not a security boundary.'}</span>
+                </label>
+                <label className="plugin-field">
+                  <span>{isZh ? `输入完整插件 ID 以确认：${request.pluginId}` : `Type the exact plugin ID to confirm: ${request.pluginId}`}</span>
+                  <input
+                    autoComplete="off"
+                    onChange={(event) => setSystemPluginIdConfirmations((current) => ({ ...current, [request.id]: event.target.value }))}
+                    spellCheck={false}
+                    value={systemPluginIdConfirmations[request.id] ?? ''}
+                  />
+                </label>
+                <div className="plugin-item-actions">
+                  <button className="danger-button" disabled={!systemAcknowledgements[request.id] || systemPluginIdConfirmations[request.id] !== request.pluginId} onClick={() => onResolveSystemPluginInstallRequest(request.id, request.pluginId, request.artifactSha256, 'confirm', true)} type="button">
+                    {isZh ? '确认系统安装' : 'Confirm system install'}
+                  </button>
+                  <button className="secondary-button" onClick={() => onResolveSystemPluginInstallRequest(request.id, request.pluginId, request.artifactSha256, 'cancel', false)} type="button">
+                    {isZh ? '取消' : 'Cancel'}
+                  </button>
                 </div>
-                <p>{request.reason}</p>
-                <code>SHA-256: {request.artifactSha256}</code>
-                <code>{request.systemPermissions.join(' · ')}</code>
-                {request.dependencyPlan ? <code>{isZh ? '依赖计划' : 'Dependency plan'}: {JSON.stringify(request.dependencyPlan)}</code> : null}
-                {request.error ? <p className="plugin-error">{errorDetail(request.error)}</p> : null}
-                {request.status === 'awaiting-confirmation' ? (
-                  <>
-                    <label className="toggle-row system-plugin-acknowledgement">
-                      <input
-                        checked={Boolean(systemAcknowledgements[request.id])}
-                        onChange={(event) => setSystemAcknowledgements((current) => ({ ...current, [request.id]: event.target.checked }))}
-                        type="checkbox"
-                      />
-                      <span>{isZh ? '我核对了上方精确 SHA-256，并理解 Full Trust 可读取密钥、泄露数据、损坏数据库、执行任意代码或导致主进程崩溃；此风险声明不是安全边界。' : 'I verified the exact SHA-256 and understand Full Trust can read secrets, exfiltrate data, corrupt the database, execute arbitrary code, or crash the main process; this disclosure is not a security boundary.'}</span>
-                    </label>
-                    <label className="plugin-field">
-                      <span>{isZh ? `输入完整插件 ID 以确认：${request.pluginId}` : `Type the exact plugin ID to confirm: ${request.pluginId}`}</span>
-                      <input
-                        autoComplete="off"
-                        onChange={(event) => setSystemPluginIdConfirmations((current) => ({ ...current, [request.id]: event.target.value }))}
-                        spellCheck={false}
-                        value={systemPluginIdConfirmations[request.id] ?? ''}
-                      />
-                    </label>
-                    <div className="plugin-item-actions">
-                      <button className="danger-button" disabled={!systemAcknowledgements[request.id] || systemPluginIdConfirmations[request.id] !== request.pluginId} onClick={() => onResolveSystemPluginInstallRequest(request.id, request.pluginId, request.artifactSha256, 'confirm', true)} type="button">
-                        {isZh ? '确认系统安装' : 'Confirm system install'}
-                      </button>
-                      <button className="secondary-button" onClick={() => onResolveSystemPluginInstallRequest(request.id, request.pluginId, request.artifactSha256, 'cancel', false)} type="button">
-                        {isZh ? '取消' : 'Cancel'}
-                      </button>
-                    </div>
-                  </>
-                ) : null}
               </div>
             ))}
           </div>
         </section>
-      ) : null}
+      )}
+
+      {installHistory.length > 0 && (
+        <details className="panel plugin-install-history">
+          <summary>{isZh ? '安装历史' : 'Installation history'} · {installHistory.length}</summary>
+          <div className="system-plugin-request-list">
+            {installHistory.map(request => (
+              <div className="system-plugin-request" key={request.id} data-request-id={request.id}>
+                <InstallRequestInfo request={request} isZh={isZh}
+                  status={installResultLabel(request, systemPlugins.find(plugin => plugin.pluginId === request.pluginId), isZh)} />
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
 
       {uninstallTarget ? (
         <ConfirmationDialog title={isZh ? `卸载“${uninstallTarget.name}”` : `Uninstall "${uninstallTarget.name}"`}

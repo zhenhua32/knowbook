@@ -1014,6 +1014,16 @@
   color: #bd4457;
 }
 
+.plugin-install-history > summary {
+  cursor: pointer;
+  padding: 8px 0;
+  font-weight: 600;
+}
+
+.plugin-install-history .system-plugin-request-list {
+  margin-top: 12px;
+}
+
 .system-plugin-request-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

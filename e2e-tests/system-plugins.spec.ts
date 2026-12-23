@@ -132,7 +132,7 @@ test.describe('System Plugin v3 @electron', () => {
         hasText: 'Full Trust Acceptance'
       }).first()
       await expect(request).toBeVisible()
-      await expect(request.locator('.plugin-status')).toHaveText('awaiting-confirmation')
+      await expect(request.locator('.plugin-status')).toHaveText(uiText('Awaiting confirmation', '待确认'))
       await expect(request).toContainText(`SHA-256: ${prepared!.artifactSha256}`)
       for (const risk of [
         'ai',
@@ -161,7 +161,8 @@ test.describe('System Plugin v3 @electron', () => {
       await exactId.fill(pluginId)
       await expect(confirm).toBeEnabled()
       await confirm.click()
-      await expect(request.locator('.plugin-status')).toHaveText('confirmed-restart-required')
+      await first.page.locator('.plugin-install-history summary').click()
+      await expect(request.locator('.plugin-status')).toHaveText(uiText('Pending restart', '待重启'))
       const pendingInstallation = first.page.locator('.system-plugin-installation').filter({
         hasText: 'Full Trust Acceptance'
       }).first()
