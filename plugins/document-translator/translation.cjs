@@ -61,6 +61,9 @@ function prepareField(text, key, table) {
 
 /** @param {Document} document @returns {Plan} */
 function prepareTranslation(document) {
+  if (document.blocks.some(block => block.type.trim() === 'synced-block')) {
+    throw new Error('文档包含同步块，暂不支持直接翻译。未发送任何内容。可先导出 Markdown 并导入为独立副本再翻译，副本不再与原文同步。')
+  }
   const size = document.title.length + document.summary.length
     + document.blocks.reduce((total, block) => total + block.content.length, 0)
   if (size > 500_000) throw new Error('文档超过 50 万字符，请拆分后翻译。')

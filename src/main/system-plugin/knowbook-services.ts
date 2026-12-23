@@ -539,8 +539,10 @@ function createDocumentsApi(
       return store.getDocumentDetail(documentId)
     },
     async create(input: FullTrustDocumentCreateInput = {}): Promise<DocumentDetail> {
-      const documentId = store.createDocument(input.parentId ?? null)
-      try {
+      // A rejected initial write must roll back the placeholder rather than
+      // deleting it through the user's trash and recovery history.
+      const document = store.runInTransaction(() => {
+        const documentId = store.createDocument(input.parentId ?? null)
         if (input.title !== undefined || input.summary !== undefined || input.blocks !== undefined) {
           const current = requireDocument(store, documentId)
           store.updateDocument(documentId, {
@@ -549,26 +551,18 @@ function createDocumentsApi(
             blocks: input.blocks ?? current.blocks
           })
         }
-        const document = requireDocument(store, documentId)
-        const snapshot = store.getDocumentSnapshot(documentId)
-        await workspaceEventBus.emit(attributeWorkspaceEvent({
-          type: 'document.created',
-          createdAt: new Date().toISOString(),
-          documentId: document.id,
-          documentTitle: document.title,
-          path: document.path,
-          parentId: snapshot?.parentId ?? null
-        }))
-        notify()
-        return document
-      } catch (error) {
-        try {
-          store.deleteDocument(documentId)
-        } catch {
-          // Preserve the primary create failure.
-        }
-        throw error
-      }
+        return requireDocument(store, documentId)
+      })
+      await workspaceEventBus.emit(attributeWorkspaceEvent({
+        type: 'document.created',
+        createdAt: new Date().toISOString(),
+        documentId: document.id,
+        documentTitle: document.title,
+        path: document.path,
+        parentId: input.parentId ?? null
+      }))
+      notify()
+      return document
     },
     async update(documentId: string, input: UpdateDocumentInput): Promise<DocumentDetail> {
       const before = store.getDocumentSnapshot(documentId)

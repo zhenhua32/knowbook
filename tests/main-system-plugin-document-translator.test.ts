@@ -12,6 +12,8 @@ import { SystemPluginHost } from '../src/main/system-plugin/host'
 import { createKnowbookFullTrustServices, type KnowbookFullTrustServiceOptions } from '../src/main/system-plugin/knowbook-services'
 import type { FullTrustRendererPluginInitializer, SystemPluginServiceRpcJson } from '../src/shared/system-plugin-sdk'
 import { parseMarkdownTable } from '../src/shared/markdownTable'
+import { applySyncedHostCommand } from '../src/main/database/synced-host-final'
+import { createRequest, created } from './helpers/synced-host-command-create-fixture'
 
 type Json = SystemPluginServiceRpcJson
 type Item = { id: string; text: string }
@@ -202,6 +204,42 @@ test('document translator splits long Unicode text and preserves protected synta
     const result = services.documents.get(state.job!.resultId!)!
     assert.equal(result.blocks[0].content, `  ${'你好 😀 '.repeat(1_700)}\n\n参见 \`Hello\` [See](../Guide.md)  `)
     assert.equal(state.job?.completed, state.job?.total)
+  })
+})
+
+test('both translation modes reject synced documents before sending any text or creating a draft', async () => {
+  await withTranslator(async ({ services, store, call, requests }) => {
+    const source = await services.documents.create({ title: 'Guide', blocks: [
+      { type: 'paragraph', content: 'Hello', checked: false, depth: 0 },
+      { type: 'paragraph', content: 'World', checked: false, depth: 0 }
+    ] })
+    const db = store.getUnsafeDatabaseHandle()
+    created(applySyncedHostCommand(db, createRequest(db, { documentId: source.id, selectedRootIds: [source.blocks[1].id] })))
+    const before = services.documents.get(source.id)
+    assert.ok(before?.blocks.some(block => block.type === 'synced-block'))
+    const docs = store.getDocumentCatalog(), trash = store.documentRecovery.listTrash()
+    for (const mode of ['chinese', 'bilingual']) {
+      await assert.rejects(call('start-translation', { documentId: source.id, mode }), /同步块.*未发送/)
+      assert.equal(requests.length, 0)
+      assert.equal((await call('get-state')).job, null)
+      assert.deepEqual(services.documents.get(source.id), before)
+      assert.deepEqual(store.getDocumentCatalog(), docs)
+      assert.deepEqual(store.documentRecovery.listTrash(), trash)
+    }
+  })
+})
+
+test('a rejected plugin document write leaves no placeholder, trash or creation event', async () => {
+  await withTranslator(async ({ services, store, bus }) => {
+    const docs = store.getDocumentCatalog(), trash = store.documentRecovery.listTrash()
+    let events = 0
+    bus.subscribe(event => { if (event.type === 'document.created') events++ })
+    await assert.rejects(services.documents.create({ title: 'Rejected copy', blocks: [
+      { type: 'synced-block', content: '{}', checked: false, depth: 0 }
+    ] }))
+    assert.deepEqual(store.getDocumentCatalog(), docs)
+    assert.deepEqual(store.documentRecovery.listTrash(), trash)
+    assert.equal(events, 0)
   })
 })
 
