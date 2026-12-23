@@ -142,6 +142,10 @@ function statusLabel(status: ReturnType<typeof getInventoryStatus>, isZh: boolea
   return labels[status]
 }
 
+function revisionCountLabel(count: number, isZh: boolean): string {
+  return isZh ? `${count} 个版本` : `${count} ${count === 1 ? 'revision' : 'revisions'}`
+}
+
 function sourceLabel(source: PluginV2InstallationSummary['source'], isZh: boolean): string {
   const labels: Record<PluginV2InstallationSummary['source'], [string, string]> = {
     builtin: ['内置', 'Built in'],
@@ -214,7 +218,7 @@ export function PluginsSection({
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<PluginFilter>('all')
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
-  const [customizingPlugin, setCustomizingPlugin] = useState<PluginV2InstallationSummary | null>(null)
+  const [customizingPluginId, setCustomizingPluginId] = useState<string | null>(null)
   const [uninstallTarget, setUninstallTarget] = useState<SystemPluginSummary | null>(null)
   const [preserveUninstallData, setPreserveUninstallData] = useState(true)
   const uninstallReturnFocusRef = useRef<HTMLElement | null>(null)
@@ -350,7 +354,10 @@ export function PluginsSection({
     }
   }, [pluginV2DetailsReload, selectedV2DetailsKey])
 
-  const customizingPluginId = customizingPlugin?.pluginId ?? null
+  const customizingPlugin = pluginV2Installations.find(plugin => plugin.pluginId === customizingPluginId)
+  useEffect(() => {
+    if (customizingPluginId && !customizingPlugin) setCustomizingPluginId(null)
+  }, [customizingPluginId, customizingPlugin])
   const customizerDraft = customizingPlugin
     ? customizerDrafts[customizingPlugin.pluginId] ?? pluginCustomizationDraft(customizingPlugin, isZh)
     : ''
@@ -370,7 +377,7 @@ export function PluginsSection({
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        setCustomizingPlugin(null)
+        setCustomizingPluginId(null)
         return
       }
       trapFocusWithinDialog(event, dialog)
@@ -389,7 +396,7 @@ export function PluginsSection({
     customizerReturnFocusRef.current = document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null
-    setCustomizingPlugin(plugin)
+    setCustomizingPluginId(plugin.pluginId)
   }
 
   return (
@@ -496,7 +503,7 @@ export function PluginsSection({
                         <div className="plugin-card-meta">
                           <span>{item.plugin.version}</span>
                           <span>{isZh ? '来源：' : 'Source: '}{sourceLabel(item.plugin.source, isZh)}</span>
-                          <span>{isZh ? `${item.plugin.revisionCount} 个版本` : `${item.plugin.revisionCount} ${item.plugin.revisionCount === 1 ? 'revision' : 'revisions'}`}</span>
+                          <span>{revisionCountLabel(item.plugin.revisionCount, isZh)}</span>
                         </div>
                       </div>
                       <div className="plugin-card-state">
@@ -862,7 +869,7 @@ export function PluginsSection({
 
       {customizingPlugin ? (
         <div className="plugin-customizer-backdrop" onMouseDown={(event) => {
-          if (event.currentTarget === event.target) setCustomizingPlugin(null)
+          if (event.currentTarget === event.target) setCustomizingPluginId(null)
         }}>
           <aside
             aria-label={isZh ? 'AI 插件定制' : 'AI plugin customization'}
@@ -877,12 +884,12 @@ export function PluginsSection({
                 <span className="plugin-avatar plugin-avatar-v2">{pluginInitials(customizingPlugin.name)}</span>
                 <div><span>✦ {isZh ? 'AI 插件工作台' : 'AI plugin workbench'}</span><h3>{customizingPlugin.name}</h3></div>
               </div>
-              <button aria-label={isZh ? '关闭' : 'Close'} className="plugin-customizer-close" onClick={() => setCustomizingPlugin(null)} type="button">×</button>
+              <button aria-label={isZh ? '关闭' : 'Close'} className="plugin-customizer-close" onClick={() => setCustomizingPluginId(null)} type="button">×</button>
             </header>
             <div className="plugin-customizer-context">
               <span>{customizingPlugin.pluginId}</span>
               <span>{isZh ? `当前 ${customizingPlugin.version}` : `Current ${customizingPlugin.version}`}</span>
-              <span>{customizingPlugin.revisionCount} revisions</span>
+              <span>{revisionCountLabel(customizingPlugin.revisionCount, isZh)}</span>
             </div>
             <p className="plugin-customizer-intro">{isZh
               ? '助手可以直接激活新版本。插件和新增权限会立即在工作区生效，无需再次确认。你可以在对话中查看变更和权限差异。'

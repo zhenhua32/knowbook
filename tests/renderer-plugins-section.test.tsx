@@ -166,7 +166,11 @@ test('workspace plugins expand one inline detail at a time and retain independen
     configurable: true, writable: true, value: key === 'IS_REACT_ACT_ENVIRONMENT' ? true : dom.window[key]
   })
   Object.defineProperty(dom.window, 'knowbook', {
-    value: { getPluginV2Details: async () => null }, configurable: true
+    value: {
+      getPluginV2Details: async () => null,
+      listAssistantSessions: async () => [],
+      onAssistantSessionChanged: () => () => {}
+    }, configurable: true
   })
   const calls: unknown[] = []
   const { createRoot } = await import('react-dom/client')
@@ -309,6 +313,24 @@ test('workspace plugins expand one inline detail at a time and retain independen
     search.blur()
     await act(async () => renderSection({ systemPlugins: sectionProps.systemPlugins.slice(1) }))
     assert.equal(document.activeElement, document.body, 'A later background refresh must not reuse an old action focus request')
+
+    await act(async () => button('All').click())
+    await act(async () => button('Customize with AI').click())
+    const context = () => document.querySelector('.plugin-customizer-context')?.textContent ?? ''
+    const composer = document.querySelector<HTMLTextAreaElement>('.plugin-customizer textarea')!
+    assert.ok(composer)
+    assert.match(context(), /Current 1\.0\.0.*2 revisions/)
+    assert.match(document.querySelector('.plugin-customizer-intro')!.textContent!, /immediately/)
+    await act(async () => renderSection({ pluginV2Installations: [
+      { ...dynamicPlugin, pluginId: 'other', version: '9.0.0' },
+      { ...dynamicPlugin, version: '1.1.0', currentRevisionId: 'updated', revisionCount: 3 }
+    ] }))
+    assert.match(context(), /Current 1\.1\.0.*3 revisions/)
+    assert.equal(document.querySelector('.plugin-customizer textarea'), composer)
+    await act(async () => renderSection({ pluginV2Installations: [] }))
+    assert.equal(document.querySelector('.plugin-customizer'), null)
+    await act(async () => renderSection({ pluginV2Installations: [dynamicPlugin] }))
+    assert.equal(document.querySelector('.plugin-customizer'), null)
   } finally {
     await act(async () => root.unmount())
     for (const key of globalKeys) {
