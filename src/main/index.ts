@@ -2768,14 +2768,14 @@ async function askAiAboutDocument(input: AskAiInput, signal: AbortSignal): Promi
   }
 
   signal.throwIfAborted()
-  const { prompt, omittedBlocks } = store.prepareAiQuestion(input, relatedNotes)
+  const { systemPrompt, prompt, omittedBlocks } = store.prepareAiQuestion(input, relatedNotes)
   const answer = await requestAiChatCompletion({
     apiKey,
     baseUrl: aiConfig.baseUrl,
     emptyResponseMessage: 'AI returned an empty response.',
     failureLabel: 'AI request',
     model: aiConfig.model,
-    systemPrompt: 'You are an assistant helping users organize and improve their notes.',
+    systemPrompt,
     temperature: 0.3,
     userPrompt: prompt,
     signal

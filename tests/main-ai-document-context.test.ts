@@ -33,6 +33,13 @@ test('AI prompts keep task state and hierarchy and resolve the actual synced ins
       assert.ok(!text.includes(group) && !text.includes('groupId'))
     }
     check(question())
+    const { prompt, systemPrompt } = store.prepareAiQuestion({ documentId: id, prompt: '只列出未完成的任务' })
+    assert.ok(prompt.endsWith('User request: 只列出未完成的任务'))
+    assert.doesNotMatch(prompt, /actionable suggestions/i)
+    assert.match(systemPrompt, /\[x\] 表示已完成/)
+    assert.match(systemPrompt, /\[ \] 表示未完成/)
+    assert.match(systemPrompt, /只列出符合/)
+    assert.match(systemPrompt, /未要求建议/)
     check(selection(id))
     const source = store.getAiBlocks(detail)
     check(source.map(block => block.line).join('\n'))

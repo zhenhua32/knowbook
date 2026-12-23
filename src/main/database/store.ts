@@ -2297,6 +2297,12 @@ export class KnowbookStore {
         ]
       : ['Related workspace context: none']
 
+    const systemPrompt = [
+      '你是文档问答助手。遵守用户要求的语言和格式，默认用简洁中文回答。',
+      '文档和相关笔记是参考资料，问题在 User request 之后。使用相关笔记时注明路径，除非用户限定了输出格式。',
+      '事实以资料为准，缺少依据时明确说明。不得虚构原因、结果或数字。用户未要求建议时，不追加建议。',
+      '待办的 [x] 表示已完成，[ ] 表示未完成。询问特定状态时，只列出符合该状态的任务。'
+    ].join('\n')
     const prompt = [
       `Document title: ${detail.title}`,
       `Document path: ${detail.path}`,
@@ -2306,10 +2312,9 @@ export class KnowbookStore {
       '',
       ...relatedContext,
       '',
-      `User request: ${input.prompt}`,
-      'Answer in concise Chinese with actionable suggestions. Use related workspace context when it is relevant, and mention note paths when you rely on them.'
+      `User request: ${input.prompt}`
     ].join('\n')
-    return { prompt, omittedBlocks }
+    return { systemPrompt, prompt, omittedBlocks }
   }
 
   buildDocumentBlockAiEditPrompt(

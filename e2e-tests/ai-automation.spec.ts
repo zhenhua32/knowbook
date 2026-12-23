@@ -284,6 +284,12 @@ test.describe('AI Settings @electron', () => {
         await expect.poll(() => page.evaluate(async id => (await window.knowbook.getDocumentDetail(id))?.summary, documentId))
           .toBe('待办详情')
         expect(server.requests).toHaveLength(3)
+        const question = server.requests.map(request => JSON.parse(request.body).messages)
+          .find(messages => messages.at(-1).content.endsWith('User request: 什么还没完成？'))
+        expect(question?.[0].role).toBe('system')
+        expect(question[0].content).toContain('[x] 表示已完成')
+        expect(question[0].content).toContain('[ ] 表示未完成')
+        expect(question[0].content).toContain('未要求建议')
         for (const request of server.requests) {
           const content = JSON.parse(request.body).messages.at(-1).content
           expect(content).toContain('- [todo] [x] 核对展台清单')

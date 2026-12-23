@@ -963,7 +963,10 @@ test('buildAiPrompt includes document context and optional related notes', () =>
     assert.equal(prompt.includes('Related workspace context:'), true)
     assert.equal(prompt.includes('Context 1: Reference'), true)
     assert.equal(prompt.includes('User request: Summarize key points'), true)
-    assert.equal(prompt.includes('Answer in concise Chinese'), true)
+    assert.equal(prompt.endsWith('User request: Summarize key points'), true)
+    const { systemPrompt } = store.prepareAiQuestion({ documentId: home.id, prompt: 'Summarize key points' })
+    assert.match(systemPrompt, /默认用简洁中文回答/)
+    assert.match(systemPrompt, /用户要求的语言和格式/)
   })
 })
 
