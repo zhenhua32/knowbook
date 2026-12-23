@@ -59,6 +59,8 @@ export interface AssistantModelAdapter {
 }
 
 export interface OpenAiCompatibleAssistantModelAdapterOptions {
+  /** Only an explicitly selected compatibility dialect may repair an existing native call. */
+  allowTaggedArgumentRepair?: boolean
   fetchImplementation?: FetchImplementation
   timeoutMilliseconds?: number
 }
@@ -70,10 +72,12 @@ export class OpenAiCompatibleAssistantModelAdapter implements AssistantModelAdap
     jsonSchema: true,
     multimodal: false
   })
+  private readonly allowTaggedArgumentRepair: boolean
   private readonly fetchImplementation?: FetchImplementation
   private readonly timeoutMilliseconds?: number
 
   constructor(options: OpenAiCompatibleAssistantModelAdapterOptions = {}) {
+    this.allowTaggedArgumentRepair = options.allowTaggedArgumentRepair === true
     this.fetchImplementation = options.fetchImplementation
     this.timeoutMilliseconds = options.timeoutMilliseconds
   }
@@ -131,7 +135,7 @@ export class OpenAiCompatibleAssistantModelAdapter implements AssistantModelAdap
       }
 
       if (response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
-        return await waitForAiResponse(parseStreamingCompletion(response, toolByProviderName, input.onChunk, signal), signal)
+        return await waitForAiResponse(parseStreamingCompletion(response, toolByProviderName, input.onChunk, signal, this.allowTaggedArgumentRepair), signal)
       }
       let payload: unknown
       try {
@@ -139,7 +143,7 @@ export class OpenAiCompatibleAssistantModelAdapter implements AssistantModelAdap
       } catch (error) {
         throw new Error(`Assistant model returned invalid JSON: ${errorMessage(error)}`)
       }
-      return parseCompletion(payload, toolByProviderName)
+      return parseCompletion(payload, toolByProviderName, this.allowTaggedArgumentRepair)
     } catch (error) {
       if (input.signal?.aborted) {
         throw new Error('Assistant request was cancelled.', { cause: error })
@@ -158,7 +162,8 @@ async function parseStreamingCompletion(
   response: Response,
   toolByProviderName: ReadonlyMap<string, AssistantModelToolDefinition>,
   onChunk: AssistantModelCompletionInput['onChunk'],
-  signal: AbortSignal
+  signal: AbortSignal,
+  allowTaggedArgumentRepair: boolean
 ): Promise<AssistantModelCompletion> {
   if (!response.body) throw new Error('Assistant streaming response has no body.')
   const reader = response.body.getReader()
@@ -175,7 +180,7 @@ async function parseStreamingCompletion(
     content += text
     if (content.length > 100_000) throw new Error('Assistant stream text exceeds 100000 characters.')
     if (!onChunk) return
-    if (contentStreamMode === 'visible') {
+    if (!allowTaggedArgumentRepair || contentStreamMode === 'visible') {
       await onChunk(text)
       return
     }
@@ -184,8 +189,10 @@ async function parseStreamingCompletion(
     const classification = classifyInitialStreamText(pendingStreamText)
     if (classification === 'pending') return
     contentStreamMode = classification
-    if (classification === 'visible') await onChunk(pendingStreamText)
-    pendingStreamText = ''
+    if (classification === 'visible') {
+      await onChunk(pendingStreamText)
+      pendingStreamText = ''
+    }
   }
   const consumeLine = async (line: string): Promise<void> => {
     signal.throwIfAborted()
@@ -295,9 +302,9 @@ async function parseStreamingCompletion(
       ...(argumentsError ? { argumentsError } : {})
     })
   }
-  const taggedToolCalls = parseTaggedToolCalls(content, toolByProviderName)
-  const toolCalls = mergeRecoveredToolCalls(nativeToolCalls, taggedToolCalls)
-  const normalizedContent = stripTaggedToolCalls(content).trim()
+  const { content: normalizedContent, toolCalls } = resolveAssistantOutput(
+    content, nativeToolCalls, toolByProviderName, allowTaggedArgumentRepair
+  )
   if (pendingStreamText && normalizedContent) {
     await onChunk?.(normalizedContent)
   }
@@ -363,7 +370,8 @@ function toProviderMessage(
 
 function parseCompletion(
   payload: unknown,
-  toolByProviderName: ReadonlyMap<string, AssistantModelToolDefinition>
+  toolByProviderName: ReadonlyMap<string, AssistantModelToolDefinition>,
+  allowTaggedArgumentRepair: boolean
 ): AssistantModelCompletion {
   const root = objectValue(payload, 'Assistant response')
   if (!Array.isArray(root.choices) || root.choices.length === 0) {
@@ -409,9 +417,9 @@ function parseCompletion(
       })
     }
   }
-  const taggedToolCalls = parseTaggedToolCalls(rawContent, toolByProviderName)
-  const toolCalls = mergeRecoveredToolCalls(nativeToolCalls, taggedToolCalls)
-  const content = stripTaggedToolCalls(rawContent).trim()
+  const { content, toolCalls } = resolveAssistantOutput(
+    rawContent, nativeToolCalls, toolByProviderName, allowTaggedArgumentRepair
+  )
   if (!content && toolCalls.length === 0) {
     throw new Error('Assistant model returned neither text nor tool calls.')
   }
@@ -477,46 +485,36 @@ function resolveProviderTool(
   return repeated?.[1]
 }
 
-function parseTaggedToolCalls(
-  content: string,
-  tools: ReadonlyMap<string, AssistantModelToolDefinition>
-): AssistantModelToolCall[] {
-  if (!content.includes('<tool_call') || !content.includes('<function=')) return []
-  const calls: AssistantModelToolCall[] = []
-  const functionPattern = /<function=([^>\s]+)>([\s\S]*?)<\/function>/g
-  for (const match of content.matchAll(functionPattern)) {
-    const tool = resolveProviderTool(match[1] ?? '', tools)
-    if (!tool) continue
-    const body = match[2] ?? ''
-    const rawArguments: Record<string, PluginJsonValue> = {}
-    const propertySchemas = schemaProperties(tool.parameters)
-    const parameterPattern = /<parameter=([^>\s]+)>([\s\S]*?)<\/parameter>/g
-    let valid = true
-    for (const parameter of body.matchAll(parameterPattern)) {
-      const key = parameter[1] ?? ''
-      if (!key || Object.hasOwn(rawArguments, key)) {
-        valid = false
-        break
-      }
-      try {
-        rawArguments[key] = parseTaggedParameter(parameter[2] ?? '', propertySchemas[key])
-      } catch {
-        valid = false
-        break
-      }
+// Text is never a source of tool calls. An opt-in gateway can supply a
+// redundant argument encoding for exactly one malformed native call.
+function resolveAssistantOutput(
+  text: string,
+  toolCalls: AssistantModelToolCall[],
+  tools: ReadonlyMap<string, AssistantModelToolDefinition>,
+  allowRepair: boolean
+): Pick<AssistantModelCompletion, 'content' | 'toolCalls'> {
+  const original = { content: text.trim(), toolCalls }
+  if (!allowRepair || toolCalls.length !== 1 || !toolCalls[0].argumentsError) return original
+  const tagged = /^<tool_call>\s*<function=([^>\s]+)>([\s\S]*?)<\/function>\s*<\/tool_call>$/.exec(original.content)
+  if (!tagged) return original
+  const tool = tools.get(tagged[1])
+  if (!tool || tool.eventName !== toolCalls[0].name) return original
+  const body = tagged[2].trim()
+  const schemas = schemaProperties(tool.parameters)
+  const args: Record<string, PluginJsonValue> = Object.create(null)
+  const parameter = /<parameter=([^>\s]+)>([\s\S]*?)<\/parameter>\s*/y
+  try {
+    while (parameter.lastIndex < body.length) {
+      const item = parameter.exec(body)
+      if (!item || Object.hasOwn(args, item[1]) || !Object.hasOwn(schemas, item[1])) return original
+      if (/<\/?(?:tool_call|function|parameter)\b/.test(item[2])) return original
+      args[item[1]] = parseTaggedParameter(item[2], schemas[item[1]])
     }
-    if (!valid || Object.keys(rawArguments).length === 0) continue
-    try {
-      calls.push({
-        name: tool.eventName,
-        arguments: clonePluginRuntimeJson(rawArguments, `Assistant tagged tool ${tool.name} arguments`)
-      })
-    } catch {
-      // Keep the malformed native call as a recoverable error if the tagged
-      // representation also exceeds runtime JSON limits.
-    }
+    if (!Object.keys(args).length) return original
+    return { content: '', toolCalls: [{ name: tool.eventName, arguments: clonePluginRuntimeJson({ ...args }, 'Tagged arguments') }] }
+  } catch {
+    return original
   }
-  return calls
 }
 
 function schemaProperties(schema: PluginJsonValue): Record<string, PluginJsonValue> {
@@ -574,29 +572,6 @@ function decodeLooseStringEscapes(value: string): string {
     .replaceAll('\\n', '\n')
     .replaceAll('\\r', '\n')
     .replaceAll('\\t', '\t')
-}
-
-function mergeRecoveredToolCalls(
-  nativeCalls: readonly AssistantModelToolCall[],
-  taggedCalls: readonly AssistantModelToolCall[]
-): AssistantModelToolCall[] {
-  if (taggedCalls.length === 0) return [...nativeCalls]
-  if (nativeCalls.length === 0) return [...taggedCalls]
-  const remaining = [...taggedCalls]
-  const merged = nativeCalls.map((nativeCall) => {
-    const recoveredIndex = remaining.findIndex((candidate) => candidate.name === nativeCall.name)
-    if (recoveredIndex < 0) return nativeCall
-    const recovered = remaining.splice(recoveredIndex, 1)[0] as AssistantModelToolCall
-    return nativeCall.argumentsError ? recovered : nativeCall
-  })
-  return [...merged, ...remaining]
-}
-
-function stripTaggedToolCalls(content: string): string {
-  if (!content.includes('<tool_call')) return content
-  return content
-    .replace(/<tool_call>\s*<function=[^>\s]+>[\s\S]*?<\/function>\s*<\/tool_call>/g, '')
-    .replace(/<tool_call[\s\S]*$/g, '')
 }
 
 /**

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { AssistantAgentService } from '../src/main/assistant/agent-service.ts'
+import { deriveAssistantModelMessages, projectAssistantSession } from '../src/main/assistant/projection.ts'
 import {
   OpenAiCompatibleAssistantModelAdapter,
   type AssistantModelAdapter,
@@ -619,6 +620,64 @@ test('OpenAI-compatible adapter tolerates cumulative tool-argument snapshots', a
   }])
 })
 
+test('tool examples are ordinary assistant text in both JSON and SSE and survive history projection', async () => {
+  const tag = '<tool_call><function=documents_list><parameter=limit>5</parameter></function></tool_call>'
+  const examples = ['Here is an example:\n```xml\n' + tag + '\n```\nDo not run.', '> ' + tag, tag, tag + ' is only an example.']
+  await withStore(async store => {
+    for (const stream of [false, true]) {
+      for (const example of examples) {
+        let requests = 0
+        let reads = 0
+        const service = new AssistantAgentService(store.assistantSessions, {
+          getSessionScope: () => ({ kind: 'session' }),
+          listWorkspaceDocuments: () => { reads++; return [] }
+        } as unknown as PluginPlatformV2Service, {
+          workspaceId: 'workspace-1',
+          getAiConfig: () => ({ enabled: true, apiKey: 'test', baseUrl: 'https://example.invalid', model: 'test' }),
+          modelAdapter: new OpenAiCompatibleAssistantModelAdapter({
+            fetchImplementation: async () => {
+              const content = ++requests === 1 ? example : 'unexpected'
+              return stream
+                ? sseResponse([content.slice(0, 4), content.slice(4)].map(part => ({ choices: [{ delta: { content: part } }] })))
+                : Response.json({ choices: [{ message: { content } }] })
+            }
+          })
+        })
+        try {
+          const { id: sessionId } = service.createSession()
+          assert.equal((await service.sendMessage({ sessionId, text: 'Show an example only' })).status, 'completed')
+          assert.equal(reads, 0)
+          assert.equal(requests, 1)
+          const events = service.listEvents(sessionId)
+          assert.equal(events.some(event => event.type === 'tool.call'), false)
+          assert.equal(projectAssistantSession(events).messages.at(-1)?.text, example)
+          assert.equal(deriveAssistantModelMessages(events).at(-1)?.content, example)
+        } finally { await service.destroy() }
+      }
+    }
+  })
+})
+
+test('even an opt-in tagged dialect cannot append calls or execute prose in place of malformed arguments', async () => {
+  const tag = '<tool_call><function=documents_list><parameter=limit>5</parameter></function></tool_call>'
+  for (const [optIn, content] of [[false, tag], [true, tag + tag], [true, 'Example: ' + tag], [true, tag + ' only']] as const) {
+    const adapter = new OpenAiCompatibleAssistantModelAdapter({
+      allowTaggedArgumentRepair: optIn,
+      fetchImplementation: async () => Response.json({ choices: [{ message: {
+        content, tool_calls: [{ function: { name: 'documents_list', arguments: '{' } }]
+      } }] })
+    })
+    const result = await adapter.complete({
+      apiKey: 'test', baseUrl: 'https://example.invalid', model: 'test', systemPrompt: 'system', messages: [],
+      tools: [{ name: 'documents_list', eventName: 'documents.list', description: 'list',
+        parameters: { type: 'object', properties: { limit: { type: 'integer' } } } }]
+    })
+    assert.equal(result.content, content)
+    assert.equal(result.toolCalls.length, 1)
+    assert.ok(result.toolCalls[0].argumentsError)
+  }
+})
+
 test('OpenAI-compatible adapter recovers duplicated names and tagged arguments without leaking tool markup', async () => {
   const manifest = {
     schemaVersion: 2,
@@ -669,6 +728,7 @@ test('OpenAI-compatible adapter recovers duplicated names and tagged arguments w
   ])
   const chunks: string[] = []
   const adapter = new OpenAiCompatibleAssistantModelAdapter({
+    allowTaggedArgumentRepair: true,
     fetchImplementation: async () => response
   })
 

@@ -63,6 +63,8 @@ export function projectAssistantSession(events: readonly AssistantEvent[]): Assi
   const trajectory: AssistantEvent[] = []
   const pendingApprovals = new Map<string, AssistantPendingApproval>()
   const streaming = new Map<string, AssistantStreamingMessage>()
+  const toolSteps = new Set(events.flatMap(event => event.type === 'tool.call'
+    ? [event.payload.stepId] : []))
   let activeTurnId: AssistantTurnId | null = null
 
   for (const event of events) {
@@ -101,7 +103,7 @@ export function projectAssistantSession(events: readonly AssistantEvent[]): Assi
       case 'assistant.message': {
         const key = `${event.payload.turnId}\0${event.payload.stepId}`
         streaming.delete(key)
-        const text = stripProviderToolMarkup(event.payload.text)
+        const text = toolSteps.has(event.payload.stepId) ? stripProviderToolMarkup(event.payload.text) : event.payload.text
         if (!text) break
         messages.push({
           eventId: event.id,
@@ -185,7 +187,7 @@ export function deriveAssistantModelMessages(
           break
         }
         {
-          const content = stripProviderToolMarkup(event.payload.text)
+          const content = event.payload.text
           if (content) messages.push({ role: 'assistant', content: clampText(content, maxItem) })
         }
         break
@@ -266,11 +268,7 @@ function modelMessageSize(message: AssistantModelMessage): number {
     + (message.tool ? JSON.stringify(message.tool).length : 0)
 }
 
-/** Removes provider-internal tagged function syntax from persisted legacy turns. */
+/** Only hide legacy standalone protocol payloads backed by a real tool event. */
 function stripProviderToolMarkup(content: string): string {
-  if (!content.includes('<tool_call')) return content
-  return content
-    .replace(/<tool_call>\s*<function=[^>\s]+>[\s\S]*?<\/function>\s*<\/tool_call>/g, '')
-    .replace(/<tool_call[\s\S]*$/g, '')
-    .trim()
+  return /^<tool_call>\s*<function=[^>\s]+>[\s\S]*?<\/function>\s*<\/tool_call>$/.test(content.trim()) ? '' : content
 }
