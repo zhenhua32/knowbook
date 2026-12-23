@@ -18,6 +18,7 @@ type DocumentSelectionAiPanelProps = {
   previewBusy: boolean
   previewError: string
   previewText: string
+  replacesBlockIds?: boolean
   selectedBlockActionCount: number
   selectedBlockCount: number
   ui: UiText
@@ -42,6 +43,7 @@ export function DocumentSelectionAiPanel({
   previewBusy,
   previewError,
   previewText,
+  replacesBlockIds,
   selectedBlockActionCount,
   selectedBlockCount,
   ui
@@ -111,6 +113,11 @@ export function DocumentSelectionAiPanel({
           <>
             <p className="panel-label">{ui.aiSelectionPreviewLabel}</p>
             <pre className="ai-answer ai-selection-preview">{previewText}</pre>
+            {replacesBlockIds && (
+              <p className="mini-hint ai-selection-identity-warning" role="status">{ui.language === 'zh-CN'
+                ? '此次替换会生成新的块 ID。原有块引用可能失效，标签和高亮也可能丢失。'
+                : 'This replacement creates new block IDs. Existing block references may break, and tags or highlights may be lost.'}</p>
+            )}
             <div className="toolbar-inline ai-actions">
               <button className="primary-button" disabled={!canApplyPreview} onClick={onApplyPreview} type="button">
                 {ui.aiSelectionApplyPreview}

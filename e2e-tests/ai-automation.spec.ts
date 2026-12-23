@@ -347,6 +347,46 @@ test.describe('AI Settings @electron', () => {
     }
   })
 
+  test('rewriting one paragraph retains its original block reference, tags, highlight and neighbors', async () => {
+    test.skip(!hasBuiltElectronApp(), 'Build the Electron app first.')
+    const server = await startMockAiServer('Polished paragraph.')
+    try {
+      await withElectronApp(async ({ page }) => {
+        const original = await page.evaluate(async () => {
+          const { id } = await window.knowbook.createDocument(null)
+          const result = await window.knowbook.updateDocument(id, {
+            title: 'Rewrite identity', summary: 'Test', blocks: [
+              { type: 'todo', content: 'Done', checked: true, depth: 0 },
+              { type: 'paragraph', content: 'Draft', checked: false, depth: 0, tags: ['重要'], highlight: 'yellow' },
+              { type: 'todo', content: 'Open', checked: false, depth: 0 }
+            ]
+          })
+          return result.document!
+        })
+        await page.reload()
+        await saveAiSettings(page, server.baseUrl, 'test', false)
+        await openDocumentsPage(page)
+        await page.locator('.tree-button', { hasText: original.title }).first().click()
+        const id = original.blocks[1].id
+        const row = page.locator('[data-block-id="' + id + '"]')
+        await row.hover()
+        await row.locator('.block-drag-handle').click()
+        await page.locator('.block-context-menu').getByRole('button', { name: uiText('AI edit', 'AI 编辑') }).click()
+        await page.getByRole('button', { name: uiText('Rewrite', '润色改写') }).click()
+        await page.getByRole('button', { name: uiText('Generate preview', '生成预览') }).click()
+        await expect(page.locator('.ai-selection-preview')).toHaveText('Polished paragraph.')
+        await expect(page.locator('.ai-selection-identity-warning')).toHaveCount(0)
+        await page.getByRole('button', { name: uiText('Apply to document', '应用到文档') }).click()
+        await page.keyboard.press('Control+s')
+        const blocks = () => page.evaluate(async id => (await window.knowbook.getDocumentDetail(id))?.blocks, original.id)
+        await expect.poll(async () => (await blocks())?.[1]?.content).toBe('Polished paragraph.')
+        expect(await blocks()).toEqual(original.blocks.map((block, index) => index === 1
+          ? { ...block, content: 'Polished paragraph.' } : block))
+        expect(await page.evaluate(({ path, id }) => window.knowbook.getBlockReference(path, id), { path: original.path, id })).not.toBeNull()
+      })
+    } finally { await server.close() }
+  })
+
   test('previews and applies an AI summary over the selected block range', async () => {
     test.skip(!hasBuiltElectronApp(), 'Built Electron app not found. Run npm run build before E2E tests.')
 
@@ -367,6 +407,7 @@ test.describe('AI Settings @electron', () => {
         await expect(page.getByText(uiText('AI edit selection', 'AI 编辑选区'))).toBeVisible()
         await page.getByRole('button', { name: uiText('Generate preview', '生成预览') }).click()
         await expect(page.locator('.ai-selection-preview')).toContainText(generatedSummary)
+        await expect(page.locator('.ai-selection-identity-warning')).toContainText(/引用|references/i)
 
         await page.getByRole('button', { name: uiText('Apply to document', '应用到文档') }).click()
         await expect.poll(() => getBodyBlockValues(page)).toEqual([generatedSummary, 'Gamma remains'])

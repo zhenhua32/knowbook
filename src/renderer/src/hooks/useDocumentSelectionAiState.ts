@@ -3,6 +3,8 @@ import type { DocumentBlockAiEditMode, DocumentBlockDraft, PreviewDocumentBlockA
 import type { UiText } from '../i18n'
 import { getErrorMessage } from '../utils/errorMessage'
 import { canAiEditBlockText } from '@shared/blockAiEligibility'
+import { isListBlockType } from '@shared/blockTypes'
+import { parsePastedMarkdown } from '../utils/markdownInput'
 
 type BlockRange = {
   start: number
@@ -16,7 +18,8 @@ type UseDocumentSelectionAiStateParams = {
   draftSummary: string
   draftTitle: string
   getMultiBlockOperationRange: (range: BlockRange) => BlockRange
-  handleBlockPaste: (index: number, pastedText: string, selectionStart: number, selectionEnd: number) => boolean
+  handleBlockPaste: (index: number, pastedText: string, selectionStart: number, selectionEnd: number,
+    clipboardHtml?: string, singleReplacement?: DocumentBlockDraft) => boolean
   hasApiKey: boolean
   onOpenAuxPanel: () => void
   selectedBlockRange: BlockRange | null
@@ -111,8 +114,10 @@ export function useDocumentSelectionAiState({
   }, [previewInput])
 
   const isPreviewStale = Boolean(previewSourceSignature && previewSourceSignature !== previewSignature)
+  const previewBlocks = useMemo(() => previewText ? parsePastedMarkdown(previewText) : [], [previewText])
+  const singleReplacement = selectedBlocks.length === 1 && previewBlocks.length === 1
   const canGeneratePreview = Boolean(previewInput && aiEnabled && hasApiKey && !previewBusy && (mode !== 'custom' || customInstruction.trim()))
-  const canApplyPreview = Boolean(previewInput && previewText && operationRange && !previewBusy && !isPreviewStale)
+  const canApplyPreview = Boolean(previewInput && previewBlocks.length && operationRange && !previewBusy && !isPreviewStale)
 
   useLayoutEffect(() => {
     clearPreview()
@@ -177,13 +182,22 @@ export function useDocumentSelectionAiState({
       return false
     }
 
-    const applied = handleBlockPaste(operationRange.start, previewText, 0, 0)
+    let replacement: DocumentBlockDraft | undefined
+    if (singleReplacement) {
+      const original = selectedBlocks[0]
+      const next = previewBlocks[0]
+      const plainRewrite = mode === 'rewrite' && next.type === 'paragraph'
+        && (isListBlockType(original.type) || original.type.startsWith('heading-') || original.type === 'quote')
+      replacement = plainRewrite || next.type === original.type
+        ? { ...original, content: next.content } : next
+    }
+    const applied = handleBlockPaste(operationRange.start, previewText, 0, 0, undefined, replacement)
     if (applied) {
       clearPreview()
     }
 
     return applied
-  }, [canApplyPreview, clearPreview, handleBlockPaste, operationRange, previewText])
+  }, [canApplyPreview, clearPreview, handleBlockPaste, mode, operationRange, previewBlocks, previewText, selectedBlocks, singleReplacement])
 
   return {
     applyPreview,
@@ -198,6 +212,7 @@ export function useDocumentSelectionAiState({
     openSelectionAiEditor,
     previewBusy,
     previewError,
+    replacesBlockIds: previewBlocks.length > 0 && !singleReplacement,
     previewText,
     selectedBlockActionCount: selectedBlocks.length,
     selectedBlockCount,

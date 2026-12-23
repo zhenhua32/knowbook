@@ -97,6 +97,26 @@ async function paste(current: () => State, index: number, text: string, start = 
 }
 const serializable = (blocks: DocumentBlockDraft[]) => JSON.parse(JSON.stringify(blocks))
 
+test('one-block AI replacement preserves a nested task identity and is undoable without changing ordinary paste', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    await withEditor(tree(), async current => {
+      const original = current().editor.draftBlocks
+      const index = original.findIndex(block => block.id === 'grandchild')
+      await act(async () => current().selection.selectBlockRange(index))
+      const replacement = { ...original[index], content: 'Polished' }
+      await act(async () => assert.ok(current().input.handleBlockPaste(index, 'Polished', 0, 0, undefined, replacement)))
+      const after = current().editor.draftBlocks
+      assert.deepEqual(serializable(after), serializable(original.map((block, i) => i === index ? replacement : block)))
+      assertValid(after)
+      await act(async () => { current().editor.undoEdit(); t.mock.timers.tick(0) })
+      assert.deepEqual(current().editor.draftBlocks, original)
+      await act(async () => current().editor.redoEdit())
+      assert.deepEqual(serializable(current().editor.draftBlocks), serializable(after))
+    })
+  } finally { t.mock.timers.reset() }
+})
+
 for (const nested of [false, true]) {
   test(`pasting nested siblings into a ${nested ? 'nested' : 'root'} parent preserves all old children and an atomic selection bookmark`, async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] })

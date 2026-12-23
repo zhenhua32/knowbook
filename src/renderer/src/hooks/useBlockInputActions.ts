@@ -83,7 +83,8 @@ export function useBlockInputActions({
     updateDraftBlock
   ])
 
-  const handleBlockPaste = useCallback((index: number, pastedText: string, selectionStart: number, selectionEnd: number, clipboardHtml?: string) => {
+  const handleBlockPaste = useCallback((index: number, pastedText: string, selectionStart: number, selectionEnd: number,
+    clipboardHtml?: string, singleReplacement?: DocumentBlockDraft) => {
     const current = draftBlocks[index]
     if (!current) return false
     const activeRange = selectedBlockRange && index >= selectedBlockRange.start && index <= selectedBlockRange.end
@@ -116,7 +117,8 @@ export function useBlockInputActions({
       endBlockDrag()
       return true
     }
-    let parsed = parsePastedMarkdown(before + text + after)
+    if (singleReplacement && (!activeRange || activeRange.start !== activeRange.end)) return false
+    let parsed = singleReplacement ? [singleReplacement] : parsePastedMarkdown(before + text + after)
     if (!parsed.length) return false
     // A plain multiline paste inside an existing block retains that block's type.
     if (!activeRange && parsed.length === 1 && parsed[0].type === 'paragraph') {
@@ -134,12 +136,13 @@ export function useBlockInputActions({
     }
     if (!nextBlocks) return false
     const range = activeRange ?? { start, end: start }
-    const plan = planDraftBlockPaste(draftBlocks, range, nextBlocks, !activeRange)
+    const preserve = !activeRange || !!singleReplacement
+    const plan = planDraftBlockPaste(draftBlocks, range, nextBlocks, preserve)
     if (!plan) return false
     pushToHistory(draftBlocks)
     clearBlockSelection()
     const fragment = nextBlocks
-    setDraftBlocks(previous => planDraftBlockPaste(previous, range, fragment, !activeRange)?.blocks ?? previous)
+    setDraftBlocks(previous => planDraftBlockPaste(previous, range, fragment, preserve)?.blocks ?? previous)
     const cursor = Math.max(0, nextBlocks.at(-1)!.content.length - after.length)
     setActiveBlockIndex(plan.focusIndex)
     setActiveCursorPosition(cursor)
