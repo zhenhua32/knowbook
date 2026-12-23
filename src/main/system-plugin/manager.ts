@@ -323,6 +323,7 @@ export class SystemPluginManager<TServices extends object = Record<never, never>
   private readonly active = new Map<string, ActiveSystemPluginRuntime>()
   private readonly activating = new Map<string, { packageId: string; revisionHash: string }>()
   private readonly activationOperations = new Map<string, InFlightSystemPluginActivation>()
+  private readonly preparingInstalls = new Map<string, Promise<SystemPluginInstallRequest>>()
   private startupOperation: Promise<SystemPluginManagerSummary[]> | null = null
   private macMainAppRegistrationClaim: string | null = null
   private destroyOperation: Promise<void> | null = null
@@ -402,6 +403,32 @@ export class SystemPluginManager<TServices extends object = Record<never, never>
     this.assertUsable()
     const inspected = await inspectSystemPluginArtifact(input.sourceDirectory)
     this.assertExternalPlugin(inspected.manifest.id)
+    const key = `${inspected.manifest.id}:${inspected.artifactSha256}`
+    const pending = this.preparingInstalls.get(key)
+    if (pending) return pending
+    const operation = this.prepareInspectedInstall(input, inspected)
+    this.preparingInstalls.set(key, operation)
+    try {
+      return await operation
+    } finally {
+      this.preparingInstalls.delete(key)
+    }
+  }
+
+  private async prepareInspectedInstall(
+    input: PrepareSystemPluginInstallInput,
+    inspected: SystemPluginArtifactDescriptor
+  ): Promise<SystemPluginInstallRequest> {
+    const existing = this.repository.listSystemPluginInstallRequests().find(request =>
+      request.status === 'awaiting-confirmation' && request.pluginId === inspected.manifest.id
+      && request.artifactSha256 === inspected.artifactSha256 && request.stagedArtifactPath
+    )
+    if (existing) {
+      // Reuse only a complete reviewed artifact, never an unstaged proposal.
+      await this.reinspectRequest(existing)
+      const current = this.repository.getSystemPluginInstallRequest(existing.id)
+      if (current?.status === 'awaiting-confirmation') return current
+    }
     const request = this.repository.createSystemPluginInstallRequest({
       pluginId: inspected.manifest.id,
       name: inspected.manifest.name,

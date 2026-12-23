@@ -115,6 +115,32 @@ test('a bundled native module is re-probed after the Electron ABI changes withou
   })
 })
 
+test('identical concurrent and repeated installs share one reviewed request until cancelled', async () => {
+  await withManagerFixture(async ({ source, store, createManager, activations }) => {
+    const manager = createManager()
+    const prepare = () => manager.prepareInstallFromDirectory({
+      sourceDirectory: source, reason: 'Review this package', requestedBy: 'user'
+    })
+    const [first, concurrent] = await Promise.all([prepare(), prepare()])
+    assert.equal(concurrent.id, first.id)
+    assert.equal((await prepare()).id, first.id)
+    assert.equal(store.pluginPlatform.listSystemPluginInstallRequests().length, 1)
+    await manager.resolveInstallRequest({
+      requestId: first.id, pluginId: first.pluginId, decision: 'cancel', actor: 'user', acknowledgeSystemAccess: false
+    })
+    const next = await prepare()
+    assert.notEqual(next.id, first.id)
+    writeFileSync(join(source, 'dist', 'main.cjs'), 'module.exports = { activate() {} }')
+    const changed = await prepare()
+    assert.notEqual(changed.id, next.id)
+    assert.notEqual(changed.artifactSha256, next.artifactSha256)
+    writeFileSync(join(changed.stagedArtifactPath!, 'dist', 'main.cjs'), '// tampered')
+    await assert.rejects(prepare(), /hash changed/)
+    assert.equal(activations.count, 0)
+    await manager.destroy()
+  })
+})
+
 test('SystemPluginManager binds confirmation to exact bytes and activates only after restart', async () => {
   await withManagerFixture(async ({ root, source, store, createManager, activations }) => {
     const first = createManager()

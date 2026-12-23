@@ -78,6 +78,21 @@ test('plugin management is cold at mount, exposes busy immediately, deduplicates
   })
 })
 
+test('a repeat package selection points to the existing confirmation and reports the duplicate', async () => {
+  const request = { id: 'existing', name: 'Example', status: 'awaiting-confirmation' }
+  await withManagement(async () => module, {
+    chooseAndPrepareSystemPluginInstall: async () => request,
+    getPluginHomeData: async () => ({ systemPluginInstallRequests: [request] })
+  }, async context => {
+    let review = ''
+    await act(async () => {
+      await context.state().installSystemPluginFromFolder(id => { review = id }, ['existing'])
+    })
+    assert.equal(review, 'existing')
+    assert.match(String(context.messages[0][0]), /already awaiting confirmation/)
+  })
+})
+
 test('a cold module failure reports the error, clears busy, and permits an explicit retry', async () => {
   const chunk = deferred<typeof module>()
   let loads = 0, requests = 0

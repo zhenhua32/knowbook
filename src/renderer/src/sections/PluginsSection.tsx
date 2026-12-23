@@ -32,7 +32,7 @@ type PluginsSectionProps = {
   systemPlugins: SystemPluginSummary[]
   pluginBusyId: string | null
   pluginInventoryBusy: boolean
-  onInstallSystemPluginFromFolder: () => void
+  onInstallSystemPluginFromFolder: (onPrepared: (id: string) => void) => void
   onSetPluginV2Enabled: (plugin: PluginV2InstallationSummary, enabled: boolean) => void
   onRemovePluginV2: (plugin: PluginV2InstallationSummary) => void
   onRecoverPluginV2Installation: (pluginId: string) => void
@@ -180,6 +180,15 @@ export function PluginsSection({
   const customizerSessions = useRef(new Map<string, AssistantSessionId>())
   const [systemAcknowledgements, setSystemAcknowledgements] = useState<Record<string, boolean>>({})
   const [systemPluginIdConfirmations, setSystemPluginIdConfirmations] = useState<Record<string, string>>({})
+  const pendingInstalls = systemPluginInstallRequests.filter(request => request.status === 'awaiting-confirmation')
+  const [reviewId, setReviewId] = useState<string | null>(null)
+  const reviewRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!reviewId || !reviewRef.current) return
+    reviewRef.current.focus({ preventScroll: true })
+    reviewRef.current.scrollIntoView?.({ block: 'center' })
+    setReviewId(null)
+  }, [reviewId, systemPluginInstallRequests])
   const [osPersistenceAcknowledgements, setOsPersistenceAcknowledgements] = useState<Record<string, boolean>>({})
   const [osPersistenceIdConfirmations, setOsPersistenceIdConfirmations] = useState<Record<string, string>>({})
   const [pluginV2Details, setPluginV2Details] = useState<PluginV2Details | null>(null)
@@ -350,7 +359,12 @@ export function PluginsSection({
             : 'Manage installed plugins, runtime status, and permissions.'}</p>
         </div>
         <div className="plugin-toolbar">
-          <button className="danger-button" disabled={pluginInventoryBusy} onClick={onInstallSystemPluginFromFolder} type="button">
+          {pendingInstalls.length > 0 && (
+            <button className="secondary-button" type="button" onClick={() => setReviewId(pendingInstalls[0].id)}>
+              {isZh ? '待确认安装' : 'Pending installs'} · {pendingInstalls.length}
+            </button>
+          )}
+          <button className="danger-button" disabled={pluginInventoryBusy} onClick={() => onInstallSystemPluginFromFolder(setReviewId)} type="button">
             <span aria-hidden="true">⚠</span>
             {isZh ? '安装 Full Trust' : 'Install Full Trust'}
           </button>
@@ -371,7 +385,7 @@ export function PluginsSection({
           <strong>{aiCreatedCount}</strong>
         </div>
         <div className={`plugin-overview-card ${attentionCount > 0 ? 'plugin-overview-attention' : ''}`}>
-          <span><WorkspaceIcon name="warning" size={17} />{isZh ? '需要处理' : 'Needs attention'}</span>
+          <span><WorkspaceIcon name="warning" size={17} />{isZh ? '运行异常' : 'Runtime issues'}</span>
           <strong>{attentionCount}</strong>
         </div>
       </div>
@@ -739,11 +753,12 @@ export function PluginsSection({
         <section className="panel plugin-security-requests">
           <div className="plugin-section-title">
             <div><span>{isZh ? '安全队列' : 'Security queue'}</span><h4>{isZh ? '系统插件请求' : 'System plugin requests'}</h4></div>
-            <strong>{systemPluginInstallRequests.filter((request) => request.status === 'awaiting-confirmation').length}</strong>
+            <strong>{pendingInstalls.length}</strong>
           </div>
           <div className="system-plugin-request-list">
             {systemPluginInstallRequests.map((request) => (
-              <div className="system-plugin-request" key={`system:${request.id}`}>
+              <div className="system-plugin-request" key={`system:${request.id}`}
+                ref={reviewId === request.id ? reviewRef : null} tabIndex={-1} aria-label={request.name} role="group">
                 <div className="plugin-item-head">
                   <div><strong>{request.name}</strong><p>{request.publisher} · {request.version}</p></div>
                   <span className={`plugin-status ${request.status === 'awaiting-confirmation' ? 'plugin-status-error' : 'plugin-status-disabled'}`}>{request.status}</span>

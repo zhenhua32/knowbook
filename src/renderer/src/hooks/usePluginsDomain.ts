@@ -59,8 +59,8 @@ export function usePluginsDomain({
     pluginV2Installations,
     systemPluginInstallRequests,
     systemPlugins,
-    onInstallSystemPluginFromFolder: () => {
-      void pluginState.installSystemPluginFromFolder()
+    onInstallSystemPluginFromFolder: onPrepared => {
+      void pluginState.installSystemPluginFromFolder(onPrepared, systemPluginInstallRequests.map(request => request.id))
     },
     onSetSystemPluginEnabled: (plugin, enabled) => {
       void pluginState.setSystemPluginEnabled(plugin, enabled)

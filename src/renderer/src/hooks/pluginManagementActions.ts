@@ -71,15 +71,18 @@ export function createPluginManagementActions({
       }
     })
   }
-  const installSystemPluginFromFolder = async () => {
+  const installSystemPluginFromFolder = async (onPrepared?: (id: string) => void, previousIds: string[] = []) => {
     setPluginInventoryBusy(true)
     try {
       const request = await window.knowbook.chooseAndPrepareSystemPluginInstall()
       if (!request) return
-      await refreshPluginHomeData()
+      const refreshed = await refreshPluginHomeData()
+      if (!refreshed.systemPluginInstallRequests.some(item => item.id === request.id && item.status === 'awaiting-confirmation')) return
+      onPrepared?.(request.id)
+      const duplicate = previousIds.includes(request.id)
       onMessage(ui.language === 'zh-CN'
-        ? `已检查“${request.name}”并计算精确 artifact 哈希；请在安全队列中确认。`
-        : `Inspected "${request.name}" and calculated its exact artifact hash. Review it in the security queue.`)
+        ? duplicate ? `“${request.name}”的相同安装包已在等待确认。` : `已检查“${request.name}”，请核对安装包后确认。`
+        : duplicate ? `This package for "${request.name}" is already awaiting confirmation.` : `Review the package for "${request.name}" before confirming.`)
     } catch (error) {
       onMessage(error instanceof Error ? error.message : (ui.language === 'zh-CN' ? '系统插件检查失败。' : 'System plugin inspection failed.'), 'error')
     } finally {

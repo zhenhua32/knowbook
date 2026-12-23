@@ -38,6 +38,17 @@ function systemPlugin(overrides: Partial<SystemPluginSummary> = {}): SystemPlugi
   }
 }
 
+function installRequest(overrides: Partial<ComponentProps<typeof PluginsSection>['systemPluginInstallRequests'][number]> = {}) {
+  return {
+    id: 'request', pluginId: 'activity-pulse', name: 'Activity Pulse', publisher: 'Test', version: '1.0.0',
+    requestedBy: 'user' as const, reason: 'Review', artifactSha256: 'a'.repeat(64), systemPermissions: ['files'],
+    status: 'awaiting-confirmation' as const, restartRequired: true as const,
+    stagedArtifactPath: '/stage', computedArtifactSha256: 'a'.repeat(64), manifestSnapshot: null,
+    dependencyPlan: null, confirmationVersion: 1, installationId: null, error: null,
+    createdAt: '2026-12-23T12:00:00Z', resolvedAt: null, ...overrides
+  }
+}
+
 function props(overrides: Partial<ComponentProps<typeof PluginsSection>> = {}): ComponentProps<typeof PluginsSection> {
   const noop = () => undefined
   return {
@@ -141,7 +152,11 @@ test('workspace plugins expand one inline detail at a time and retain independen
         systemPlugin({ pluginId: 'pending-plugin', name: 'Pending plugin', status: 'pending-restart' }),
         systemPlugin({ pluginId: 'failed-plugin', name: 'Failed plugin', status: 'failed', lastError: 'Startup failed' })
       ],
-      onInstallSystemPluginFromFolder: () => { calls.push('install-system') },
+      onInstallSystemPluginFromFolder: prepared => {
+        calls.push('install-system')
+        renderSection({ systemPluginInstallRequests: [installRequest()] })
+        prepared('request')
+      },
       onSetPluginV2Enabled: (plugin, enabled) => { calls.push([plugin.pluginId, enabled]) },
       onRemovePluginV2: (plugin) => { calls.push(['remove', plugin.pluginId]) }
     }))
@@ -222,6 +237,14 @@ test('workspace plugins expand one inline detail at a time and retain independen
     await act(async () => button('All').click())
 
     await act(async () => button('Install Full Trust').click())
+    const review = document.querySelector('.system-plugin-request[role="group"]')
+    assert.ok(review)
+    assert.equal(document.activeElement, review)
+    assert.ok(button('Pending installs · 1'))
+    assert.match(document.querySelector('.plugin-overview-attention')!.textContent!, /Runtime issues1/)
+    button('Pending installs').focus()
+    await act(async () => button('Pending installs').click())
+    assert.equal(document.activeElement, review)
     await act(async () => toggle('Dynamic notes').click())
     await act(async () => button('Disable plugin').click())
     await act(async () => button('Uninstall plugin').click())

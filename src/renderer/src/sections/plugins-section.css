@@ -1024,6 +1024,11 @@
   font-size: 12px;
 }
 
+.system-plugin-request:focus {
+  outline: 2px solid var(--kb-accent);
+  outline-offset: 2px;
+}
+
 .system-plugin-request {
   display: flex;
   flex-direction: column;
