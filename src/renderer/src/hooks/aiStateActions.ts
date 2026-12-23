@@ -7,7 +7,12 @@ import { getErrorMessage } from '../utils/errorMessage'
 type SettingsDraft = Omit<AiConfig, 'hasApiKey'> & { apiKey: string }
 type Ref<T> = { current: T }
 type Set<T> = (value: T) => void
-export type AiEditor = { detail: Ref<DocumentDetail | null>; summary: Ref<string>; version: Ref<number> }
+export type AiEditor = {
+  detail: Ref<DocumentDetail | null>
+  summary: Ref<string>
+  version: Ref<number>
+  flush: () => Promise<boolean>
+}
 export interface AiStateActionContext {
   editor?: AiEditor
   savedConfigRef: Ref<AiConfig>; settingsUiRef: Ref<UiText>
@@ -123,6 +128,18 @@ async function completeAskAi(context: AiStateActionContext, prepared: Extract<Ai
   const { setAiAnswer, setAiAnsweredPrompt, setAiAnswerError, setAiFailedPrompt, setAiAsking, ui } = context
   const { isCurrentRequest, requestedDocumentId, requestedPrompt } = prepared
   try {
+      // Main reads the persisted document. Use the editor's existing writer,
+      // including its pending save and synced-block guards, before requesting it.
+      const editor = context.editor
+      if (editor) {
+        const saved = editor.detail.current?.id === requestedDocumentId && await editor.flush()
+        if (!isCurrentRequest()) return
+        if (!saved || editor.detail.current?.id !== requestedDocumentId) {
+          throw new Error(ui.language === 'zh-CN'
+            ? '当前编辑尚未保存，问题未发送。请先完成编辑并保存，再重试。'
+            : 'Your edits could not be saved. The question was not sent. Save the document and retry.')
+        }
+      }
       const result = await window.knowbook.askAiAboutDocument({
         documentId: requestedDocumentId,
         prompt: requestedPrompt

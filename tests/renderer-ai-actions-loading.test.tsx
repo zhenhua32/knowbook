@@ -101,6 +101,34 @@ for (const operation of ['ask', 'related', 'automation'] as const) test(`cold AI
   })
 })
 
+test('asking waits for the active editor save and never sends an old note after failure, cancellation or navigation', async () => {
+  for (const scenario of ['success', 'failed', 'cancel', 'navigation']) {
+    const save = deferred<boolean>()
+    const editor = { detail: { current: { id: 'source' } as DocumentDetail }, summary: { current: '' },
+      version: { current: 0 }, flush: () => save.promise }
+    const sent: string[] = []
+    await withAi(async () => actions, {
+      askAiAboutDocument: async input => { sent.push(input.prompt); return { answer: 'latest', references: [] } },
+      cancelAiRequest: async () => false
+    }, async context => {
+      const { completion } = await context.begin(state => state.askAiOnSelectedDocument())
+      assert.deepEqual(sent, [])
+      if (scenario === 'cancel') await context.edit(state => state.cancelAiQuestion())
+      if (scenario === 'navigation') { await context.select('other'); await context.select('source') }
+      await context.settle(() => save.resolve(scenario !== 'failed'), completion)
+      assert.deepEqual(sent, scenario === 'success' ? ['original question'] : [])
+      if (scenario === 'failed') {
+        assert.match(context.state().aiAnswerError, /save/i)
+        assert.equal(context.state().aiFailedPrompt, 'original question')
+        editor.flush = async () => true
+        const retry = await context.begin(state => state.retryFailedAiRequest())
+        await context.settle(() => {}, retry.completion)
+        assert.deepEqual(sent, ['original question'])
+      }
+    }, editor)
+  }
+})
+
 test('cancel ignores a cold question and a late reply without touching a newer question or draft', async () => {
   const chunk = deferred<Actions>()
   const requests: Array<{ id: string; result: ReturnType<typeof deferred<{ answer: string; references: [] }>> }> = []
@@ -137,7 +165,8 @@ test('summary results respect edits, no-op results, document switches and the re
   for (const scenario of ['unchanged', 'existing draft', 'typed', 'edited then cleared', 'no result', 'switched']) {
     const response = deferred<{ summaryGenerated: boolean }>()
     const detail = { id: 'source', summary: '', updatedAt: 'old' } as DocumentDetail
-    const editor = { detail: { current: detail }, summary: { current: scenario === 'existing draft' ? 'mine' : '' }, version: { current: 0 } }
+    const editor = { detail: { current: detail }, summary: { current: scenario === 'existing draft' ? 'mine' : '' },
+      version: { current: 0 }, flush: async () => true }
     let calls = 0, reads = 0
     await withAi(async () => actions, {
       runDocumentAiAutomations: async () => { calls++; return response.promise },

@@ -242,6 +242,27 @@ test.describe('AI Settings @electron', () => {
     })
   })
 
+  test('an immediate question uses the latest editor revision before the debounce fires', async () => {
+    test.skip(!hasBuiltElectronApp(), 'Build the Electron app first.')
+    const server = await startMockAiServer('四月二十日')
+    try {
+      await withElectronApp(async ({ page }) => {
+        await saveAiSettings(page, server.baseUrl, 'test', false)
+        await openDocumentsPage(page)
+        await createRootDocument(page, '展会日期', '展会时间是三月十日。')
+        const prompt = page.locator('.document-aux-ai-prompt')
+        if (!await prompt.isVisible()) await page.getByRole('button', { name: uiText('Show auxiliary', '展开辅助区') }).click()
+        await prompt.fill('展会时间是哪天？')
+        await getBodyEditor(page).fill('展会时间是四月二十日。')
+        await prompt.press('Control+Enter')
+        await expect.poll(() => server.requests.length).toBe(1)
+        expect(server.requests[0].body).toContain('四月二十日')
+        expect(server.requests[0].body).not.toContain('三月十日')
+        await expect(page.locator('.document-aux-ai-section .ai-answer-content')).toContainText('四月二十日')
+      })
+    } finally { await server.close() }
+  })
+
   test('runs document summary automation against a configured AI endpoint', async () => {
     test.skip(!hasBuiltElectronApp(), 'Built Electron app not found. Run npm run build before E2E tests.')
 
