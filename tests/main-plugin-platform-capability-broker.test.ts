@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import { KnowbookStore } from '../src/main/database/store.ts'
+import { registerCorePluginCapabilities } from '../src/main/plugin-platform/core-capabilities.ts'
 import type {
   PluginActiveOwner,
   PluginCapabilityCall,
@@ -250,6 +255,58 @@ test('capability broker enforces per-run rate and AI token windows', async () =>
   now = new Date('2026-08-25T00:01:01.000Z')
   assert.deepEqual(await broker.invoke(owner, call('ai.complete', { maxTokens: 100 })), { text: 'ok' })
   await kernel.destroy()
+})
+
+test('v2 document capabilities return JSON and commit only validated writes', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-v2-documents-'))
+  const store = new KnowbookStore(join(root, 'workspace.db'))
+  const kernel = new PluginPlatformKernel()
+  const broker = new PluginCapabilityBroker(kernel)
+  const events: string[] = []
+  const dispose = registerCorePluginCapabilities(broker, store, {
+    onDocumentCreated: doc => { events.push(doc.title) },
+    onDocumentUpdated: async doc => {
+      events.push(doc.summary)
+      throw new Error('notification failed after commit')
+    }
+  })
+  t.after(async () => {
+    dispose()
+    await kernel.destroy()
+    store.destroy()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const documentId = store.createDocument(null)
+  const constraints = { documentIds: [documentId] }
+  broker.registerGrantSet(grantSet('grant', 'rev', [
+    { capability: 'documents.read', version: 1, constraints },
+    { capability: 'documents.update', version: 1, constraints },
+    { capability: 'documents.create', version: 1 }
+  ]))
+  const owner = await activate(kernel, 'rev', 'run', 'grant')
+  const invoke = (id: string, input: PluginJsonValue) => broker.invoke(owner, call(id, input))
+  const snapshot = () => JSON.parse(JSON.stringify(store.getDocumentDetail(documentId)))
+  await rejectsWithCode(invoke('documents.read', { documentId: 'other' }), 'scope-denied')
+  assert.deepEqual(await invoke('documents.read', { documentId }), snapshot())
+  assert.deepEqual(await invoke('documents.update', { documentId, summary: '更新' }), snapshot())
+  assert.equal(snapshot().summary, '更新')
+  const created = await invoke('documents.create', { title: '日程' })
+  const saved = store.getDocumentCatalog().find(doc => doc.title === '日程')!
+  assert.deepEqual(created, JSON.parse(JSON.stringify(store.getDocumentDetail(saved.id))))
+
+  // Simulate a stored detail that exceeds the runtime result budget after a small write.
+  const read = store.getDocumentDetail.bind(store)
+  t.mock.method(store, 'getDocumentDetail', (id: string) => {
+    const doc = read(id)
+    if (doc?.summary === 'oversize') doc.summary = 'x'.repeat(1024 * 1024)
+    return doc
+  })
+  await rejectsWithCode(invoke('documents.update', { documentId, summary: 'oversize' }), 'execution-failed')
+  await rejectsWithCode(invoke('documents.create', { title: '回滚', summary: 'oversize' }), 'execution-failed')
+  assert.equal(read(documentId)?.summary, '更新')
+  assert.ok(!store.getDocumentCatalog().some(doc => doc.title === '回滚'))
+  assert.equal(store.documentRecovery.listTrash().length, 0)
+  assert.deepEqual(events, ['更新', '日程'])
 })
 
 function call(capability: string, input: PluginJsonValue): PluginCapabilityCall {

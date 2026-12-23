@@ -5,7 +5,7 @@ import {
   PluginCapabilityBroker,
   type PluginCapabilityContext
 } from './capability-broker'
-import { clonePluginRuntimeJson } from './runtime-json'
+import { clonePluginRuntimeJson, parsePluginRuntimeJson } from './runtime-json'
 
 const DATA_SCOPES = ['workspace', 'session'] as const
 const MAX_QUERY_LIMIT = 100
@@ -68,7 +68,7 @@ export function registerCorePluginCapabilities(
         if (!detail) {
           throw new Error('Document not found.')
         }
-        return json(detail, 'documents.read result')
+        return documentResult(detail, 'documents.read')
       }
     }),
     broker.register({
@@ -76,27 +76,18 @@ export function registerCorePluginCapabilities(
       version: 1,
       scopes: DATA_SCOPES,
       parseInput: parseCreateDocumentInput,
-      execute: async (context, input) => {
-        const documentId = store.createDocument(input.parentId)
-        try {
+      execute: (context, input) => commitDocument(
+        store, context.owner, 'documents.create', hooks.onDocumentCreated, () => {
+          const documentId = store.createDocument(input.parentId)
           const initial = requireDocument(store, documentId)
           store.updateDocument(documentId, {
             title: input.title,
             summary: input.summary,
             blocks: input.blocks ?? initial.blocks
           })
-          const created = requireDocument(store, documentId)
-          await hooks.onDocumentCreated?.(created, context.owner)
-          return json(created, 'documents.create result')
-        } catch (error) {
-          try {
-            store.deleteDocument(documentId)
-          } catch {
-            // Preserve the primary create/update error.
-          }
-          throw error
+          return requireDocument(store, documentId)
         }
-      }
+      )
     }),
     broker.register({
       id: 'documents.update',
@@ -104,17 +95,17 @@ export function registerCorePluginCapabilities(
       scopes: DATA_SCOPES,
       parseInput: parseUpdateDocumentInput,
       authorize: authorizeDocumentConstraint,
-      execute: async (context, input) => {
-        const current = requireDocument(store, input.documentId)
-        store.updateDocument(input.documentId, {
-          title: input.title ?? current.title,
-          summary: input.summary ?? current.summary,
-          blocks: input.blocks ?? current.blocks
-        })
-        const updated = requireDocument(store, input.documentId)
-        await hooks.onDocumentUpdated?.(updated, context.owner)
-        return json(updated, 'documents.update result')
-      }
+      execute: (context, input) => commitDocument(
+        store, context.owner, 'documents.update', hooks.onDocumentUpdated, () => {
+          const current = requireDocument(store, input.documentId)
+          store.updateDocument(input.documentId, {
+            title: input.title ?? current.title,
+            summary: input.summary ?? current.summary,
+            blocks: input.blocks ?? current.blocks
+          })
+          return requireDocument(store, input.documentId)
+        }
+      )
     }),
     broker.register({
       id: 'ai.automation.summarize-document',
@@ -376,6 +367,31 @@ function authorizeDocumentConstraint(
   if (!Array.isArray(ids) || !ids.includes(input.documentId)) {
     throw new Error('Document is outside this grant constraint.')
   }
+}
+
+function documentResult(detail: DocumentDetail, capability: string): PluginJsonValue {
+  // Only trusted store DTOs may omit undefined optional fields. Keep runtime validation strict.
+  return parsePluginRuntimeJson(JSON.stringify(detail), `${capability} result`)
+}
+
+function commitDocument(
+  store: KnowbookStore,
+  owner: PluginActiveOwner,
+  capability: string,
+  notify: CorePluginCapabilityHooks['onDocumentCreated'],
+  write: () => DocumentDetail
+): PluginJsonValue {
+  const { detail, result } = store.runInTransaction(() => {
+    const detail = write()
+    return { detail, result: documentResult(detail, capability) }
+  })
+  // Event listeners must not turn an already committed write into a timeout or failure.
+  if (notify) {
+    void Promise.resolve().then(() => notify(detail, owner)).catch(error => {
+      console.warn(`${capability} notification failed after commit.`, error)
+    })
+  }
+  return result
 }
 
 function requireDocument(store: KnowbookStore, documentId: string): DocumentDetail {
