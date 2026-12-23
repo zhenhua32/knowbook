@@ -263,6 +263,36 @@ test.describe('AI Settings @electron', () => {
     } finally { await server.close() }
   })
 
+  test('questions, selection previews and summaries send the same task state and nesting', async () => {
+    const server = await startMockAiServer('待办详情')
+    try {
+      await withElectronApp(async ({ page }) => {
+        const documentId = await page.evaluate(async baseUrl => {
+          const { id } = await window.knowbook.createDocument(null)
+          const blocks = [
+            { id: 'exhibition', type: 'todo', checked: true, depth: 0, content: '核对展台清单并逐一确认所有物料已经备齐，交由现场负责人统一验收' },
+            { id: 'transport', type: 'numbered-todo', checked: false, depth: 1, parentBlockId: 'exhibition', content: '预约搬运车辆并确认当天的出发时间' }
+          ]
+          await window.knowbook.updateAiConfig({ enabled: true, apiKey: 'test-api-key', baseUrl, model: 'test',
+            relatedNotesEnabled: false, autoSummaryOnSave: true })
+          await window.knowbook.updateDocument(id, { title: '春季展会', summary: '', blocks })
+          await window.knowbook.askAiAboutDocument({ documentId: id, prompt: '什么还没完成？' })
+          await window.knowbook.previewDocumentBlockAiEdit({ documentId: id, selectedBlocks: blocks, mode: 'summarize',
+            documentTitle: '春季展会', documentPath: '春季展会', documentSummary: '' })
+          return id
+        }, server.baseUrl)
+        await expect.poll(() => page.evaluate(async id => (await window.knowbook.getDocumentDetail(id))?.summary, documentId))
+          .toBe('待办详情')
+        expect(server.requests).toHaveLength(3)
+        for (const request of server.requests) {
+          const content = JSON.parse(request.body).messages.at(-1).content
+          expect(content).toContain('- [todo] [x] 核对展台清单')
+          expect(content).toContain('\n  - [numbered-todo] [ ] 预约搬运车辆')
+        }
+      })
+    } finally { await server.close() }
+  })
+
   test('runs document summary automation against a configured AI endpoint', async () => {
     test.skip(!hasBuiltElectronApp(), 'Built Electron app not found. Run npm run build before E2E tests.')
 

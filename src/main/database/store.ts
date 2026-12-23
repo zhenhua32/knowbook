@@ -5,6 +5,7 @@ import { attachInstalledRestoreRuntime } from './restore-knowledge-runtime-autho
 import { createBackupRevisionReader } from './canonical-backup-revision'
 import { nextSiblingTitle } from './document-sibling-title'
 import { prepareDocumentSuggestions } from './document-suggestions'
+import { createAiBlockReader } from './ai-document-context'
 import { readConfirmedSyncedBackupV3PublicationClaimOwned, readConfirmedSyncedBackupV3PublicationOwned } from './synced-backup-v3-publication-read'
 import { isTaskBlockType, isOrderedListBlockType, canBlockHaveParent, canBlockNestUnder, isListBlockType } from '@shared/blockTypes'
 import { assertColumnStructure } from '@shared/columns'
@@ -317,9 +318,12 @@ interface SemanticSearchDocumentRow {
 }
 
 interface SemanticSearchBlockRow {
+  id: string
   document_id: string
   type: string
   content: string
+  depth: number
+  checked: number
   sort_order: number
 }
 
@@ -2256,16 +2260,30 @@ export class KnowbookStore {
     `).run(input.documentId, input.columnId, serializedValue, now)
   }
 
+  getAiBlocks(detail: Pick<DocumentDetail, 'id' | 'blocks'>) {
+    const readBlock = createAiBlockReader(this.db, detail.blocks)
+    return detail.blocks.map(block => readBlock(detail.id, block))
+  }
+
   buildAiPrompt(
     input: AskAiInput,
     relatedNotes: Array<{ title: string; path: string; summary: string; content: string }> = []
   ): string {
+    return this.prepareAiQuestion(input, relatedNotes).prompt
+  }
+
+  prepareAiQuestion(
+    input: AskAiInput,
+    relatedNotes: Array<{ title: string; path: string; summary: string; content: string }> = []
+  ) {
     const detail = this.getDocumentDetail(input.documentId)
     if (!detail) {
       throw new Error('Document not found')
     }
 
-    const content = detail.blocks.map((block) => `- [${block.type}] ${block.content}`).join('\n')
+    const blocks = this.getAiBlocks(detail)
+    const content = blocks.map(block => block.line).join('\n')
+    const omittedBlocks = blocks.flatMap((block, index) => block.omitted ? [index + 1] : [])
     const relatedContext = relatedNotes.length > 0
       ? [
           'Related workspace context:',
@@ -2278,7 +2296,7 @@ export class KnowbookStore {
         ]
       : ['Related workspace context: none']
 
-    return [
+    const prompt = [
       `Document title: ${detail.title}`,
       `Document path: ${detail.path}`,
       `Summary: ${detail.summary}`,
@@ -2290,6 +2308,7 @@ export class KnowbookStore {
       `User request: ${input.prompt}`,
       'Answer in concise Chinese with actionable suggestions. Use related workspace context when it is relevant, and mention note paths when you rely on them.'
     ].join('\n')
+    return { prompt, omittedBlocks }
   }
 
   buildDocumentBlockAiEditPrompt(
@@ -2311,9 +2330,12 @@ export class KnowbookStore {
       throw new Error('Selected blocks not found')
     }
 
-    const selectedContent = selectedBlocks
-      .map((block, index) => [`Block ${index + 1}:`, `[${block.type}]`, block.content].join(' '))
-      .join('\n')
+    const readBlock = createAiBlockReader(this.db, selectedBlocks)
+    const selectedContent = selectedBlocks.map((block) => {
+      const text = readBlock(input.documentId, block)
+      if (text.omitted) throw new Error('同步块无法完整读取，选区未发送。')
+      return text.line
+    }).join('\n')
 
     const modeSpecificRules = input.mode === 'table'
       ? [
@@ -2438,7 +2460,7 @@ export class KnowbookStore {
     const documentIds = documents.map((document) => document.id)
     const placeholders = documentIds.map(() => '?').join(', ')
     const blockRows = this.db.prepare(`
-      SELECT document_id, type, content, sort_order
+      SELECT id, document_id, type, content, checked, depth, sort_order
       FROM blocks
       WHERE document_id IN (${placeholders})
       ORDER BY document_id ASC, sort_order ASC
@@ -2454,10 +2476,11 @@ export class KnowbookStore {
       blocksByDocumentId.set(block.document_id, [block])
     })
 
+    const readBlock = createAiBlockReader(this.db, blockRows)
     return documents.map((document) => {
-      const blocks = blocksByDocumentId.get(document.id) ?? []
+      const blocks = (blocksByDocumentId.get(document.id) ?? []).map(block => readBlock(document.id, block))
       const blockContent = blocks
-        .map((block) => `- [${block.type}] ${block.content}`)
+        .map((block) => block.line)
         .join('\n')
       const content = [
         `Title: ${document.title}`,

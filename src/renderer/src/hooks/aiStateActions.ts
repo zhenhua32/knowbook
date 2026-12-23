@@ -147,6 +147,12 @@ async function completeAskAi(context: AiStateActionContext, prepared: Extract<Ai
       if (isCurrentRequest()) {
         setAiAnswer(result.answer)
         setAiAnsweredPrompt(requestedPrompt)
+        if (result.omittedBlocks?.length) {
+          const positions = result.omittedBlocks.join(', ')
+          context.onMessage(ui.language === 'zh-CN'
+            ? `当前文档第 ${positions} 块有无法读取的内容，这部分未参与回答。`
+            : `Unreadable content in document blocks ${positions} was omitted from the question.`, 'info')
+        }
       }
     } catch (error) {
       if (isCurrentRequest()) {

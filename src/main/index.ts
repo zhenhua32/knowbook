@@ -2774,7 +2774,7 @@ async function askAiAboutDocument(input: AskAiInput, signal: AbortSignal): Promi
    }
 
   signal.throwIfAborted()
-  const prompt = store.buildAiPrompt(input, relatedNotes)
+  const { prompt, omittedBlocks } = store.prepareAiQuestion(input, relatedNotes)
   const answer = await requestAiChatCompletion({
     apiKey,
     baseUrl: aiConfig.baseUrl,
@@ -2789,6 +2789,7 @@ async function askAiAboutDocument(input: AskAiInput, signal: AbortSignal): Promi
 
   return {
     answer,
+    ...(omittedBlocks.length ? { omittedBlocks } : {}),
     references: relatedNotes.map(({ content, contentHash, ...note }) => note)
   }
 }
@@ -2856,19 +2857,20 @@ async function runDocumentAiAutomations(documentId: string): Promise<RunDocument
     summaryGenerated: false
   }
 
+  const blocks = store.getAiBlocks(detail)
   const shouldGenerateSummary = aiConfig.autoSummaryOnSave && shouldGenerateDocumentSummary(
     detail.summary,
-    detail.blocks.map((block) => block.content),
+    blocks.map(block => block.content),
     DEFAULT_DOCUMENT_SUMMARY
   )
   if (shouldGenerateSummary) {
-    const request = getOrStartDocumentSummary(detail, aiConfig, apiKey)
+    const request = getOrStartDocumentSummary(detail, blocks.map(block => block.line), aiConfig, apiKey)
     const generatedSummary = await request.promise
     if (request.controller.signal.aborted) return { summaryGenerated: false, cancelled: true }
     if (generatedSummary && generatedSummary !== detail.summary.trim()) {
       const latestAiConfig = store.getAiConfigPublic()
       const updatedDetail = latestAiConfig.enabled && latestAiConfig.autoSummaryOnSave
-        ? commitGeneratedSummaryIfCurrent(detail, generatedSummary)
+        ? commitGeneratedSummaryIfCurrent(detail, request.sourceVersion, generatedSummary)
         : null
       if (updatedDetail) {
         detail = updatedDetail
@@ -2898,11 +2900,12 @@ async function searchSemanticNotes(input: SearchSemanticNotesInput): Promise<Sem
 
 async function generateDocumentSummary(
   detail: DocumentDetail,
+  renderedBlocks: string[],
   aiConfig: HomeData['aiConfig'],
   apiKey: string,
   signal?: AbortSignal
 ): Promise<string | null> {
-  const content = buildDocumentSummarySource(detail.blocks.map((block) => block.content))
+  const content = buildDocumentSummarySource([renderedBlocks.join('\n')])
 
   if (content.length < 40) {
     return null
@@ -2941,10 +2944,11 @@ function notifyActiveAiSummaries(): void {
 
 function getOrStartDocumentSummary(
   detail: DocumentDetail,
+  renderedBlocks: string[],
   aiConfig: HomeData['aiConfig'],
   apiKey: string
 ) {
-  const sourceVersion = getDocumentSummarySourceVersion(detail)
+  const sourceVersion = getDocumentSummarySourceVersion(detail, renderedBlocks)
   const existing = summaryGenerationRequests.get(detail.id)
   if (existing
     && existing.sourceVersion === sourceVersion
@@ -2956,7 +2960,7 @@ function getOrStartDocumentSummary(
 
   existing?.controller.abort()
   const controller = new AbortController()
-  const promise = generateDocumentSummary(detail, aiConfig, apiKey, controller.signal)
+  const promise = generateDocumentSummary(detail, renderedBlocks, aiConfig, apiKey, controller.signal)
     .catch((error) => {
       if (controller.signal.aborted) {
         return null
@@ -3003,12 +3007,12 @@ function cancelAllDocumentSummaryGeneration(): void {
 
 function commitGeneratedSummaryIfCurrent(
   sourceDetail: DocumentDetail,
+  sourceVersion: string,
   generatedSummary: string
 ): DocumentDetail | null {
-  const sourceVersion = getDocumentSummarySourceVersion(sourceDetail)
   return store.runInTransaction(() => {
     const latestDetail = store.getDocumentDetail(sourceDetail.id)
-    if (!latestDetail || getDocumentSummarySourceVersion(latestDetail) !== sourceVersion) {
+    if (!latestDetail || getDocumentSummarySourceVersion(latestDetail, store.getAiBlocks(latestDetail).map(block => block.line)) !== sourceVersion) {
       return null
     }
 

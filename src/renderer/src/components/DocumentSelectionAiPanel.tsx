@@ -7,6 +7,7 @@ type DocumentSelectionAiPanelProps = {
   canGeneratePreview: boolean
   customInstruction: string
   hasApiKey: boolean
+  hasSyncedBlock?: boolean
   isPreviewStale: boolean
   mode: DocumentBlockAiEditMode
   onApplyPreview: () => void
@@ -32,6 +33,7 @@ export function DocumentSelectionAiPanel({
   canGeneratePreview,
   customInstruction,
   hasApiKey,
+  hasSyncedBlock,
   isPreviewStale,
   mode,
   onApplyPreview,
@@ -59,6 +61,10 @@ export function DocumentSelectionAiPanel({
     ? ui.aiSelectionDisabledHint
     : !hasApiKey
       ? ui.aiSelectionMissingApiKeyHint
+      : hasSyncedBlock
+        ? ui.language === 'zh-CN'
+          ? '选区含同步块。可以预览并复制结果，不能直接替换同步内容。'
+          : 'This selection contains synced blocks. You can preview and copy the result, but cannot replace shared content directly.'
       : isPreviewStale
         ? ui.aiSelectionPreviewStale
         : ui.aiSelectionHint(selectedBlockActionCount)

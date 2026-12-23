@@ -622,6 +622,12 @@ export class PluginPlatformV2Service {
   getWorkspaceDocument(documentId: string): PluginJsonValue {
     const detail = this.store.getDocumentDetail(documentId)
     if (!detail) throw new Error('Document not found.')
+    if (detail.blocks.some(block => block.type === 'synced-block' || block.type === 'database-view')) {
+      const readable = this.store.getAiBlocks(detail)
+      detail.blocks = detail.blocks.map((block, index) => block.type === 'synced-block' || block.type === 'database-view'
+        ? { ...block, content: readable[index].line }
+        : block)
+    }
     // Store DTOs can have undefined optional fields (language, highlight,
     // backlink snippets). Omit those only at this trusted JSON boundary.
     return parsePluginRuntimeJson(JSON.stringify(detail), 'Assistant document detail')

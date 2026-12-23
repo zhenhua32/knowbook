@@ -52,7 +52,7 @@ export function shouldGenerateDocumentSummary(
   return contentLength >= 40
 }
 
-export function getDocumentSummarySourceVersion(detail: DocumentDetail): string {
+export function getDocumentSummarySourceVersion(detail: DocumentDetail, renderedBlocks?: string[]): string {
   return JSON.stringify([
     detail.title,
     detail.path,
@@ -64,7 +64,8 @@ export function getDocumentSummarySourceVersion(detail: DocumentDetail): string 
       block.checked,
       block.depth,
       block.parentBlockId
-    ])
+    ]),
+    renderedBlocks
   ])
 }
 

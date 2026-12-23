@@ -117,7 +117,8 @@ export function useDocumentSelectionAiState({
   const previewBlocks = useMemo(() => previewText ? parsePastedMarkdown(previewText) : [], [previewText])
   const singleReplacement = selectedBlocks.length === 1 && previewBlocks.length === 1
   const canGeneratePreview = Boolean(previewInput && aiEnabled && hasApiKey && !previewBusy && (mode !== 'custom' || customInstruction.trim()))
-  const canApplyPreview = Boolean(previewInput && previewBlocks.length && operationRange && !previewBusy && !isPreviewStale)
+  const hasSyncedBlock = selectedBlocks.some(block => block.type === 'synced-block')
+  const canApplyPreview = Boolean(previewInput && previewBlocks.length && operationRange && !previewBusy && !isPreviewStale && !hasSyncedBlock)
 
   useLayoutEffect(() => {
     clearPreview()
@@ -212,7 +213,8 @@ export function useDocumentSelectionAiState({
     openSelectionAiEditor,
     previewBusy,
     previewError,
-    replacesBlockIds: previewBlocks.length > 0 && !singleReplacement,
+    hasSyncedBlock,
+    replacesBlockIds: previewBlocks.length > 0 && !singleReplacement && !hasSyncedBlock,
     previewText,
     selectedBlockActionCount: selectedBlocks.length,
     selectedBlockCount,

@@ -915,6 +915,8 @@ export interface AskAiInput {
 export interface AskAiResult {
   answer: string
   references: SemanticSearchResult[]
+  /** One-based positions in the current document with unavailable content. */
+  omittedBlocks?: number[]
 }
 
 export type DocumentBlockAiEditMode = 'summarize' | 'rewrite' | 'table' | 'custom'

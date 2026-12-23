@@ -372,6 +372,7 @@ export function DocumentsPage({
           previewError={selectionAi.previewError}
           previewText={selectionAi.previewText}
           replacesBlockIds={selectionAi.replacesBlockIds}
+          hasSyncedBlock={selectionAi.hasSyncedBlock}
           selectedBlockActionCount={selectionAi.selectedBlockActionCount}
           selectedBlockCount={selectionAi.selectedBlockCount}
           ui={ui}
