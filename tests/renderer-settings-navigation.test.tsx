@@ -26,7 +26,7 @@ function settingsProps(isZh: boolean): SettingsProps {
     aiEnabledDraft: false, onAiEnabledChange: noop,
     aiAutoSummaryOnSaveDraft: false, onAiAutoSummaryOnSaveChange: noop,
     aiRelatedNotesEnabledDraft: false, onAiRelatedNotesEnabledChange: noop,
-    aiBaseUrlDraft: '', onAiBaseUrlChange: noop, aiModelDraft: '', onAiModelChange: noop,
+    aiBaseUrlDraft: 'https://ai.example.invalid/v1', onAiBaseUrlChange: noop, aiModelDraft: 'test-model', onAiModelChange: noop,
     aiTimeoutSecondsDraft: '300', onAiTimeoutSecondsChange: noop,
     aiApiKeyDraft: '', onAiApiKeyChange: noop, onClearAiApiKey: noop, aiSaving: false, aiClearingApiKey: false,
     aiSaveError: '', aiSettingsDirty: false, onResetAiSettingsDraft: noop,
@@ -92,6 +92,22 @@ test('AI settings SSR exposes localized clean or unsaved status and keeps no-op 
       assert.equal(discard.disabled, false, 'A clean form keeps the existing discard focus stop')
       assert.equal(discard.getAttribute('aria-disabled'), String(!dirty))
       assert.equal(discard.type, 'button')
+    } finally { dom.window.close() }
+  }
+})
+
+test('an invalid AI draft keeps Save in the tab order but only permits discarding', () => {
+  for (const isZh of [true, false]) {
+    const props = settingsProps(isZh)
+    const dom = new JSDOM(renderToStaticMarkup(<DashboardSettingsSection {...props}
+      aiSettingsDirty aiBaseUrlDraft="" aiModelDraft=" " />))
+    try {
+      const panel = dom.window.document.querySelector('.settings-ai-panel')!
+      const save = panel.querySelector<HTMLButtonElement>('.settings-save-button')!
+      assert.equal(save.disabled, false)
+      assert.equal(save.getAttribute('aria-disabled'), 'true')
+      assert.equal(panel.querySelector('.settings-discard-button')?.getAttribute('aria-disabled'), 'false')
+      assert.equal(panel.querySelectorAll('input[aria-invalid="true"]').length, 2)
     } finally { dom.window.close() }
   }
 })
