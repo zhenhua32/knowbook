@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import {
   assistantStepId,
   assistantToolCallId,
@@ -517,6 +518,9 @@ export class AssistantAgentService {
   ): Promise<SendAssistantMessageResult> {
     let stepId: AssistantStepId | null = null
     let flushPendingChunk: (() => void) | null = null
+    // An identical model retry in this run must confirm the original write.
+    // A new user request starts a fresh run and can intentionally make a copy.
+    const createdDocuments: Array<{ args: PluginJsonValue; value: PluginJsonValue }> = []
     try {
       const visibleTools = this.modelAdapter.capabilities.nativeToolCalling
         ? this.toolRegistry.listModelTools()
@@ -639,9 +643,15 @@ export class AssistantAgentService {
               ...(completion.reasoningContent ? { reasoningContent: completion.reasoningContent } : {})
             }
           })
+          const previousCreate = modelCall.name === 'documents.create' && !argumentError
+            ? createdDocuments.find(entry => isDeepStrictEqual(entry.args, args)) : undefined
           const result = argumentError
             ? invalidToolArgumentResult(modelCall.name, argumentError)
-            : await this.executeTool(sessionId, turnId, toolCallId, modelCall.name, args, signal)
+            : previousCreate ? { status: 'succeeded' as const, value: previousCreate.value }
+              : await this.executeTool(sessionId, turnId, toolCallId, modelCall.name, args, signal)
+          if (modelCall.name === 'documents.create' && !previousCreate && result.status === 'succeeded') {
+            createdDocuments.push({ args, value: result.value })
+          }
           this.notify(sessionId)
           this.append(sessionId, {
             type: 'tool.result',

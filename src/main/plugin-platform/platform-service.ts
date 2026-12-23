@@ -21,7 +21,7 @@ import {
 import { PluginPlatformKernel } from './kernel'
 import { QuickJsPluginRevisionValidator } from './quickjs-validator'
 import { PluginRevisionStore } from './revision-store'
-import { clonePluginRuntimeJson } from './runtime-json'
+import { clonePluginRuntimeJson, parsePluginRuntimeJson } from './runtime-json'
 import { ACTIVITY_PULSE_V2_PACKAGE } from './builtin-activity-pulse'
 import { restoreWorkspacePluginInstallations } from './installation-restorer'
 import { runPluginRevisionMaintenance } from './revision-maintenance'
@@ -30,7 +30,7 @@ import type {
   TrustedMarketplacePublisher
 } from './marketplace-package'
 import { installMarketplacePluginPackage } from './marketplace-installer'
-import type { DocumentBlockDraft, PluginV2Details } from '@shared/contracts'
+import type { DocumentBlockDraft, DocumentDetail, PluginV2Details } from '@shared/contracts'
 import {
   getDeclaredPluginUiActions,
   materializePluginIframePreparation,
@@ -622,7 +622,9 @@ export class PluginPlatformV2Service {
   getWorkspaceDocument(documentId: string): PluginJsonValue {
     const detail = this.store.getDocumentDetail(documentId)
     if (!detail) throw new Error('Document not found.')
-    return clonePluginRuntimeJson(detail, 'Assistant document detail')
+    // Store DTOs can have undefined optional fields (language, highlight,
+    // backlink snippets). Omit those only at this trusted JSON boundary.
+    return parsePluginRuntimeJson(JSON.stringify(detail), 'Assistant document detail')
   }
 
   async createWorkspaceDocument(input: {
@@ -631,18 +633,20 @@ export class PluginPlatformV2Service {
     summary: string
     blocks?: DocumentBlockDraft[]
   }): Promise<PluginJsonValue> {
-    const id = this.store.createDocument(input.parentId)
-    const initial = this.store.getDocumentDetail(id)
-    if (!initial) throw new Error('Created document is unavailable.')
-    this.store.updateDocument(id, {
-      title: input.title,
-      summary: input.summary,
-      blocks: input.blocks ?? initial.blocks
+    const detail = this.store.runInTransaction(() => {
+      const id = this.store.createDocument(input.parentId)
+      const initial = this.store.getDocumentDetail(id)
+      if (!initial) throw new Error('Created document is unavailable.')
+      this.store.updateDocument(id, {
+        title: input.title,
+        summary: input.summary,
+        blocks: input.blocks ?? initial.blocks
+      })
+      const created = this.store.getDocumentDetail(id)
+      if (!created) throw new Error('Created document is unavailable.')
+      return created
     })
-    const detail = this.store.getDocumentDetail(id)
-    if (!detail) throw new Error('Created document is unavailable.')
-    await this.options.onDocumentCreated?.(detail, assistantToolOwner(this.options.workspaceId))
-    return clonePluginRuntimeJson(detail, 'Assistant created document')
+    return this.confirmDocumentWrite(detail, this.options.onDocumentCreated)
   }
 
   async updateWorkspaceDocument(input: {
@@ -651,17 +655,32 @@ export class PluginPlatformV2Service {
     summary?: string
     blocks?: DocumentBlockDraft[]
   }): Promise<PluginJsonValue> {
-    const current = this.store.getDocumentDetail(input.documentId)
-    if (!current) throw new Error('Document not found.')
-    this.store.updateDocument(input.documentId, {
-      title: input.title ?? current.title,
-      summary: input.summary ?? current.summary,
-      blocks: input.blocks ?? current.blocks
+    const detail = this.store.runInTransaction(() => {
+      const current = this.store.getDocumentDetail(input.documentId)
+      if (!current) throw new Error('Document not found.')
+      this.store.updateDocument(input.documentId, {
+        title: input.title ?? current.title,
+        summary: input.summary ?? current.summary,
+        blocks: input.blocks ?? current.blocks
+      })
+      const updated = this.store.getDocumentDetail(input.documentId)
+      if (!updated) throw new Error('Updated document is unavailable.')
+      return updated
     })
-    const detail = this.store.getDocumentDetail(input.documentId)
-    if (!detail) throw new Error('Updated document is unavailable.')
-    await this.options.onDocumentUpdated?.(detail, assistantToolOwner(this.options.workspaceId))
-    return clonePluginRuntimeJson(detail, 'Assistant updated document')
+    return this.confirmDocumentWrite(detail, this.options.onDocumentUpdated)
+  }
+
+  private async confirmDocumentWrite(detail: DocumentDetail, notify: CorePluginCapabilityHooks['onDocumentCreated']): Promise<PluginJsonValue> {
+    // A write receipt does not need to echo a potentially multi-megabyte note.
+    // The model can fetch its contents separately with documents.get.
+    const { id, title, path, updatedAt } = detail
+    const receipt = { id, title, path, updatedAt }
+    try {
+      await notify?.(detail, assistantToolOwner(this.options.workspaceId))
+      return receipt
+    } catch {
+      return { ...receipt, notificationFailed: true }
+    }
   }
 
   async destroy(): Promise<void> {
