@@ -72,7 +72,9 @@ export function normalizeGeneratedDocumentSummary(summary: string): string | nul
   const normalizedSummary = summary
     .replace(/[\r\n]+/g, ' ')
     .replace(/[“”"'`]/g, '')
-    .replace(/^[-*\d.\s]+/, '')
+    // A list marker needs a separator. Leading years, decimals, versions
+    // and negative amounts are part of the summary.
+    .replace(/^\s*(?:[-*+•]|\d{1,3}[.)、])\s+/, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 120)

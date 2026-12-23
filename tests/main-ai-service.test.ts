@@ -266,6 +266,16 @@ test('cancelling a question during body read leaves a parallel preview running a
   await assert.rejects(obsolete, { name: 'AbortError' })
 })
 
+test('summary cleanup preserves numeric facts and strips only explicit list prefixes', () => {
+  for (const value of ['2026年春季展会计划于三月举行。', '3.5%的客户要求退款。', '37,000 元已到账。',
+    '1.2.3 发布了。', '2026. 本年度回顾。', '2026-03-10 开幕。', '-15°C 是预计低温。', '.5 kg', '1、2、3 都可以。']) {
+    assert.equal(normalizeGeneratedDocumentSummary(value), value)
+  }
+  assert.equal(normalizeGeneratedDocumentSummary('  - 2026年春季展会。'), '2026年春季展会。')
+  assert.equal(normalizeGeneratedDocumentSummary('1. 3.5% returned.'), '3.5% returned.')
+  assert.equal(normalizeGeneratedDocumentSummary('2) 37,000 元'), '37,000 元')
+})
+
 test('summary helpers enforce eligibility, stable source versions, and output cleanup', () => {
   const placeholder = 'New knowledge node ready for editing.'
   assert.equal(shouldGenerateDocumentSummary('', ['x'.repeat(39)], placeholder), false)
