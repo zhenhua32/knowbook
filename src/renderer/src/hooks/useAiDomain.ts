@@ -8,6 +8,7 @@ import { useAiState } from './useAiState'
 type AISectionProps = ComponentProps<typeof AISection>
 
 type UseAiDomainParams = {
+  editor: import('./aiStateActions').AiEditor
   aiConfig: HomeData['aiConfig']
   isZh: boolean
   onDraftSummaryChange: Dispatch<SetStateAction<string>>
@@ -26,6 +27,7 @@ type UseAiDomainParams = {
 }
 
 export function useAiDomain({
+  editor,
   aiConfig,
   isZh,
   onDraftSummaryChange,
@@ -46,6 +48,7 @@ export function useAiDomain({
     onHomeDataChange((current) => ({ ...current, aiConfig: config }))
   }, [onHomeDataChange])
   const aiState = useAiState({
+    editor,
     aiConfig,
     selectedDocumentId,
     ui,

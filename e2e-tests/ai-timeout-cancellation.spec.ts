@@ -1,7 +1,7 @@
 import { createServer, type ServerResponse } from 'node:http'
 import { expect, test, type Page } from '@playwright/test'
 import { listenOnFetchSafePort } from '../tests/helpers/http-server'
-import { hasBuiltElectronApp, uiText, withElectronApp } from './helpers/electron'
+import { ensureDocumentMetadataEditor, hasBuiltElectronApp, uiText, withElectronApp } from './helpers/electron'
 
 type Provider = {
   baseUrl: string
@@ -125,6 +125,46 @@ test('document AI uses the saved timeout and cancellation keeps the next draft a
     await button(page, 'Ask AI', '询问 AI').click()
     await expect(page.locator('.ai-answer-content')).toHaveText('New answer')
     await expect(page.locator('.ai-answer-question p')).toHaveText('Preserve this question')
+  })
+})
+
+for (const trigger of ['manual', 'automatic']) test(`typed summary wins before autosave and survives reload (${trigger}) @electron`, async () => {
+  await withSlowAi(async (page, provider) => {
+    const id = await page.evaluate(async () => {
+      const { id } = await window.knowbook.createDocument(null)
+      await window.knowbook.updateDocument(id, { title: 'Pending summary', summary: '', blocks: [
+        { type: 'paragraph', content: 'This document has enough source text for an automatic summary to be generated.', checked: false, depth: 0 }
+      ] })
+      return id
+    })
+    await page.reload()
+    const open = async () => {
+      await page.getByTitle(uiText('Documents', '文档')).first().click()
+      await page.locator('.tree-button', { hasText: 'Pending summary' }).first().click()
+      await ensureDocumentMetadataEditor(page)
+    }
+    await open()
+    await saveTimeout(page, 60, provider)
+    if (trigger === 'manual') {
+      await openAi(page)
+      await button(page, 'Fill empty summary', '补全空白摘要').click()
+    } else {
+      await open()
+      const editor = page.locator('textarea.block-inline-textarea').first()
+      await editor.fill('An edited document whose new body triggers automatic summary generation on save.')
+      await editor.press('Control+s')
+    }
+    const response = await provider.pending()
+    if (trigger === 'manual') await open()
+    const input = page.locator('.document-summary-card .editor-textarea')
+    const mine = '保留我刚刚写的个人摘要。'
+    await input.fill(mine)
+    response.end(JSON.stringify({ choices: [{ message: { content: 'AI suggestion' } }] }))
+    await expect.poll(() => page.evaluate(async id => (await window.knowbook.getDocumentDetail(id))?.summary, id)).toBe(mine)
+    await expect(input).toHaveValue(mine)
+    await page.reload()
+    await open()
+    await expect(input).toHaveValue(mine)
   })
 })
 

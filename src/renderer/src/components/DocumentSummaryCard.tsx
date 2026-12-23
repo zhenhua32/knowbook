@@ -1,7 +1,8 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { isImeKeyboardEvent } from '../utils/imeKeyboard'
 
 type DocumentSummaryCardProps = {
+  documentId?: string
   path: string
   title: string
   summary: string
@@ -34,6 +35,14 @@ export function DocumentSummaryCard(props: DocumentSummaryCardProps) {
   const titleId = useId()
   const toggleRef = useRef<HTMLButtonElement>(null)
   const composingRef = useRef(false)
+  const request = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    request.current = undefined
+    if (!isEditing || !props.documentId) return
+    return window.knowbook?.onActiveAiSummaries?.(active => {
+      request.current = active.find(item => item.documentId === props.documentId)?.requestId
+    })
+  }, [isEditing, props.documentId])
 
   return (
     <div className={`document-summary-card document-heading${compactTitleLabel ? ' document-heading-compact' : ''}${isEditing ? ' document-summary-card-editing' : ''}`}
@@ -79,7 +88,12 @@ export function DocumentSummaryCard(props: DocumentSummaryCardProps) {
             <textarea
               autoFocus
               className="editor-textarea"
-              onChange={(event) => onSummaryChange(event.target.value)}
+              onChange={(event) => {
+                const id = request.current
+                request.current = undefined
+                onSummaryChange(event.target.value)
+                if (id) void window.knowbook.cancelAiRequest(id).catch(() => undefined)
+              }}
               rows={3}
               value={summary}
             />

@@ -21,6 +21,7 @@ export function useAppFeatureDomains({
   const activePageRef = useRef(shell.activePage)
   activePageRef.current = shell.activePage
   const ai = useAiDomain({
+    editor: documents.aiEditor,
     aiConfig: shell.homeData.aiConfig,
     documentOptions: shell.homeData.documentCatalog,
     contextDocumentId: documents.selectedDocumentId,

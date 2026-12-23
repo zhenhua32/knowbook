@@ -7,7 +7,9 @@ import { getErrorMessage } from '../utils/errorMessage'
 type SettingsDraft = Omit<AiConfig, 'hasApiKey'> & { apiKey: string }
 type Ref<T> = { current: T }
 type Set<T> = (value: T) => void
+export type AiEditor = { detail: Ref<DocumentDetail | null>; summary: Ref<string>; version: Ref<number> }
 export interface AiStateActionContext {
+  editor?: AiEditor
   savedConfigRef: Ref<AiConfig>; settingsUiRef: Ref<UiText>
   settingsLockedRef: Ref<boolean>; selectedDocumentIdRef: Ref<string | null>
   applyAiConfig: (config: AiConfig, mode: 'save' | 'clear' | 'external') => void
@@ -142,25 +144,43 @@ async function completeAskAi(context: AiStateActionContext, prepared: Extract<Ai
     }
 }
 
-async function completeRunAutomations(context: AiStateActionContext, prepared: { requestedDocumentId: string }): Promise<void> {
-  const { selectedDocumentIdRef, onMessage, onHomeDataChange, onSelectedDocumentChange, onDraftSummaryChange, setAiAutomationsRunning, ui } = context
-  const { requestedDocumentId } = prepared
+async function completeRunAutomations(context: AiStateActionContext, prepared: Extract<AiStateActionRequest, { kind: 'automation' }>): Promise<void> {
+  const { editor, onMessage, onHomeDataChange, onSelectedDocumentChange, onDraftSummaryChange, setAiAutomationsRunning, ui } = context
+  const { requestedDocumentId, isCurrentRequest } = prepared
+  const source = editor?.detail.current
+  const version = editor?.version.current
+  const zh = ui.language === 'zh-CN'
   try {
+      if (editor && (source?.id !== requestedDocumentId || editor.summary.current !== source.summary)) {
+        onMessage(zh ? '已保留未保存的摘要。' : 'Kept your unsaved summary.', 'info')
+        return
+      }
       const result = await window.knowbook.runDocumentAiAutomations(requestedDocumentId)
-      if (result.cancelled) return
+      if (!isCurrentRequest() || result.cancelled) return
+      if (!result.summaryGenerated) {
+        onMessage(ui.aiAutomationResult(result))
+        return
+      }
       const [refreshedHome, refreshedDetail] = await Promise.all([
         window.knowbook.getHomeData(),
         window.knowbook.getDocumentDetail(requestedDocumentId)
       ])
 
+      if (!isCurrentRequest() || refreshedDetail?.id !== requestedDocumentId) return
+      if (editor && editor.detail.current?.updatedAt !== source?.updatedAt) return
       onHomeDataChange(refreshedHome)
-
-      if (selectedDocumentIdRef.current === requestedDocumentId) {
-        onSelectedDocumentChange(refreshedDetail)
-        onDraftSummaryChange(refreshedDetail?.summary ?? '')
+      // Advance the persisted revision for the editor's next conditional save.
+      // A response must never acknowledge, discard or replace a later draft.
+      if (editor) editor.detail.current = refreshedDetail
+      onSelectedDocumentChange(refreshedDetail)
+      if (editor && (editor.version.current !== version || editor.summary.current !== source?.summary)) {
+        onMessage((zh ? '已保留你的编辑。AI 摘要建议如下。' : 'Kept your edits. Suggested summary follows.') + '\n' + refreshedDetail.summary, 'info')
+        return
       }
+      onDraftSummaryChange(refreshedDetail.summary)
       onMessage(ui.aiAutomationResult(result))
     } catch (error) {
+      if (!isCurrentRequest()) return
       const message = getErrorMessage(error, ui.aiAutomationFailed)
       onMessage(message, 'error')
     } finally {

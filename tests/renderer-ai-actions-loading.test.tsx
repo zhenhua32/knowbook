@@ -26,7 +26,7 @@ async function withAi(load: Loader, api: Partial<ElectronApi>, run: (context: {
   select: (id: string) => Promise<void>; unmount: () => Promise<void>;
   begin: (invoke: (state: State) => Promise<void>) => Promise<{ completion: Promise<void> }>;
   settle: (change: () => void, completion?: Promise<void>) => Promise<void>
-}) => Promise<void>) {
+}) => Promise<void>, editor?: actions.AiEditor) {
   const dom = new JSDOM('<div id="mount"></div>', { url: 'http://localhost', pretendToBeVisual: true })
   const previous = new Map<string, PropertyDescriptor | undefined>()
   for (const [key, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator,
@@ -39,9 +39,9 @@ async function withAi(load: Loader, api: Partial<ElectronApi>, run: (context: {
   const messages: unknown[][] = [], configChanges: AiConfig[] = []
   let selected = 'source', mounted = true, state!: State
   function Harness() {
-    state = useAiState({ aiConfig: configuration, selectedDocumentId: selected, ui: getUiText('en-US'),
+    state = useAiState({ editor, aiConfig: configuration, selectedDocumentId: selected, ui: getUiText('en-US'),
       onHomeDataChange: () => {}, onAiConfigChange: value => configChanges.push(value), onSelectedDocumentChange: () => {},
-      onDraftSummaryChange: () => {}, onMessage: (...values) => messages.push(values) }, load)
+      onDraftSummaryChange: value => { if (editor) editor.summary.current = value }, onMessage: (...values) => messages.push(values) }, load)
     return null
   }
   const unmount = async () => { if (mounted) { mounted = false; await act(async () => root.unmount()) } }
@@ -131,6 +131,33 @@ test('cancel ignores a cold question and a late reply without touching a newer q
     await context.settle(() => requests[1].result.resolve({ answer: 'fresh', references: [] }), next.completion)
     assert.equal(context.state().aiAnswer, 'fresh')
   })
+})
+
+test('summary results respect edits, no-op results, document switches and the revision for the next save', async () => {
+  for (const scenario of ['unchanged', 'existing draft', 'typed', 'edited then cleared', 'no result', 'switched']) {
+    const response = deferred<{ summaryGenerated: boolean }>()
+    const detail = { id: 'source', summary: '', updatedAt: 'old' } as DocumentDetail
+    const editor = { detail: { current: detail }, summary: { current: scenario === 'existing draft' ? 'mine' : '' }, version: { current: 0 } }
+    let calls = 0, reads = 0
+    await withAi(async () => actions, {
+      runDocumentAiAutomations: async () => { calls++; return response.promise },
+      getHomeData: async () => ({} as HomeData),
+      getDocumentDetail: async () => { reads++; return { ...detail, summary: 'from AI', updatedAt: 'new' } }
+    }, async context => {
+      const pending = await context.begin(state => state.runEnabledAiAutomationsOnSelectedDocument())
+      if (scenario === 'switched') { await context.select('other'); await context.select('source') }
+      if (scenario === 'typed' || scenario === 'no result') editor.summary.current = 'mine'
+      if (scenario === 'edited then cleared') editor.version.current += 2
+      await context.settle(() => response.resolve({ summaryGenerated: scenario !== 'no result' }), pending.completion)
+      const refreshed = ['unchanged', 'typed', 'edited then cleared'].includes(scenario)
+      assert.equal(calls, scenario === 'existing draft' ? 0 : 1)
+      assert.equal(reads, refreshed ? 1 : 0)
+      assert.equal(editor.detail.current.updatedAt, refreshed ? 'new' : 'old')
+      assert.equal(editor.summary.current, scenario === 'unchanged' ? 'from AI' :
+        ['existing draft', 'typed', 'no result'].includes(scenario) ? 'mine' : '', scenario)
+      if (scenario === 'typed') assert.match(String(context.messages.at(-1)?.[0]), /from AI/)
+    }, editor)
+  }
 })
 
 test('cancelled manual summary never reloads or replaces a draft and never announces success', async () => {

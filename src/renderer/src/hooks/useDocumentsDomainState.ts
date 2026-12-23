@@ -153,6 +153,7 @@ export function useDocumentsDomainState({
   }, [initialDocumentId, setSelectedDocumentId])
 
   const {
+    aiEditor,
     canRedo,
     canUndo,
     cancelPendingAutoSave,
@@ -677,6 +678,7 @@ export function useDocumentsDomainState({
     downgradeBlockAt,
     dragOverBlockDepth,
     dragOverBlockIndex,
+    aiEditor,
     draftBlocks,
     hasPendingDraftChanges,
     draftSummary,

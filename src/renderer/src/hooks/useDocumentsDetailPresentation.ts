@@ -203,6 +203,7 @@ export function useDocumentsDetailPresentation({
 
   const summaryCardProps: DocumentSummaryCardProps | null = selectedDocument
     ? {
+        documentId: selectedDocument.id,
         onSummaryChange,
         onTitleChange,
         path: selectedDocument.path,

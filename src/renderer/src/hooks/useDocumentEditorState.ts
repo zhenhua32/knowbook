@@ -871,6 +871,7 @@ export function useDocumentEditorState({
     cancelPendingAutoSave: clearAutoSaveTimer,
     clearEditorSession,
     copyDocumentAsMarkdown,
+    aiEditor: { detail: selectedDocumentRef, summary: draftSummaryRef, version: draftMutationVersionRef },
     draftBlocks: draftBlocksState,
     draftSummary,
     draftTitle,

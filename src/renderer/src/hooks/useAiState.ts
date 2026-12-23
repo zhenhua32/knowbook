@@ -44,6 +44,7 @@ async function runDeferredAiAction(
 }
 
 type UseAiStateParams = {
+  editor?: AiStateActionContext['editor']
   aiConfig: AiConfig
   selectedDocumentId: string | null
   ui: UiText
@@ -73,6 +74,7 @@ function aiDraftsDiffer(draft: AiSettingsDraft, saved: AiSettingsDraft): boolean
 }
 
 export function useAiState({
+  editor,
   aiConfig,
   selectedDocumentId,
   ui,
@@ -210,7 +212,7 @@ export function useAiState({
 
   // Each original callback captures this same render closure and its original
   // request/session refs; no latest render can replace a queued operation.
-  const createActionContext = (): AiStateActionContext => ({ savedConfigRef, settingsUiRef, settingsLockedRef, selectedDocumentIdRef, applyAiConfig, onAiConfigChange, onMessage, onHomeDataChange, onSelectedDocumentChange, onDraftSummaryChange, setAiSaveError, setAiSaving, setAiClearingApiKey, setAiContextResults, setAiContextHasSearched, setAiContextError, setAiContextSearching, setAiAnswer, setAiAnsweredPrompt, setAiAnswerError, setAiFailedPrompt, setAiAsking, setAiAutomationsRunning, ui })
+  const createActionContext = (): AiStateActionContext => ({ editor, savedConfigRef, settingsUiRef, settingsLockedRef, selectedDocumentIdRef, applyAiConfig, onAiConfigChange, onMessage, onHomeDataChange, onSelectedDocumentChange, onDraftSummaryChange, setAiSaveError, setAiSaving, setAiClearingApiKey, setAiContextResults, setAiContextHasSearched, setAiContextError, setAiContextSearching, setAiAnswer, setAiAnsweredPrompt, setAiAnswerError, setAiFailedPrompt, setAiAsking, setAiAutomationsRunning, ui })
 
   const saveAiConfig = useCallback(async () => {
     if (!settingsMountedRef.current || settingsLockedRef.current) return
