@@ -256,6 +256,7 @@ export interface AssistantAgentServiceOptions {
 type AgentRun = {
   controller: AbortController
   promise: Promise<SendAssistantMessageResult>
+  accessRevoked?: boolean
 }
 
 class AssistantSteeringRequest extends Error {
@@ -304,6 +305,7 @@ export class AssistantAgentService {
     for (const [id, run] of this.runs) {
       const session = this.sessions.getSession(id)
       if (!config.enabled || !config.hasApiKey || !session || !matchesProvider(session, config.baseUrl)) {
+        run.accessRevoked = true
         run.controller.abort()
       }
     }
@@ -362,6 +364,7 @@ export class AssistantAgentService {
       })
       run.controller.abort(new AssistantSteeringRequest(messageId, text, session.activeTurnId))
       await run.promise.catch(() => undefined)
+      if (run.accessRevoked) return { sessionId: session.id, turnId: session.activeTurnId, status: 'cancelled' }
       const latest = this.requireSession(session.id)
       if (latest.activeTurnId === session.activeTurnId && this.isInboxMessageConsumed(session.id, messageId)) {
         return await this.startRun(session.id, session.activeTurnId)
@@ -498,7 +501,8 @@ export class AssistantAgentService {
         const current = this.runs.get(sessionId)
         if (current?.controller === controller) {
           this.runs.delete(sessionId)
-          queueMicrotask(() => this.startNextQueuedMessage(sessionId))
+          // Re-enabling AI before an old transport settles must not resume its queue.
+          if (!current.accessRevoked) queueMicrotask(() => this.startNextQueuedMessage(sessionId))
         }
       })
     this.runs.set(sessionId, { controller, promise })
@@ -550,7 +554,7 @@ export class AssistantAgentService {
           // Compatible providers may emit spaces or newlines as standalone
           // deltas. Keep them buffered until visible text arrives because the
           // event store deliberately rejects blank conversation events.
-          if (!pendingChunk.trim()) return
+          if (signal.aborted || !pendingChunk.trim()) return
           this.append(sessionId, {
             type: 'assistant.chunk',
             payload: { turnId, stepId: stepId as AssistantStepId, text: pendingChunk }
@@ -571,6 +575,7 @@ export class AssistantAgentService {
           tools: visibleTools,
           signal,
           onChunk: this.modelAdapter.capabilities.streaming ? (text) => {
+            if (signal.aborted) return
             pendingChunk += text
             if (pendingChunk.length >= 512 || Date.now() - lastChunkFlushAt >= 50) flushChunk()
           } : undefined
@@ -674,7 +679,7 @@ export class AssistantAgentService {
         : error instanceof AssistantSteeringRequest
           ? error
           : null
-      if (steering) {
+      if (steering && !this.runs.get(sessionId)?.accessRevoked) {
         const current = this.sessions.getSession(sessionId)
         if (current?.activeTurnId === turnId) {
           if (stepId) {

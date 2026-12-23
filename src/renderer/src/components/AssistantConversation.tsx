@@ -528,7 +528,7 @@ export function AssistantConversation({
               ) : null}
             </div>
             <div className="toolbar-inline">
-              <button className="primary-button" disabled={busy || providerChanged} onClick={() => void resolveApproval(approval.payload.approvalId, 'allowed-once')} type="button">
+              <button className="primary-button" disabled={busy || !canUseAi || providerChanged} onClick={() => void resolveApproval(approval.payload.approvalId, 'allowed-once')} type="button">
                 {isZh ? '仅本次允许' : 'Allow once'}
               </button>
               <button className="secondary-button" disabled={busy} onClick={() => void resolveApproval(approval.payload.approvalId, 'rejected')} type="button">

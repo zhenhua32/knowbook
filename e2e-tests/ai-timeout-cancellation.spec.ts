@@ -74,6 +74,29 @@ async function saveTimeout(page: Page, seconds: number, setup?: Provider) {
 test.describe.configure({ timeout: 120_000 })
 test.skip(!hasBuiltElectronApp(), 'Run npm run build before Electron tests.')
 
+test('disabling AI and clearing credentials interrupt active assistant and document requests @electron', async () => {
+  await withSlowAi(async (page, provider) => {
+    await saveTimeout(page, 60, provider)
+    const sessionId = await page.evaluate(async () => (await window.knowbook.createAssistantSession()).id)
+    const turn = page.evaluate(id => window.knowbook.sendAssistantMessage({ sessionId: id, text: 'List notes' }), sessionId)
+    const assistant = await provider.pending()
+    const config = await page.evaluate(async () => (await window.knowbook.getHomeData()).aiConfig)
+    await page.evaluate(input => window.knowbook.updateAiConfig({ ...input, enabled: false }), config)
+    await expectAborted(assistant)
+    expect((await turn).status).toBe('cancelled')
+
+    await page.evaluate(input => window.knowbook.updateAiConfig(input), config)
+    const question = page.evaluate(async () => {
+      const { id } = await window.knowbook.createDocument(null)
+      return window.knowbook.askAiAboutDocument({ documentId: id, prompt: 'What is this?' }).then(() => 'answered', () => 'stopped')
+    })
+    const document = await provider.pending()
+    await page.evaluate(input => window.knowbook.updateAiConfig({ ...input, clearApiKey: true }), config)
+    await expectAborted(document)
+    expect(await question).toBe('stopped')
+  })
+})
+
 test('document AI uses the saved timeout and cancellation keeps the next draft and closes the HTTP request @electron', async () => {
   await withSlowAi(async (page, provider) => {
     await saveTimeout(page, 1, provider)

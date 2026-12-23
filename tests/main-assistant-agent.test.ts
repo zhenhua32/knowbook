@@ -97,6 +97,53 @@ test('a provider switch during a turn stops the next tool and leaves queued hist
   })
 })
 
+for (const change of ['disable', 'clear key']) {
+  test(`assistant stops in-flight calls and queued work on ${change}, even after immediate re-enable`, async () => {
+    await withStore(async store => {
+      const config = { enabled: true, apiKey: 'test-key', baseUrl: 'https://assistant.invalid/v1', model: 'model' }
+      const calls: AssistantModelCompletionInput[] = []
+      let resolve!: () => void
+      const promise = new Promise<void>(done => { resolve = done })
+      let reads = 0
+      const service = new AssistantAgentService(store.assistantSessions, {
+        getSessionScope: () => ({ kind: 'session', workspaceId: 'workspace-1', sessionId: 'test' }),
+        listWorkspaceDocuments: () => { reads++; return [] }
+      } as unknown as PluginPlatformV2Service, {
+        workspaceId: 'workspace-1', getAiConfig: () => config,
+        modelAdapter: {
+          capabilities: { streaming: true, nativeToolCalling: true, jsonSchema: true, multimodal: false },
+          complete: async input => {
+            calls.push(input)
+            if (calls.length > 1) return { content: 'unexpected', toolCalls: [] }
+            await promise
+            await input.onChunk?.('late response')
+            return { content: '', toolCalls: [{ name: 'documents.list', arguments: {} }] }
+          }
+        }
+      })
+      try {
+        const { id: sessionId } = service.createSession()
+        const first = service.sendMessage({ sessionId, text: 'read notes' })
+        await service.sendMessage({ sessionId, text: 'queued', mode: 'next-turn' })
+        if (change === 'disable') config.enabled = false
+        else config.apiKey = ''
+        service.onAiConfigChanged({ ...config, hasApiKey: !!config.apiKey })
+        assert.equal(calls[0].signal?.aborted, true)
+        await assert.rejects(service.sendMessage({ sessionId, text: 'blocked' }), /disabled|missing/i)
+        Object.assign(config, { enabled: true, apiKey: 'test-key' })
+        service.onAiConfigChanged({ ...config, hasApiKey: true })
+        resolve()
+        assert.equal((await first).status, 'cancelled')
+        await new Promise<void>(done => setImmediate(done))
+        assert.equal(calls.length, 1)
+        assert.equal(reads, 0)
+        assert.ok(!service.listEvents(sessionId).some(event =>
+          ['tool.call', 'assistant.chunk', 'inbox.message.consumed'].includes(event.type)))
+      } finally { resolve(); await service.destroy() }
+    })
+  })
+}
+
 test('assistant loop exposes only closed plugin tools and persists calls/results before continuing', async () => {
   await withStore(async (store) => {
     const calls: AssistantModelCompletionInput[] = []

@@ -887,7 +887,7 @@ function initializeServices(emptyReceiver: boolean): void {
         const config = store.getAiConfigPublic()
         return {
           enabled: config.enabled,
-          apiKey: getDecryptedAiApiKey(),
+          apiKey: config.enabled ? getDecryptedAiApiKey() : null,
           baseUrl: config.baseUrl,
           timeoutSeconds: config.timeoutSeconds,
           model: config.model
@@ -2072,7 +2072,10 @@ function registerIpcHandlers(): void {
     })
     const savedConfig = store.getAiConfigPublic()
     assistantAgent.onAiConfigChanged(savedConfig)
-    if (!savedConfig.enabled || !savedConfig.autoSummaryOnSave) {
+    const accessRevoked = !savedConfig.enabled || !savedConfig.hasApiKey
+      || !sameAiEndpoint(previous.baseUrl, savedConfig.baseUrl)
+    if (accessRevoked) documentAiRequests.cancelAll()
+    if (accessRevoked || !savedConfig.autoSummaryOnSave) {
       cancelAllDocumentSummaryGeneration()
     }
 
@@ -2779,6 +2782,7 @@ async function askAiAboutDocument(input: AskAiInput, signal: AbortSignal): Promi
      }
    }
 
+  signal.throwIfAborted()
   const prompt = store.buildAiPrompt(input, relatedNotes)
   const answer = await requestAiChatCompletion({
     apiKey,
