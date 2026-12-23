@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { createStoredZip } from '../tests/helpers/stored-zip'
 import {
   closeElectronApp, ensureDocumentMetadataEditor, hasBuiltElectronApp, launchElectronApp,
   uiText, withElectronApp, type ElectronAppContext
@@ -23,11 +24,12 @@ async function openActivityPulseSettings(page: Page) {
   return settings
 }
 
-async function selectInstallDirectory(context: ElectronAppContext, sourceDirectory: string): Promise<void> {
+async function selectInstallSource(context: ElectronAppContext, source: string): Promise<void> {
   await context.app.evaluate(({ dialog }, path) => {
-    Object.defineProperty(dialog, 'showMessageBox', { configurable: true, value: async () => ({ response: 0, checkboxChecked: false }) })
+    const response = path.endsWith('.zip') ? 1 : 0
+    Object.defineProperty(dialog, 'showMessageBox', { configurable: true, value: async () => ({ response, checkboxChecked: false }) })
     Object.defineProperty(dialog, 'showOpenDialog', { configurable: true, value: async () => ({ canceled: false, filePaths: [path] }) })
-  }, sourceDirectory)
+  }, source)
 }
 
 test.describe('Plugin systems @electron', () => {
@@ -137,7 +139,7 @@ test.describe('Plugin systems @electron', () => {
       })
       expect(exposed).toEqual([])
       expect(existsSync(marker)).toBe(false)
-      await selectInstallDirectory(context, source)
+      await selectInstallSource(context, source)
       const error = await context.page.evaluate(async () => {
         try { await window.knowbook.chooseAndPrepareSystemPluginInstall(); return null }
         catch (cause) { return String(cause) }
@@ -161,13 +163,34 @@ test.describe('Plugin systems @electron', () => {
       retainedRoot = context.tempRoot
       await expect(context.page.getByTestId('activity-pulse-dashboard')).toHaveCount(0)
       expect(await context.page.evaluate(async () => (await window.knowbook.listSystemPlugins()).filter(plugin => plugin.source !== 'builtin'))).toEqual([])
-      await selectInstallDirectory(context, resolve('plugins/activity-pulse'))
-      const prepared = await context.page.evaluate(() => window.knowbook.chooseAndPrepareSystemPluginInstall())
-      expect(prepared?.pluginId).toBe('activity-pulse')
-      expect(prepared?.status).toBe('awaiting-confirmation')
+      const folder = resolve('plugins/activity-pulse')
+      const prepare = async (app: ElectronAppContext, path: string) => {
+        await selectInstallSource(app, path)
+        const request = await app.page.evaluate(() => window.knowbook.chooseAndPrepareSystemPluginInstall())
+        expect(request).toMatchObject({ pluginId: 'activity-pulse', status: 'awaiting-confirmation' })
+        return request!
+      }
+      const cancel = async (page: Page, request: { id: string; pluginId: string }) => {
+        await page.evaluate(async ({ requestId, pluginId }) => {
+          await window.knowbook.resolveSystemPluginInstallRequest({
+            requestId, pluginId, decision: 'cancel', acknowledgeSystemAccess: false
+          })
+        }, { requestId: request.id, pluginId: request.pluginId })
+      }
+      const directory = await prepare(context, folder)
+      await cancel(context.page, directory)
+      const zip = join(retainedRoot, 'activity-pulse.zip')
+      const files = readdirSync(folder).map(name => ({ name, content: readFileSync(join(folder, name), 'utf8') }))
+      writeFileSync(zip, createStoredZip(files))
+      const flat = await prepare(context, zip)
+      expect(flat.artifactSha256).toBe(directory.artifactSha256)
+      await cancel(context.page, flat)
+      writeFileSync(zip, createStoredZip(files.map(file => ({ ...file, name: 'activity-pulse/' + file.name }))))
+      const prepared = await prepare(context, zip)
+      expect(prepared.artifactSha256).toBe(directory.artifactSha256)
       await openPage(context.page, 'Plugins', '插件中心')
       const request = context.page.locator('.system-plugin-request:not(.system-plugin-installation)').filter({ hasText: 'Activity Pulse' }).first()
-      await expect(request).toContainText(`SHA-256: ${prepared!.artifactSha256}`)
+      await expect(request).toContainText(`SHA-256: ${prepared.artifactSha256}`)
       const confirm = request.getByRole('button', { name: uiText('Confirm system install', '确认系统安装') })
       await expect(confirm).toBeDisabled()
       await request.locator('input[type="checkbox"]').check()
@@ -182,7 +205,7 @@ test.describe('Plugin systems @electron', () => {
         (await window.knowbook.getPluginHomeData()).systemPlugins.find(plugin => plugin.pluginId === 'activity-pulse')
       ))
       expect(pendingPlugin).toMatchObject({
-        pluginId: 'activity-pulse', status: 'pending-restart', pendingArtifactSha256: prepared!.artifactSha256
+        pluginId: 'activity-pulse', status: 'pending-restart', pendingArtifactSha256: prepared.artifactSha256
       })
       await openPage(context.page, 'Dashboard', '总览')
       await expect(context.page.getByTestId('activity-pulse-dashboard')).toHaveCount(0)

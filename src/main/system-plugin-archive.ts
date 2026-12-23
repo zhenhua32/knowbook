@@ -32,6 +32,10 @@ export async function extractSystemPluginArchive(input: {
   }
 
   await mkdir(extractionRoot, { recursive: true })
+  const root = await lstat(extractionRoot)
+  if (!root.isDirectory() || root.isSymbolicLink()) {
+    throw new Error('System plugin extraction root must be a regular directory.')
+  }
   const extractionDirectory = join(extractionRoot, `archive-${randomUUID()}`)
   await mkdir(extractionDirectory, { recursive: false })
   let entryCount = 0

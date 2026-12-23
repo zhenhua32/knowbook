@@ -2215,7 +2215,8 @@ function registerIpcHandlers(): void {
       const sourceDirectory = sourceChoice.response === 1
         ? (extracted = await extractSystemPluginArchive({
             archivePath: result.filePaths[0],
-            extractionRoot: join(systemPluginStagingRoot, 'archive-imports')
+            // The importer copies into staging and rejects overlapping source trees.
+            extractionRoot: join(systemPluginRoot, 'archive-imports')
           })).artifactDirectory
         : result.filePaths[0]
       const request = await systemPluginManager.prepareInstallFromDirectory({
