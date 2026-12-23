@@ -3,7 +3,7 @@
   "trust": "full",
   "id": "activity-pulse",
   "name": "Activity Pulse",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "显示最近文档活动，并根据首个非空内容块更新摘要；可配置摘要前缀。",
   "publisher": "KnowBook",
   "fullAccess": true,

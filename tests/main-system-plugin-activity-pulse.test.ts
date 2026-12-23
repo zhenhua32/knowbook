@@ -128,6 +128,24 @@ test('Activity Pulse v3 preserves settings and updates real documents, events, a
   })
 })
 
+test('Activity Pulse v3 keeps the first 80 graphemes intact independently of prefix length', async () => {
+  await withActivityPulse(async ({ services, call }) => {
+    await call('set-summary-prefix', { prefix: '📌 ' })
+    const lead = '汉'.repeat(79)
+    const document = await services.documents.create({ title: '字符边界' })
+    for (const last of ['🙂', '👩🏽‍💻', '👨‍👩‍👧‍👦', '🇨🇳', 'e\u0301']) {
+      const content = lead + last + '后续内容'
+      await services.documents.update(document.id, {
+        title: document.title, summary: '', blocks: [{ type: 'text', content, checked: false, depth: 0 }]
+      })
+      await call('summary-from-first-block', { documentId: document.id })
+      const saved = services.documents.get(document.id)!
+      assert.equal(saved.summary, '📌 ' + lead + last)
+      assert.equal(saved.blocks[0].content, content)
+    }
+  })
+})
+
 test('Activity Pulse v3 renders live slots, invokes Main actions, and removes subscriptions and styles', async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><html><head></head><body><div id="mount"></div></body></html>', { pretendToBeVisual: true })
@@ -145,7 +163,7 @@ test('Activity Pulse v3 renders live slots, invokes Main actions, and removes su
       Object.defineProperty(dom.window, 'knowbook', { configurable: true, value: {
         onWorkspaceMutated(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener) }
       } })
-      const identity = { id: 'activity-pulse', version: '1.0.0', revisionHash: 'sha256:activity-test' }
+      const identity = { id: 'activity-pulse', version: '1.0.1', revisionHash: 'sha256:activity-test' }
       const document = await services.documents.create({ title: 'Renderer 文档', blocks: [{ type: 'text', content: '测试正文', checked: false, depth: 0 }] })
       await registry.activatePlugin(identity, (api) => renderer({ ...api, invokeMain: call }))
       await registry.commitPlugin(identity.id, identity.revisionHash)

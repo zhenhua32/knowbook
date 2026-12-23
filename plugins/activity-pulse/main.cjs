@@ -5,6 +5,18 @@
 
 const PREFIX_KEY = 'activity-pulse.summary-prefix'
 const ACTIVITY_KEY = 'activity-pulse.latest-activity'
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/** @param {string} content */
+function summaryBody(content) {
+  const text = content.trim().replace(/\s+/g, ' ')
+  let count = 0
+  for (const { index } of graphemes.segment(text)) {
+    if (count === 80) return text.slice(0, index)
+    count++
+  }
+  return text
+}
 
 /** @param {Context} api */
 function readState(api) {
@@ -46,7 +58,7 @@ module.exports = {
       const first = document.blocks.find((block) => typeof block.content === 'string' && block.content.trim())
       if (!first) return { message: '没有找到非空内容块，原摘要已保留。', refreshDocument: false }
       const prefix = api.settings.get(PREFIX_KEY) ?? ''
-      const body = first.content.trim().replace(/\s+/g, ' ').slice(0, 80)
+      const body = summaryBody(first.content)
       const summary = prefix.trim() ? `${prefix}${body}` : body
       await api.documents.update(documentId, {
         expectedUpdatedAt: document.updatedAt, title: document.title, blocks: document.blocks, summary
