@@ -101,6 +101,9 @@ export function projectAssistantSession(events: readonly AssistantEvent[]): Assi
         })
         break
       }
+      case 'step.ended':
+        streaming.delete(`${event.payload.turnId}\0${event.payload.stepId}`)
+        break
       case 'assistant.message': {
         const key = `${event.payload.turnId}\0${event.payload.stepId}`
         streaming.delete(key)

@@ -168,6 +168,32 @@ for (const trigger of ['manual', 'automatic']) test(`typed summary wins before a
   })
 })
 
+test('truncated selection output is not offered as a replacement @electron', async () => {
+  await withSlowAi(async (page, provider) => {
+    const doc = await page.evaluate(async () => {
+      const { id } = await window.knowbook.createDocument(null)
+      return (await window.knowbook.updateDocument(id, { title: 'Avoid partial rewrites', summary: 'saved', blocks: [
+        { type: 'paragraph', content: 'Full original text.', checked: false, depth: 0 }
+      ] })).document!
+    })
+    await page.reload()
+    await saveTimeout(page, 60, provider)
+    await page.getByTitle(uiText('Documents', '文档')).first().click()
+    await page.locator('.tree-button', { hasText: doc.title }).first().click()
+    const row = page.locator('[data-block-id="' + doc.blocks[0].id + '"]')
+    await row.hover()
+    await row.locator('.block-drag-handle').click()
+    await page.locator('.block-context-menu').getByRole('button', { name: uiText('AI edit', 'AI 编辑') }).click()
+    await button(page, 'Generate preview', '生成预览').click()
+    const response = await provider.pending()
+    response.end(JSON.stringify({ choices: [{ finish_reason: 'length', message: { content: 'Truncated' } }] }))
+    await expect(page.locator('.ai-selection-panel .ai-context-error')).toContainText(/incomplete|不完整/i)
+    await expect(page.locator('.ai-selection-preview')).toHaveCount(0)
+    await expect(button(page, 'Apply to document', '应用到文档')).toHaveCount(0)
+    await expect(row.locator('textarea.block-inline-textarea')).toHaveValue('Full original text.')
+  })
+})
+
 test('manual and automatic summaries and selection previews can be stopped without changing the note @electron', async () => {
   await withSlowAi(async (page, provider) => {
     const body = 'An unchanged paragraph long enough to qualify for an AI-generated document summary.'

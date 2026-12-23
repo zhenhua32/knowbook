@@ -196,6 +196,8 @@ export async function requestAiChatCompletion(
 }
 
 function getAiMessageContent(payload: unknown): string | null {
+  const incomplete = () => new Error('AI response is incomplete. Retry with a shorter request. AI 回复不完整，请缩短内容后重试。')
+  if (payload && typeof payload === 'object' && 'error' in payload && payload.error != null) throw incomplete()
   if (!payload || typeof payload !== 'object' || !('choices' in payload)) {
     return null
   }
@@ -206,6 +208,9 @@ function getAiMessageContent(payload: unknown): string | null {
   }
 
   const firstChoice = choices[0]
+  if (firstChoice && typeof firstChoice === 'object'
+    && (('finish_reason' in firstChoice && firstChoice.finish_reason != null && firstChoice.finish_reason !== 'stop')
+      || ('error' in firstChoice && firstChoice.error != null))) throw incomplete()
   if (!firstChoice || typeof firstChoice !== 'object' || !('message' in firstChoice)) {
     return null
   }

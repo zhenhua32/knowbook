@@ -10,7 +10,7 @@ export type AssistantToolCallId = AssistantId<'tool-call'>
 export type AssistantApprovalId = AssistantId<'approval'>
 
 export type AssistantSessionStatus = 'active' | 'cancelled' | 'error'
-export const ASSISTANT_FAILURES = ['authentication', 'rate-limit', 'network', 'timeout', 'service', 'invalid-response', 'execution'] as const
+export const ASSISTANT_FAILURES = ['authentication', 'rate-limit', 'network', 'timeout', 'service', 'invalid-response', 'incomplete', 'execution'] as const
 export type AssistantFailure = typeof ASSISTANT_FAILURES[number]
 
 export interface AssistantSessionSummary {

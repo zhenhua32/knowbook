@@ -25,6 +25,17 @@ const stepId = assistantStepId('activity-step')
 const draft = 'Keep this unsent extension request. 保留尚未发送的需求。'
 const recordSelector = '.assistant-tool-event, .assistant-lifecycle-event'
 
+test('interrupted streaming text is visibly labeled as partial instead of a completed answer', async () => {
+  const a = eventList('a')
+  a.add('assistant.chunk', { turnId, stepId, text: '这是一句未完成的' })
+  a.add('step.ended', { turnId, stepId, status: 'failed' })
+  a.add('turn.ended', { turnId, status: 'failed', failure: 'incomplete' })
+  await withConversation({ sessions: { a: a.events }, isZh: true }, async ({ transcript }) => {
+    assert.match(transcript.querySelector('.assistant-message')!.textContent!, /未完成.*这是一句未完成的/)
+    assert.match(transcript.querySelector('.assistant-failure')!.textContent!, /不完整/)
+  })
+})
+
 test('failed turns show local guidance and never replay legacy error bodies as assistant text', async () => {
   const a = eventList('a')
   a.add('assistant.message', { turnId, stepId, text: '执行失败：401 DEMO-leaked' })

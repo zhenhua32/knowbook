@@ -160,6 +160,18 @@ test('AI completion request sends the expected OpenAI-compatible payload and tri
   assert.ok(capturedInit?.signal instanceof AbortSignal)
 })
 
+test('document questions, summaries and block edits reject truncated or failed completions even with text', async () => {
+  for (const finish_reason of ['length', 'content_filter', 'error', 'tool_calls']) {
+    await assert.rejects(requestAiChatCompletion(defaultRequest, {
+      fetchImplementation: async () => Response.json({ choices: [{ message: { content: 'partial' }, finish_reason }] })
+    }), /incomplete|不完整/i)
+  }
+  await assert.rejects(requestAiChatCompletion(defaultRequest, {
+    fetchImplementation: async () => Response.json({ error: { message: 'test detail' },
+      choices: [{ message: { content: 'partial' } }] })
+  }), /incomplete|不完整/i)
+})
+
 test('AI completion request reports HTTP, malformed JSON, empty, and network failures', async () => {
   await assert.rejects(
     requestAiChatCompletion(defaultRequest, {

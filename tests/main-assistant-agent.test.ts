@@ -876,6 +876,41 @@ test('OpenAI-compatible adapter treats a repeated complete tool name as a snapsh
   }])
 })
 
+test('stream errors, missing terminators and length limits cannot complete a partial reply or execute a tool', async () => {
+  const first = { choices: [{ delta: { content: '这是一句未完成的' } }] }
+  const stream = (suffix: string) => new Response('data: ' + JSON.stringify(first) + '\n\n' + suffix,
+    { headers: { 'content-type': 'text/event-stream' } })
+  const responses = [
+    sseResponse([first, { error: { message: 'private quota error' } }]),
+    stream('event: error\ndata: {"message":"private quota error"}\n\n'),
+    stream(''),
+    sseResponse([first, { choices: [{ finish_reason: 'content_filter' }] }]),
+    sseResponse([first, { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: 'documents_list', arguments: '{}' } }] },
+      finish_reason: 'length' }] }]),
+    Response.json({ choices: [{ message: { content: 'partial' }, finish_reason: 'length' }] })
+  ]
+  await withStore(async store => {
+    for (const response of responses) {
+      const service = new AssistantAgentService(store.assistantSessions, {} as PluginPlatformV2Service, {
+        workspaceId: 'workspace-1', getAiConfig: () => ({ enabled: true, apiKey: 'fixture', baseUrl: 'https://example.invalid/v1', model: 'test' }),
+        modelAdapter: new OpenAiCompatibleAssistantModelAdapter({ fetchImplementation: async () => response })
+      })
+      try {
+        const { id: sessionId } = service.createSession()
+        assert.equal((await service.sendMessage({ sessionId, text: 'question' })).status, 'failed')
+        const events = service.listEvents(sessionId)
+        assert.ok(!events.some(e => e.type === 'assistant.message' || e.type === 'tool.call'))
+        assert.doesNotMatch(JSON.stringify(events), /private quota/)
+        assert.deepEqual(deriveAssistantModelMessages(events), [{ role: 'user', content: 'question' }])
+        assert.deepEqual(projectAssistantSession(events).streaming, [])
+        if (response.headers.get('content-type')?.includes('event-stream')) {
+          assert.ok(events.some(e => e.type === 'assistant.chunk' && e.payload.text === '这是一句未完成的'))
+        }
+      } finally { await service.destroy() }
+    }
+  })
+})
+
 test('malformed streamed tool arguments become a failed, non-executing tool result that the model can repair', async () => {
   const malformedResponse = sseResponse([
     {
@@ -889,7 +924,7 @@ test('malformed streamed tool arguments become a failed, non-executing tool resu
             }
           }]
         },
-        finish_reason: 'length'
+        finish_reason: 'tool_calls'
       }]
     }
   ])

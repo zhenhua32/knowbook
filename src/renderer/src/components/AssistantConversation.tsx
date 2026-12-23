@@ -614,7 +614,7 @@ type LifecycleRecord = { eventType: AssistantEvent['type']; status: string; deta
 
 type ProjectionItem =
   | { kind: 'failure'; key: string; failure: AssistantFailure }
-  | { kind: 'message'; key: string; role: 'user' | 'assistant'; text: string; streaming?: boolean }
+  | { kind: 'message'; key: string; role: 'user' | 'assistant'; text: string; streaming?: boolean; incomplete?: boolean }
   | { kind: 'tool'; key: string; toolCallId: string; tool: string; status: string; detail?: string }
   | ({ kind: 'lifecycle'; key: string; runId?: string; history?: LifecycleRecord[] } & LifecycleRecord)
 
@@ -706,6 +706,7 @@ class AssistantTranscriptItems extends Component<TranscriptItemsProps, ActivityG
 }
 
 const assistantFailures: Record<AssistantFailure, [string, string]> = {
+  incomplete: ['回复不完整，未执行本次回复中的工具调用。请重试或缩短请求。', 'Incomplete response. No tool calls from this response ran. Retry or shorten the request.'],
   authentication: ['服务商拒绝了请求，请检查 API Key 和模型权限。', 'The provider denied access. Check the API key and model permissions.'],
   'rate-limit': ['请求受限，请稍后重试或检查服务额度。', 'Request limit reached. Try again later or check the quota.'],
   network: ['无法连接 AI 服务，请检查网络和服务地址。', 'Cannot reach the AI service. Check the connection and endpoint.'],
@@ -723,7 +724,9 @@ function renderTranscriptItem(item: ProjectionItem, isZh: boolean): ReactNode {
   )
   if (item.kind === 'message') return (
     <div className={`assistant-message assistant-message-${item.role}`} key={item.key}>
-      <span>{item.role === 'user' ? (isZh ? '你' : 'You') : 'KnowBook AI'}</span>
+      <span>{item.role === 'user' ? (isZh ? '你' : 'You') : 'KnowBook AI'}
+        {item.incomplete ? (isZh ? '（未完成）' : ' (partial)') : null}
+      </span>
       {item.role === 'assistant' ? <AiAnswerContent content={item.text} /> : <p>{item.text}</p>}
     </div>
   )
@@ -794,6 +797,14 @@ export function projectEvents(events: readonly AssistantEvent[]): {
         const item = items[index]
         if (item?.kind === 'message') item.text += event.payload.text
       }
+    } else if (event.type === 'step.ended' && event.payload.status !== 'completed') {
+      const index = streamingIndexes.get(event.payload.stepId)
+      const item = index === undefined ? undefined : items[index]
+      if (item?.kind === 'message') {
+        item.streaming = false
+        item.incomplete = true
+      }
+      streamingIndexes.delete(event.payload.stepId)
     } else if (event.type === 'assistant.message') {
       const index = streamingIndexes.get(event.payload.stepId)
       if (index === undefined) {

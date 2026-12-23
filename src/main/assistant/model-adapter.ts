@@ -164,6 +164,18 @@ export class OpenAiCompatibleAssistantModelAdapter implements AssistantModelAdap
   }
 }
 
+function incompleteResponse(): AssistantProviderError {
+  return new AssistantProviderError('incomplete', 'The assistant response ended before completion.')
+}
+
+function checkFinishReason(choice: Record<string, unknown>): 'stop' | 'tool_calls' | undefined {
+  if (choice.error != null) throw incompleteResponse()
+  const reason = choice.finish_reason
+  if (reason == null) return undefined
+  if (reason === 'stop' || reason === 'tool_calls') return reason
+  throw incompleteResponse()
+}
+
 async function parseStreamingCompletion(
   response: Response,
   toolByProviderName: ReadonlyMap<string, AssistantModelToolDefinition>,
@@ -177,6 +189,8 @@ async function parseStreamingCompletion(
   let buffer = ''
   let content = ''
   let reasoningContent = ''
+  let finish: 'stop' | 'tool_calls' | undefined
+  let doneMarker = false
   let usage: PluginJsonValue | undefined
   let contentStreamMode: 'pending' | 'visible' | 'tool-markup' = 'pending'
   let pendingStreamText = ''
@@ -203,9 +217,11 @@ async function parseStreamingCompletion(
   const consumeLine = async (line: string): Promise<void> => {
     signal.throwIfAborted()
     const trimmed = line.trim()
+    if (/^event:\s*error$/i.test(trimmed)) throw incompleteResponse()
     if (!trimmed.startsWith('data:')) return
     const data = trimmed.slice(5).trim()
-    if (!data || data === '[DONE]') return
+    if (!data) return
+    if (data === '[DONE]') { doneMarker = true; return }
     let payload: unknown
     try {
       payload = JSON.parse(data)
@@ -213,10 +229,13 @@ async function parseStreamingCompletion(
       throw new Error('Assistant stream contains invalid JSON.', { cause: error })
     }
     const root = objectValue(payload, 'Assistant stream event')
+    if (root.error != null || root.type === 'error') throw incompleteResponse()
     if (root.usage !== undefined) usage = clonePluginRuntimeJson(root.usage, 'Assistant stream usage')
     if (!Array.isArray(root.choices)) return
     for (const rawChoice of root.choices) {
       const choice = objectValue(rawChoice, 'Assistant stream choice')
+      if (choice.index != null && choice.index !== 0) continue
+      finish = checkFinishReason(choice) ?? finish
       if (!choice.delta) continue
       const delta = objectValue(choice.delta, 'Assistant stream delta')
       if (delta.reasoning_content !== null && delta.reasoning_content !== undefined) {
@@ -278,14 +297,20 @@ async function parseStreamingCompletion(
       buffer += decoder.decode(value, { stream: !done })
       const lines = buffer.split(/\r?\n/)
       buffer = done ? '' : lines.pop() ?? ''
-      for (const line of lines) await consumeLine(line)
-      if (done) {
-        if (buffer) await consumeLine(buffer)
-        break
+      for (const line of lines) {
+        await consumeLine(line)
+        if (doneMarker) break
       }
+      if (done || doneMarker) break
     }
+    if (!doneMarker && !finish) throw incompleteResponse()
+    if (finish === 'tool_calls' && !toolDeltas.size) throw incompleteResponse()
+  } catch {
+    signal.throwIfAborted()
+    throw incompleteResponse()
   } finally {
     signal.removeEventListener('abort', stopReading)
+    stopReading()
     reader.releaseLock()
   }
   const nativeToolCalls: AssistantModelToolCall[] = []
@@ -386,11 +411,14 @@ function parseCompletion(
   allowTaggedArgumentRepair: boolean
 ): AssistantModelCompletion {
   const root = objectValue(payload, 'Assistant response')
+  if (root.error != null) throw incompleteResponse()
   if (!Array.isArray(root.choices) || root.choices.length === 0) {
     throw new Error('Assistant model returned no choices.')
   }
   const choice = objectValue(root.choices[0], 'Assistant response choice')
+  const finish = checkFinishReason(choice)
   const message = objectValue(choice.message, 'Assistant response message')
+  if (finish === 'tool_calls' && (!Array.isArray(message.tool_calls) || !message.tool_calls.length)) throw incompleteResponse()
   const rawContent = parseContent(message.content)
   const reasoningContent = parseOptionalReasoningContent(message.reasoning_content)
   const nativeToolCalls: AssistantModelToolCall[] = []
