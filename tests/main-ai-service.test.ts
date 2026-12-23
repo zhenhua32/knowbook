@@ -70,7 +70,7 @@ function createAiEditInput(
 
 test('AI endpoint builder accepts base URLs and already-complete chat endpoints', () => {
   assert.equal(
-    buildAiChatCompletionsEndpoint(' https://ai.example.test/v1/?key=ignored#hash '),
+    buildAiChatCompletionsEndpoint(' https://ai.example.test/v1/ '),
     'https://ai.example.test/v1/chat/completions'
   )
   assert.equal(
@@ -84,6 +84,11 @@ test('AI endpoint builder accepts base URLs and already-complete chat endpoints'
 })
 
 test('AI endpoint builder rejects missing, malformed, and non-HTTP URLs', () => {
+  for (const url of ['https://ai.example/v1?key=DEMO', 'https://ai.example/#DEMO',
+    'https://user:DEMO@ai.example/v1', 'http:ai.example', 'https:///foo', 'https://ai.example/a b']) {
+    assert.throws(() => buildAiChatCompletionsEndpoint(url),
+      (error: Error) => /AI Base URL/.test(error.message) && !error.message.includes('DEMO'))
+  }
   assert.throws(() => buildAiChatCompletionsEndpoint('  '), /Missing AI Base URL/)
   assert.throws(() => buildAiChatCompletionsEndpoint('localhost:1234'), /Invalid AI Base URL protocol/)
   assert.throws(() => buildAiChatCompletionsEndpoint('not a url'), /Invalid AI Base URL/)

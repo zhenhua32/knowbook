@@ -5,6 +5,8 @@ import type {
 import { buildAiAuthorizationHeader } from './ai-auth'
 import { aiFetchForTimeout, waitForAiResponse } from './ai-request'
 import { aiTimeoutMilliseconds } from '../shared/ai-timeout'
+import { buildAiChatCompletionsEndpoint } from '../shared/ai-endpoint'
+export { buildAiChatCompletionsEndpoint, sameAiEndpoint } from '../shared/ai-endpoint'
 
 const MAX_AI_ERROR_BODY_LENGTH = 4_000
 
@@ -109,42 +111,6 @@ export function normalizeDocumentBlockAiEditResponse(
 
   const fencedMatch = responseText.match(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i)
   return fencedMatch?.[1]?.trim() || responseText
-}
-
-export function buildAiChatCompletionsEndpoint(baseUrl: string): string {
-  const trimmedBaseUrl = baseUrl.trim()
-  if (!trimmedBaseUrl) {
-    throw new Error('Missing AI Base URL. Save a Base URL in AI settings.')
-  }
-
-  let endpointUrl: URL
-  try {
-    endpointUrl = new URL(trimmedBaseUrl)
-  } catch {
-    throw new Error(`Invalid AI Base URL "${trimmedBaseUrl}". Include http:// or https://.`)
-  }
-
-  if (endpointUrl.protocol !== 'http:' && endpointUrl.protocol !== 'https:') {
-    throw new Error(`Invalid AI Base URL protocol "${endpointUrl.protocol}". Use http:// or https://.`)
-  }
-
-  endpointUrl.search = ''
-  endpointUrl.hash = ''
-  const normalizedPath = endpointUrl.pathname.replace(/\/+$/, '')
-  endpointUrl.pathname = /\/chat\/completions$/i.test(normalizedPath)
-    ? normalizedPath
-    : `${normalizedPath}/chat/completions`.replace(/\/{2,}/g, '/')
-  return endpointUrl.toString()
-}
-
-/** Compare actual request destinations, including the tenant path and port. */
-export function sameAiEndpoint(previous: unknown, current: string): boolean {
-  if (typeof previous !== 'string') return false
-  try {
-    return buildAiChatCompletionsEndpoint(previous) === buildAiChatCompletionsEndpoint(current)
-  } catch {
-    return false
-  }
 }
 
 export async function requestAiChatCompletion(

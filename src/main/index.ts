@@ -2056,20 +2056,11 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('knowbook:update-ai-config', async (_event, input: UpdateAiConfigInput) => {
     const previous = store.getAiConfigPublic()
-    if (previous.hasApiKey && !input.clearApiKey && !input.apiKey?.trim()
-      && !sameAiEndpoint(previous.baseUrl, input.baseUrl)) {
-      const isZh = (store.getSettingPublic('ui.language') ?? app.getLocale()).toLowerCase().startsWith('zh')
-      throw new Error(isZh ? '更换 AI 服务地址时，请填写新服务的 API Key，或先清除原密钥。'
-        : 'Enter an API key for the new AI endpoint or clear the previous key first.')
-    }
+    const isZh = (store.getSettingPublic('ui.language') ?? app.getLocale()).toLowerCase().startsWith('zh')
     const protectedApiKey = !input.clearApiKey && typeof input.apiKey === 'string' && input.apiKey.trim()
       ? protectAiApiKey(normalizeAiApiKey(input.apiKey))
       : undefined
-    store.updateAiConfig({
-      ...(input.clearApiKey ? store.getAiConfigPublic() : input),
-      apiKey: protectedApiKey,
-      clearApiKey: input.clearApiKey
-    })
+    store.updateAiConfig({ ...input, apiKey: protectedApiKey }, isZh)
     const savedConfig = store.getAiConfigPublic()
     assistantAgent.onAiConfigChanged(savedConfig)
     const accessRevoked = !savedConfig.enabled || !savedConfig.hasApiKey

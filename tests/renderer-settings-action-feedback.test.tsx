@@ -57,7 +57,8 @@ async function withSettings(isZh: boolean, run: (context: Context) => Promise<vo
     return [new dom.window.DOMRect(0, 0, 240, 32)] as unknown as DOMRectList
   }
   for (const [key, value] of Object.entries({ window: dom.window, document: dom.window.document,
-    navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true })) {
+    navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement,
+    Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true })) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
     Object.defineProperty(globalThis, key, { configurable: true, value })
   }
@@ -138,6 +139,29 @@ function assertTokenOnlyInInputValue(bridge: HTMLElement, token: string) {
   }
   assert.equal(bridge.textContent!.includes(token), false, 'Token visibility belongs to its input rather than surrounding text')
 }
+
+test('AI settings explain invalid endpoints and blank model names before submitting', async () => {
+  for (const isZh of [true, false]) await withSettings(isZh, async context => {
+    let saves = 0
+    await context.patch({ aiSettingsDirty: true, onSaveAiConfig: () => { saves++ } })
+    await context.select('AI')
+    const save = button(context.ai, context.ui.saveAiSettings)
+    for (const value of ['foo', '  ', 'https://example.invalid/?key=DEMO', 'https://user:DEMO@example.invalid']) {
+      await context.patch({ aiBaseUrlDraft: value })
+      assert.equal(context.ai.querySelector('#ai-base-url')?.getAttribute('aria-invalid'), 'true')
+      assert.match(context.ai.querySelector('#ai-base-url-error')!.textContent!, isZh ? /地址/ : /Base URL/)
+      assert.doesNotMatch(context.ai.querySelector('#ai-base-url-error')!.textContent!, /DEMO/)
+      await context.activate(save)
+    }
+    await context.patch({ aiBaseUrlDraft: 'https://example.invalid', aiModelDraft: ' ' })
+    assert.equal(context.ai.querySelector('#ai-model')?.getAttribute('aria-invalid'), 'true')
+    await context.activate(save)
+    assert.equal(saves, 0)
+    await context.patch({ aiModelDraft: 'model' })
+    await context.activate(save)
+    assert.equal(saves, 1)
+  })
+})
 
 test('AI timeout feedback is localized and invalid drafts cannot trigger Save', async () => {
   for (const isZh of [true, false]) await withSettings(isZh, async context => {

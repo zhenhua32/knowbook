@@ -11,6 +11,7 @@ import { assertColumnStructure } from '@shared/columns'
 import { assertDatabaseViewStructure } from '@shared/databaseViewBlock'
 import { canAiEditBlockText } from '@shared/blockAiEligibility'
 import { DEFAULT_AI_TIMEOUT_SECONDS, MAX_AI_TIMEOUT_SECONDS, isValidAiTimeoutSeconds, parseAiTimeoutSeconds } from '@shared/ai-timeout'
+import { aiConnectionErrors, sameAiEndpoint } from '@shared/ai-endpoint'
 import { normalizeListStart, parseMarkdownBlocks } from '@shared/markdown'
 import { createHash, randomUUID } from 'node:crypto'
 import { SyncRepository } from '../sync/repository'
@@ -1986,20 +1987,30 @@ export class KnowbookStore {
     return [...new Set([...pathChangedDocuments.map(entry => entry.id), ...rewrittenDocumentIds])]
   }
 
-  updateAiConfig(input: UpdateAiConfigInput): void {
+  updateAiConfig(input: UpdateAiConfigInput, isZh = false): void {
+    // Clearing a credential must also work for old configurations that are no longer valid.
+    if (input.clearApiKey) {
+      this.deleteSetting('ai.apiKey')
+      return
+    }
+    const { addressError, modelError } = aiConnectionErrors(input.baseUrl, input.model, isZh)
+    if (addressError || modelError) throw new Error(addressError || modelError)
+    const previous = this.getAiConfig()
+    if (previous.hasApiKey && !input.apiKey?.trim() && !sameAiEndpoint(previous.baseUrl, input.baseUrl)) {
+      throw new Error(isZh ? '更换 AI 服务地址时，请填写新服务的 API Key，或先清除原密钥。'
+        : 'Enter a new API Key or clear the old one before changing the AI Base URL.')
+    }
     if (input.timeoutSeconds !== undefined && !isValidAiTimeoutSeconds(input.timeoutSeconds)) {
       throw new RangeError(`AI request timeout must be an integer from 1 to ${MAX_AI_TIMEOUT_SECONDS} seconds.`)
     }
     const transaction = this.db.transaction(() => {
       this.saveSetting('ai.enabled', input.enabled ? 'true' : 'false')
-      this.saveSetting('ai.baseUrl', input.baseUrl.trim() || 'https://api.openai.com/v1')
-      this.saveSetting('ai.model', input.model.trim() || 'gpt-4.1-mini')
+      this.saveSetting('ai.baseUrl', input.baseUrl.trim())
+      this.saveSetting('ai.model', input.model.trim())
       if (input.timeoutSeconds !== undefined) this.saveSetting('ai.timeoutSeconds', String(input.timeoutSeconds))
       this.saveSetting('ai.autoSummaryOnSave', input.autoSummaryOnSave ? 'true' : 'false')
       this.saveSetting('ai.relatedNotesEnabled', input.relatedNotesEnabled ? 'true' : 'false')
-      if (input.clearApiKey) {
-        this.deleteSetting('ai.apiKey')
-      } else if (typeof input.apiKey === 'string' && input.apiKey.trim().length > 0) {
+      if (typeof input.apiKey === 'string' && input.apiKey.trim().length > 0) {
         this.saveSetting('ai.apiKey', input.apiKey.trim())
       }
     })

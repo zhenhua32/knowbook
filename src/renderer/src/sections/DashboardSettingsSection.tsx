@@ -1,5 +1,6 @@
 import type { AppUpdateState, RecentDocument, WebClipBridgeStatus, WorkspaceSummary } from '@shared/contracts'
 import { DEFAULT_AI_TIMEOUT_SECONDS, MAX_AI_TIMEOUT_SECONDS, parseAiTimeoutSeconds } from '@shared/ai-timeout'
+import { aiConnectionErrors } from '@shared/ai-endpoint'
 import type { UiLanguage, UiText } from '../i18n'
 import { WorkspaceIcon, type WorkspaceIconName } from '../components/WorkspaceIcon'
 import './management-sections.css'
@@ -199,7 +200,8 @@ export function DashboardSettingsSection({
   const bridgeTokenVisible = Boolean(bridgeToken && visibleBridgeToken === bridgeToken && isSettingsPage && activeCategory === 'clipping')
   const aiPanelRef = useRef<HTMLElement>(null)
   const invalidTimeout = parseAiTimeoutSeconds(aiTimeoutSecondsDraft) === undefined
-  const canSaveAi = aiSettingsDirty && !aiSaving && !invalidTimeout
+  const { addressError, modelError } = aiConnectionErrors(aiBaseUrlDraft, aiModelDraft, isZh)
+  const canSaveAi = aiSettingsDirty && !aiSaving && !invalidTimeout && !addressError && !modelError
   const bridgePanelRef = useRef<HTMLElement>(null)
   const updatesPanelRef = useRef<HTMLElement>(null)
   const bridgePortRef = useRef<HTMLInputElement>(null)
@@ -378,15 +380,21 @@ export function DashboardSettingsSection({
                     <span>{ui.relatedNotesOnAsk}</span>
                   </label>
                 </div>
-                <label className="editor-label">
-                  {ui.baseUrl}
-                  <input className="editor-input" disabled={aiSaving} onChange={(event) => onAiBaseUrlChange(event.target.value)} type="text" value={aiBaseUrlDraft} />
-                </label>
+                <div className="editor-label">
+                  <label htmlFor="ai-base-url">{ui.baseUrl}</label>
+                  <input id="ai-base-url" className="editor-input" required disabled={aiSaving} aria-invalid={!!addressError}
+                    aria-describedby={addressError ? 'ai-base-url-error' : undefined}
+                    onChange={(event) => onAiBaseUrlChange(event.target.value)} type="text" value={aiBaseUrlDraft} />
+                  {addressError && <span id="ai-base-url-error" className="mini-hint ai-context-error" role="alert">{addressError}</span>}
+                </div>
                 <div className="settings-ai-model-row">
-                  <label className="editor-label">
-                    {ui.model}
-                    <input className="editor-input" disabled={aiSaving} onChange={(event) => onAiModelChange(event.target.value)} type="text" value={aiModelDraft} />
-                  </label>
+                  <div className="editor-label">
+                    <label htmlFor="ai-model">{ui.model}</label>
+                    <input id="ai-model" className="editor-input" required disabled={aiSaving} aria-invalid={!!modelError}
+                      aria-describedby={modelError ? 'ai-model-error' : undefined}
+                      onChange={(event) => onAiModelChange(event.target.value)} type="text" value={aiModelDraft} />
+                    {modelError && <span id="ai-model-error" className="mini-hint" role="alert">{modelError}</span>}
+                  </div>
                   <div className="editor-label">
                     <label htmlFor="ai-timeout-seconds">{isZh ? '请求超时（秒）' : 'Request timeout (seconds)'}</label>
                     <input id="ai-timeout-seconds" className="editor-input" type="text" inputMode="numeric" pattern="[0-9]+"

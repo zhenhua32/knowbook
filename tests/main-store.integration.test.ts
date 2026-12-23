@@ -1043,6 +1043,29 @@ test('AI timeout defaults to 300 seconds, persists in seconds and tolerates olde
   })
 })
 
+test('AI settings never replace invalid destinations or blank models with defaults, even with a saved key', () => {
+  withStore(store => {
+    const config = { enabled: true, model: 'local', baseUrl: 'http://localhost:11434/v1',
+      autoSummaryOnSave: false, relatedNotesEnabled: true }
+    store.updateAiConfig({ ...config, apiKey: 'old-key' })
+    const saved = store.getAiConfigPublic()
+    for (const patch of [{ model: '  ' }, { baseUrl: '   ' }, { baseUrl: 'foo' },
+      { baseUrl: 'http://localhost:11434/v1?tenant=x' }, { baseUrl: 'https://a.invalid/v1#id' },
+      { baseUrl: 'https://example.invalid' }]) {
+      assert.throws(() => store.updateAiConfig({ ...config, ...patch, enabled: false }), /Base URL|model|API Key/i)
+      assert.deepEqual(store.getAiConfigPublic(), saved)
+      assert.equal(store.getAiApiKey(), 'old-key')
+    }
+    store.updateAiConfig({ ...config, model: ' next ', baseUrl: config.baseUrl + '/chat/completions/' })
+    assert.equal(store.getAiConfigPublic().model, 'next')
+    assert.equal(store.getAiApiKey(), 'old-key')
+    store.saveSetting('ai.baseUrl', 'old invalid config')
+    store.updateAiConfig({ ...config, clearApiKey: true })
+    assert.equal(store.getAiConfigPublic().hasApiKey, false)
+    assert.equal(store.getAiConfigPublic().baseUrl, 'old invalid config')
+  })
+})
+
 test('AI config updates roll back as a unit when API key persistence fails', () => {
   withStore((store) => {
     store.updateAiConfig({
