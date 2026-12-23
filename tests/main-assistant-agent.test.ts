@@ -588,6 +588,32 @@ test('OpenAI-compatible adapter normalizes SSE text, incremental tool arguments,
   assert.deepEqual(result.usage, { total_tokens: 9 })
 })
 
+test('streamed tool argument fragments are lossless even for braces and repeated boundaries', async () => {
+  const complete = async (parts: string[]) => {
+    const adapter = new OpenAiCompatibleAssistantModelAdapter({
+      fetchImplementation: async () => sseResponse(parts.map((part, index) => ({
+        choices: [{ delta: { tool_calls: [{ index: 0, function: { name: index ? null : 'documents_create', arguments: part } }] } }]
+      })))
+    })
+    const result = await adapter.complete({ apiKey: 'test', baseUrl: 'https://example.invalid', model: 'test',
+      systemPrompt: 'system', messages: [], tools: [{ name: 'documents_create', eventName: 'documents.create',
+        description: 'create', parameters: { type: 'object' } }] })
+    return result.toolCalls[0]
+  }
+  const texts = ['公式{x+y}', '1234567812345678', '“abc” 😃 \\n \"quote\"']
+  for (const title of texts) {
+    const json = JSON.stringify({ title })
+    const splits = Array.from({ length: json.length }, (_, i) => [json.slice(0, i), json.slice(i)])
+    for (const parts of [Array.from(json), ...splits]) {
+      const call = await complete(parts)
+      assert.deepEqual(call.arguments, { title }, JSON.stringify(parts))
+    }
+  }
+  const ambiguous = await complete(['{"title":"first"}', '{"title":"other"}'])
+  assert.ok(ambiguous.argumentsError)
+  assert.deepEqual(ambiguous.arguments, {})
+})
+
 test('OpenAI-compatible adapter tolerates cumulative tool-argument snapshots', async () => {
   const completeArguments = JSON.stringify({
     pluginId: 'appearance-theme-toggle',

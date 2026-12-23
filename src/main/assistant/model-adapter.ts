@@ -180,7 +180,7 @@ async function parseStreamingCompletion(
   let usage: PluginJsonValue | undefined
   let contentStreamMode: 'pending' | 'visible' | 'tool-markup' = 'pending'
   let pendingStreamText = ''
-  const toolDeltas = new Map<number, { name: string; arguments: string; argumentsError?: string }>()
+  const toolDeltas = new Map<number, { name: string; arguments: string; snapshot: string | null; argumentsError?: string }>()
   const consumeText = async (text: string): Promise<void> => {
     if (!text) return
     content += text
@@ -242,7 +242,7 @@ async function parseStreamingCompletion(
           throw new Error('Assistant stream tool call index is invalid.')
         }
         const index = call.index as number
-        const current = toolDeltas.get(index) ?? { name: '', arguments: '' }
+        const current = toolDeltas.get(index) ?? { name: '', arguments: '', snapshot: '' }
         if (call.function !== null && call.function !== undefined) {
           const fn = objectValue(call.function, 'Assistant stream tool function')
           if (fn.name !== null && fn.name !== undefined) {
@@ -253,7 +253,13 @@ async function parseStreamingCompletion(
             if (typeof fn.arguments !== 'string') {
               current.argumentsError ??= 'Assistant stream tool arguments must be a JSON string.'
             } else {
-              current.arguments = mergeToolArgumentDelta(current.arguments, fn.arguments)
+              // Deltas are opaque, even where their boundaries happen to match.
+              // Track a separate candidate only while every nonempty packet
+              // is a complete prefix of the next cumulative snapshot.
+              current.arguments += fn.arguments
+              if (fn.arguments && current.snapshot !== null) {
+                current.snapshot = fn.arguments.startsWith(current.snapshot) ? fn.arguments : null
+              }
               if (current.arguments.length > 1024 * 1024) throw new Error('Assistant stream tool arguments are too large.')
             }
           }
@@ -296,7 +302,7 @@ async function parseStreamingCompletion(
       arguments_ = {}
     } else {
       try {
-        arguments_ = clonePluginRuntimeJson(JSON.parse(delta.arguments || '{}'), `Assistant tool ${delta.name} arguments`)
+        arguments_ = clonePluginRuntimeJson(parseToolArguments(delta.arguments, delta.snapshot), `Assistant tool ${delta.name} arguments`)
       } catch {
         arguments_ = {}
         argumentsError = `Assistant tool "${tool.name}" returned invalid streaming arguments.`
@@ -580,53 +586,15 @@ function decodeLooseStringEscapes(value: string): string {
     .replaceAll('\\t', '\t')
 }
 
-/**
- * OpenAI-compatible providers normally emit argument fragments, but some
- * proxies emit a cumulative snapshot (or repeat the final snapshot). Prefer
- * an unambiguous complete JSON value when one is available so a duplicated
- * snapshot does not poison the tool call.
- */
-function mergeToolArgumentDelta(current: string, incoming: string): string {
-  if (!current) return incoming
-  if (!incoming) return current
-
-  if (incoming.startsWith(current)) return incoming
-  if (current.startsWith(incoming)) return current
-
-  // Both values being complete JSON is only meaningful as a repeated or
-  // cumulative provider snapshot; keep the newest complete representation.
-  if (looksLikeCompleteJson(current) && looksLikeCompleteJson(incoming)
-    && isJsonText(current) && isJsonText(incoming)) {
-    return incoming
-  }
-  const overlap = longestBoundaryOverlap(current, incoming)
-  if (overlap >= 8) return current + incoming.slice(overlap)
-  // Keep ordinary fragments opaque here; the completed value is parsed once
-  // after the stream ends. This avoids repeatedly parsing a growing
-  // workerSource string when a provider emits many small deltas.
-  return current + incoming
-}
-
-function longestBoundaryOverlap(current: string, incoming: string): number {
-  const maximum = Math.min(current.length, incoming.length)
-  for (let length = maximum; length >= 8; length -= 1) {
-    if (current.endsWith(incoming.slice(0, length))) return length
-  }
-  return 0
-}
-
-function isJsonText(value: string): boolean {
+function parseToolArguments(fragments: string, snapshot: string | null): unknown {
   try {
-    JSON.parse(value)
-    return true
-  } catch {
-    return false
+    return JSON.parse(fragments || '{}')
+  } catch (error) {
+    // Never replace valid concatenated arguments. Only a complete, consistent
+    // snapshot may recover a stream whose verbatim concatenation was invalid.
+    if (!snapshot || snapshot === fragments) throw error
+    return JSON.parse(snapshot)
   }
-}
-
-function looksLikeCompleteJson(value: string): boolean {
-  const trimmed = value.trimEnd()
-  return trimmed.endsWith('}') || trimmed.endsWith(']')
 }
 
 function parseContent(value: unknown): string {
