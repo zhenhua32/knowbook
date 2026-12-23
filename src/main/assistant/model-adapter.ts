@@ -1,4 +1,5 @@
 import type { PluginJsonValue } from '@shared/plugin-platform'
+import type { AssistantFailure } from '@shared/assistant-session'
 import { aiTimeoutMilliseconds } from '@shared/ai-timeout'
 import { aiFetchForTimeout, waitForAiResponse } from '../ai-request'
 import { buildAiChatCompletionsEndpoint } from '../ai-service'
@@ -6,7 +7,9 @@ import { buildAiAuthorizationHeader } from '../ai-auth'
 import type { AssistantModelMessage } from './projection'
 import { clonePluginRuntimeJson } from '../plugin-platform/runtime-json'
 
-const MAX_ERROR_BODY_CHARS = 4_000
+export class AssistantProviderError extends Error {
+  constructor(readonly failure: AssistantFailure, message: string) { super(message) }
+}
 
 type FetchImplementation = (
   input: string | URL | Request,
@@ -125,13 +128,16 @@ export class OpenAiCompatibleAssistantModelAdapter implements AssistantModelAdap
           }),
           signal
         }), signal)
-      } catch (error) {
-        throw new Error(`Assistant request failed before the model responded: ${errorMessage(error)}`)
+      } catch {
+        throw new AssistantProviderError('network', 'Assistant request failed before the model responded.')
       }
 
       if (!response.ok) {
-        const body = await waitForAiResponse(response.text(), signal).catch(() => response.statusText)
-        throw new Error(`Assistant request failed (${response.status}): ${body.slice(0, MAX_ERROR_BODY_CHARS)}`)
+        // Error bodies and status text can contain the Authorization header or the prompt.
+        await waitForAiResponse(response.text(), signal).catch(() => signal.throwIfAborted())
+        const failure = [401, 403].includes(response.status) ? 'authentication'
+          : response.status === 429 ? 'rate-limit' : 'service'
+        throw new AssistantProviderError(failure, `Assistant request failed (HTTP ${response.status}).`)
       }
 
       if (response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
@@ -140,8 +146,8 @@ export class OpenAiCompatibleAssistantModelAdapter implements AssistantModelAdap
       let payload: unknown
       try {
         payload = await waitForAiResponse(response.json(), signal)
-      } catch (error) {
-        throw new Error(`Assistant model returned invalid JSON: ${errorMessage(error)}`)
+      } catch {
+        throw new AssistantProviderError('invalid-response', 'Assistant model returned invalid JSON.')
       }
       return parseCompletion(payload, toolByProviderName, this.allowTaggedArgumentRepair)
     } catch (error) {
@@ -149,7 +155,7 @@ export class OpenAiCompatibleAssistantModelAdapter implements AssistantModelAdap
         throw new Error('Assistant request was cancelled.', { cause: error })
       }
       if (timeoutController.signal.aborted) {
-        throw new Error(`Assistant request timed out after ${timeoutMilliseconds} ms.`)
+        throw new AssistantProviderError('timeout', `Assistant request timed out after ${timeoutMilliseconds} ms.`)
       }
       throw error
     } finally {
@@ -291,9 +297,9 @@ async function parseStreamingCompletion(
     } else {
       try {
         arguments_ = clonePluginRuntimeJson(JSON.parse(delta.arguments || '{}'), `Assistant tool ${delta.name} arguments`)
-      } catch (error) {
+      } catch {
         arguments_ = {}
-        argumentsError = `Assistant tool "${delta.name}" returned invalid streaming arguments: ${errorMessage(error)}`
+        argumentsError = `Assistant tool "${tool.name}" returned invalid streaming arguments.`
       }
     }
     nativeToolCalls.push({
@@ -405,9 +411,9 @@ function parseCompletion(
       } else {
         try {
           parsedArguments = clonePluginRuntimeJson(JSON.parse(rawArguments), `Assistant tool ${providerName} arguments`)
-        } catch (error) {
+        } catch {
           parsedArguments = {}
-          argumentsError = `Assistant tool "${providerName}" returned invalid JSON arguments: ${errorMessage(error)}`
+          argumentsError = `Assistant tool "${tool.name}" returned invalid JSON arguments.`
         }
       }
       nativeToolCalls.push({
@@ -655,8 +661,4 @@ function requiredString(value: unknown, label: string, maxLength: number): strin
     throw new Error(`${label} is invalid.`)
   }
   return normalized
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }

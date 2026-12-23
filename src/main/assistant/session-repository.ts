@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import {
   ASSISTANT_EVENT_SURFACES,
+  ASSISTANT_FAILURES,
   assistantApprovalId,
   assistantSessionId,
   assistantTurnId,
@@ -373,6 +374,7 @@ export function assertAssistantEventPayload(type: AssistantEventType, payload: P
       return
     case 'turn.ended':
       assertEnum(payload.status, ['completed', 'cancelled', 'failed', 'interrupted'], 'turn status')
+      if (payload.failure !== undefined) assertEnum(payload.failure, ASSISTANT_FAILURES, 'turn failure')
       return
     case 'step.started':
       if (!Array.isArray(payload.visibleTools) || payload.visibleTools.some((tool) => typeof tool !== 'string')) {

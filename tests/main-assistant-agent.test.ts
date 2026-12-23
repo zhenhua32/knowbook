@@ -462,6 +462,39 @@ test('assistant times out during fetch, JSON, error and streaming reads, and can
   }
 })
 
+test('provider diagnostics never persist echoed credentials or enter subsequent model history', async () => {
+  await withStore(async store => {
+    const secret = 'DEMO-echo-credential'
+    const requests: string[] = []
+    const adapter = new OpenAiCompatibleAssistantModelAdapter({
+      fetchImplementation: async (_url, init) => {
+        requests.push(String(init?.body))
+        if (requests.length === 1) return new Response('Invalid key: ' + secret, { status: 401 })
+        if (requests.length === 2) throw new Error('upstream diagnostic ' + secret)
+        return Response.json({ choices: [{ message: { content: 'ok' } }] })
+      }
+    })
+    const service = new AssistantAgentService(store.assistantSessions, {} as PluginPlatformV2Service, {
+      workspaceId: 'workspace-1',
+      getAiConfig: () => ({ enabled: true, apiKey: secret, baseUrl: 'https://example.invalid', model: 'test' }),
+      modelAdapter: adapter
+    })
+    try {
+      const { id: sessionId } = service.createSession()
+      const send = (text: string) => service.sendMessage({ sessionId, text })
+      assert.equal((await send('first')).status, 'failed')
+      assert.equal((await send('second')).status, 'failed')
+      assert.equal((await send('retry')).status, 'completed')
+      const events = store.assistantSessions.listEvents(sessionId)
+      assert.doesNotMatch(JSON.stringify([events, requests]), /DEMO-echo-credential|upstream diagnostic|Invalid key|执行失败/)
+      assert.deepEqual(events.filter(event => event.type === 'turn.ended').map(event => event.payload.failure),
+        ['authentication', 'network', undefined])
+      assert.equal(events.filter(event => event.type === 'assistant.message').length, 1)
+      assert.ok(!JSON.parse(requests[2]).messages.some((message: {role: string}) => message.role === 'assistant'))
+    } finally { await service.destroy() }
+  })
+})
+
 test('OpenAI-compatible adapter rejects invalid API keys before invoking fetch', async () => {
   let fetchCalled = false
   const adapter = new OpenAiCompatibleAssistantModelAdapter({

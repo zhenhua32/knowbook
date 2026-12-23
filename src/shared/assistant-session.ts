@@ -10,6 +10,8 @@ export type AssistantToolCallId = AssistantId<'tool-call'>
 export type AssistantApprovalId = AssistantId<'approval'>
 
 export type AssistantSessionStatus = 'active' | 'cancelled' | 'error'
+export const ASSISTANT_FAILURES = ['authentication', 'rate-limit', 'network', 'timeout', 'service', 'invalid-response', 'execution'] as const
+export type AssistantFailure = typeof ASSISTANT_FAILURES[number]
 
 export interface AssistantSessionSummary {
   id: AssistantSessionId
@@ -68,6 +70,8 @@ export interface AssistantEventPayloadMap {
   'turn.ended': {
     turnId: AssistantTurnId
     status: 'completed' | 'cancelled' | 'failed' | 'interrupted'
+    /** Local diagnostic only. Never store provider error text in conversation history. */
+    failure?: AssistantFailure
   }
   'step.started': {
     turnId: AssistantTurnId
@@ -225,6 +229,15 @@ export const ASSISTANT_EVENT_SURFACES: Readonly<Record<AssistantEventType, Assis
   'plugin.rollback.completed': 'trajectory',
   'session.cancelled': 'audit-only',
   'session.error': 'audit-only'
+}
+
+/** Older writers stored provider diagnostics as assistant replies. Never replay those replies. */
+export function withoutLegacyAssistantErrors(events: readonly AssistantEvent[]): readonly AssistantEvent[] {
+  const failed = new Set(events.flatMap(event =>
+    event.type === 'step.ended' && event.payload.status === 'failed' ? [event.payload.stepId] : []))
+  if (!failed.size) return events
+  return events.filter(event => event.type !== 'assistant.message'
+    || !failed.has(event.payload.stepId) || !event.payload.text.startsWith('执行失败：'))
 }
 
 export function assistantSessionId(value: string): AssistantSessionId {

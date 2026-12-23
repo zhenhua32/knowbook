@@ -6,6 +6,7 @@ import type {
   AssistantTurnId
 } from '@shared/assistant-session'
 import type { PluginJsonValue } from '@shared/plugin-platform'
+import { withoutLegacyAssistantErrors } from '@shared/assistant-session'
 
 const DEFAULT_MODEL_MESSAGE_LIMIT = 200_000
 const DEFAULT_MODEL_ITEM_LIMIT = 32_000
@@ -67,7 +68,7 @@ export function projectAssistantSession(events: readonly AssistantEvent[]): Assi
     ? [event.payload.stepId] : []))
   let activeTurnId: AssistantTurnId | null = null
 
-  for (const event of events) {
+  for (const event of withoutLegacyAssistantErrors(events)) {
     if (event.surface === 'trajectory') {
       trajectory.push(event)
     }
@@ -138,10 +139,11 @@ export function projectAssistantSession(events: readonly AssistantEvent[]): Assi
 
 /** Selectively derives provider context; audit/plugin lifecycle events never enter it. */
 export function deriveAssistantModelMessages(
-  events: readonly AssistantEvent[],
+  history: readonly AssistantEvent[],
   options: DeriveModelMessagesOptions = {}
 ): AssistantModelMessage[] {
-  assertOrdered(events)
+  assertOrdered(history)
+  const events = withoutLegacyAssistantErrors(history)
   const maxTotal = normalizeLimit(
     options.maxTotalCharacters ?? DEFAULT_MODEL_MESSAGE_LIMIT,
     'Assistant model context limit'

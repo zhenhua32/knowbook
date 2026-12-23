@@ -3,6 +3,7 @@ import test from 'node:test'
 import { act, createElement } from 'react'
 import { JSDOM } from 'jsdom'
 import { AssistantConversation } from '../src/renderer/src/components/AssistantConversation'
+import { deriveAssistantModelMessages, projectAssistantSession } from '../src/main/assistant/projection'
 import {
   ASSISTANT_EVENT_SURFACES,
   assistantApprovalId,
@@ -23,6 +24,22 @@ const turnId = assistantTurnId('activity-turn')
 const stepId = assistantStepId('activity-step')
 const draft = 'Keep this unsent extension request. 保留尚未发送的需求。'
 const recordSelector = '.assistant-tool-event, .assistant-lifecycle-event'
+
+test('failed turns show local guidance and never replay legacy error bodies as assistant text', async () => {
+  const a = eventList('a')
+  a.add('assistant.message', { turnId, stepId, text: '执行失败：401 DEMO-leaked' })
+  a.add('step.ended', { turnId, stepId, status: 'failed' })
+  a.add('turn.ended', { turnId, status: 'failed' })
+  a.add('turn.ended', { turnId: assistantTurnId('denied'), status: 'failed', failure: 'authentication' })
+  assert.deepEqual(projectAssistantSession(a.events).messages, [])
+  assert.deepEqual(deriveAssistantModelMessages(a.events), [])
+  await withConversation({ sessions: { a: a.events }, isZh: true }, async ({ transcript }) => {
+    assert.equal(transcript.querySelectorAll('.assistant-failure').length, 2)
+    assert.equal(transcript.querySelectorAll('.assistant-message').length, 0)
+    assert.doesNotMatch(transcript.textContent!, /DEMO-leaked/)
+    assert.match(transcript.textContent!, /API Key/)
+  })
+})
 
 function event<Type extends AssistantEventType>(sessionId: string, seq: number, type: Type,
   payload: AssistantEventPayloadMap[Type]): AssistantEvent {

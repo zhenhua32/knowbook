@@ -30,6 +30,7 @@ import type {
   ResolvePluginApprovalResult
 } from './plugin-authoring-service'
 import {
+  AssistantProviderError,
   OpenAiCompatibleAssistantModelAdapter,
   type AssistantModelAdapter,
   type AssistantModelToolDefinition
@@ -722,12 +723,6 @@ export class AssistantAgentService {
             }
           })
         }
-        if (!cancelled && failureStepId) {
-          this.append(sessionId, {
-            type: 'assistant.message',
-            payload: { turnId, stepId: failureStepId, text: `执行失败：${errorMessage(error)}` }
-          })
-        }
         if (failureStepId) {
           try {
             this.append(sessionId, {
@@ -742,7 +737,8 @@ export class AssistantAgentService {
         if (latest?.activeTurnId === turnId) {
           this.append(sessionId, {
             type: 'turn.ended',
-            payload: { turnId, status: cancelled ? 'cancelled' : 'failed' }
+            payload: cancelled ? { turnId, status: 'cancelled' }
+              : { turnId, status: 'failed', failure: error instanceof AssistantProviderError ? error.failure : 'execution' }
           })
         }
       }

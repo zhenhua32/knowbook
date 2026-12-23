@@ -1,6 +1,7 @@
 import { Component, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { isImeKeyboardEvent } from '../utils/imeKeyboard'
 import { AiAnswerContent } from './AiAnswerContent'
+import { withoutLegacyAssistantErrors, type AssistantFailure } from '@shared/assistant-session'
 import type {
   AssistantApprovalId,
   AssistantEvent,
@@ -612,6 +613,7 @@ export function assistantSessionLabel(session: Pick<AssistantSessionSummary, 'cr
 type LifecycleRecord = { eventType: AssistantEvent['type']; status: string; detail: string }
 
 type ProjectionItem =
+  | { kind: 'failure'; key: string; failure: AssistantFailure }
   | { kind: 'message'; key: string; role: 'user' | 'assistant'; text: string; streaming?: boolean }
   | { kind: 'tool'; key: string; toolCallId: string; tool: string; status: string; detail?: string }
   | ({ kind: 'lifecycle'; key: string; runId?: string; history?: LifecycleRecord[] } & LifecycleRecord)
@@ -631,7 +633,7 @@ type ActivityGrouping = {
 }
 
 function completedActivity(item: ProjectionItem): boolean {
-  return item.kind !== 'message' && (item.status === 'succeeded' || item.status === 'passed')
+  return item.kind !== 'message' && item.kind !== 'failure' && (item.status === 'succeeded' || item.status === 'passed')
     && !(item.kind === 'lifecycle' && item.history?.some(step => ['failed', 'warning', 'cancelled'].includes(step.status)))
 }
 
@@ -703,7 +705,22 @@ class AssistantTranscriptItems extends Component<TranscriptItemsProps, ActivityG
   }
 }
 
+const assistantFailures: Record<AssistantFailure, [string, string]> = {
+  authentication: ['服务商拒绝了请求，请检查 API Key 和模型权限。', 'The provider denied access. Check the API key and model permissions.'],
+  'rate-limit': ['请求受限，请稍后重试或检查服务额度。', 'Request limit reached. Try again later or check the quota.'],
+  network: ['无法连接 AI 服务，请检查网络和服务地址。', 'Cannot reach the AI service. Check the connection and endpoint.'],
+  timeout: ['请求超时，可在配置中心延长超时时间。', 'Request timed out. You can increase the timeout in Settings.'],
+  service: ['AI 服务请求失败，请检查服务配置或稍后重试。', 'AI request failed. Check the service settings or try again later.'],
+  'invalid-response': ['AI 服务返回的内容无法解析。', 'The AI response could not be read.'],
+  execution: ['助手未完成任务，请检查执行记录后再试。', 'The assistant could not finish. Review the activity before retrying.']
+}
+
 function renderTranscriptItem(item: ProjectionItem, isZh: boolean): ReactNode {
+  if (item.kind === 'failure') return (
+    <p className="assistant-failure ai-context-error" role="alert" key={item.key}>
+      {assistantFailures[item.failure][isZh ? 0 : 1]}
+    </p>
+  )
   if (item.kind === 'message') return (
     <div className={`assistant-message assistant-message-${item.role}`} key={item.key}>
       <span>{item.role === 'user' ? (isZh ? '你' : 'You') : 'KnowBook AI'}</span>
@@ -758,8 +775,10 @@ export function projectEvents(events: readonly AssistantEvent[]): {
       if (decision && decision !== 'allowed-once') run.detail += ` · ${decision}`
     }
   }
-  for (const event of events) {
-    if (event.type === 'user.message') {
+  for (const event of withoutLegacyAssistantErrors(events)) {
+    if (event.type === 'turn.ended' && event.payload.status === 'failed') {
+      items.push({ kind: 'failure', key: event.id, failure: event.payload.failure ?? 'execution' })
+    } else if (event.type === 'user.message') {
       items.push({
         kind: 'message',
         key: event.id,
