@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { AssistantSessionId } from '@shared/assistant-session'
 import type {
   PluginV2Details,
   PluginV2InstallationSummary,
@@ -176,6 +177,7 @@ export function PluginsSection({
   const [preserveUninstallData, setPreserveUninstallData] = useState(true)
   const uninstallReturnFocusRef = useRef<HTMLElement | null>(null)
   const [customizerDrafts, setCustomizerDrafts] = useState<Record<string, string>>({})
+  const customizerSessions = useRef(new Map<string, AssistantSessionId>())
   const [systemAcknowledgements, setSystemAcknowledgements] = useState<Record<string, boolean>>({})
   const [systemPluginIdConfirmations, setSystemPluginIdConfirmations] = useState<Record<string, string>>({})
   const [osPersistenceAcknowledgements, setOsPersistenceAcknowledgements] = useState<Record<string, boolean>>({})
@@ -830,6 +832,8 @@ export function PluginsSection({
               aiEnabled={aiEnabled}
               hasApiKey={hasApiKey}
               initialDraft={customizerDraft}
+              initialSessionId={customizerSessions.current.get(customizingPlugin.pluginId) ?? null}
+              onSessionCreated={id => { customizerSessions.current.set(customizingPlugin.pluginId, id) }}
               isZh={isZh}
               key={customizingPlugin.pluginId}
               newSessionTitle={isZh ? `定制 · ${customizingPlugin.name}` : `Customize · ${customizingPlugin.name}`}

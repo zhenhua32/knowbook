@@ -301,6 +301,50 @@ for (const outcome of ['success', 'failure'] as const) {
   })
 }
 
+test('plugin customization starts isolated, resumes its own session and never falls back to recent chats', async () => {
+  let sessions = [session('travel')]
+  const sent: string[] = [], read: string[] = []
+  let refresh!: () => void
+  let pluginSession: import('../src/shared/assistant-session').AssistantSessionId | null = null
+  await withWorkspace({
+    listAssistantSessions: async () => sessions,
+    getAssistantSessionEvents: async (id: string) => { read.push(id); return [message(id, id)] },
+    onAssistantSessionChanged: (listener: (event: { sessionId: string }) => void) => {
+      refresh = () => listener({ sessionId: 'travel' })
+      return () => {}
+    },
+    createAssistantSession: async () => {
+      const created = session('notes')
+      sessions = [...sessions, created]
+      return created
+    },
+    sendAssistantMessage: async (input: { sessionId: string }) => { sent.push(input.sessionId) }
+  }, async ({ document, window, render }) => {
+    const open = (key: string) => render(createElement(AssistantConversation, {
+      key, activeDocumentId: null, aiEnabled: true, hasApiKey: true, isZh: true,
+      initialDraft: '调整提醒', initialSessionId: pluginSession, onSessionCreated: id => { pluginSession = id }
+    }))
+    const select = () => document.querySelector<HTMLSelectElement>('.assistant-session-select')!
+    await open('first')
+    await act(async () => refresh())
+    assert.equal(select().value, '')
+    assert.equal(read.length, 0)
+    await act(async () => document.querySelector<HTMLButtonElement>('.assistant-composer button')!.click())
+    assert.deepEqual(sent, ['notes'])
+    await open('reopen')
+    assert.equal(select().value, 'notes')
+    sessions = [session('travel')]
+    await act(async () => refresh())
+    assert.equal(select().value, '')
+    assert.ok(!read.includes('travel'))
+    await act(async () => {
+      select().value = 'travel'
+      select().dispatchEvent(new window.Event('change', { bubbles: true }))
+    })
+    assert.equal(select().value, 'travel')
+  })
+})
+
 test('a delayed initial session list cannot replace a newly created session', async () => {
   let resolveList!: (sessions: unknown[]) => void
   await withWorkspace({ listAssistantSessions: () => new Promise(resolve => { resolveList = resolve }),

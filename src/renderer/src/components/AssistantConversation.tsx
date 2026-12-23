@@ -29,6 +29,9 @@ type AssistantConversationProps = {
   hasApiKey: boolean
   isZh: boolean
   initialDraft?: string
+  /** Omitted on the general assistant. Null opens a fresh, uncreated conversation. */
+  initialSessionId?: AssistantSessionId | null
+  onSessionCreated?: (id: AssistantSessionId) => void
   newSessionTitle?: string
   onDraftChange?: (draft: string) => void
   showConfigurationHint?: boolean
@@ -43,6 +46,8 @@ export function AssistantConversation({
   hasApiKey,
   isZh,
   initialDraft = '',
+  initialSessionId,
+  onSessionCreated,
   newSessionTitle,
   onDraftChange,
   showConfigurationHint = true,
@@ -52,7 +57,8 @@ export function AssistantConversation({
 }: AssistantConversationProps) {
   const promptHintId = useId()
   const [sessions, setSessions] = useState<AssistantSessionSummary[]>([])
-  const [selectedId, setSelectedId] = useState<AssistantSessionId | null>(null)
+  const useRecentSession = initialSessionId === undefined
+  const [selectedId, setSelectedId] = useState<AssistantSessionId | null>(initialSessionId ?? null)
   const [events, setEvents] = useState<AssistantEvent[]>([])
   const [draft, setDraft] = useState(initialDraft)
   const [busy, setBusy] = useState(false)
@@ -127,11 +133,11 @@ export function AssistantConversation({
       setSessions(next)
       setSelectedId((current) => current && next.some((session) => session.id === current)
         ? current
-        : next[0]?.id ?? null)
+        : useRecentSession ? next[0]?.id ?? null : null)
     } catch (reason) {
       if (mountedRef.current && sessionsRequestId.current === requestId) throw reason
     }
-  }, [])
+  }, [useRecentSession])
 
   const refreshEvents = useCallback((sessionId: AssistantSessionId, throughSeq?: number): Promise<void> => {
     if (!mountedRef.current || selectedIdRef.current !== sessionId) return Promise.resolve()
@@ -352,12 +358,13 @@ export function AssistantConversation({
     selectedIdRef.current = created.id
     selectionVersion.current += 1
     setSelectedId(created.id)
+    onSessionCreated?.(created.id)
     sessionsRef.current = [created, ...sessionsRef.current.filter(session => session.id !== created.id)]
     setSessions(sessionsRef.current)
     setLoading(false)
     setEvents([])
     return created
-  }, [activeDocumentId, newSessionTitle, updateTranscriptNavigation])
+  }, [activeDocumentId, newSessionTitle, onSessionCreated, updateTranscriptNavigation])
 
   const send = useCallback(async () => {
     const text = draft.trim()
@@ -445,7 +452,9 @@ export function AssistantConversation({
           }}
           value={selectedId ?? ''}
         >
-          {sessions.length === 0 ? <option value="">{isZh ? '尚无对话' : 'No sessions yet'}</option> : null}
+          {!useRecentSession
+            ? <option value="">{isZh ? '新对话' : 'New session'}</option>
+            : sessions.length === 0 ? <option value="">{isZh ? '尚无对话' : 'No sessions yet'}</option> : null}
           {sessions.map((session) => (
             <option key={session.id} value={session.id}>{assistantSessionLabel(session)}</option>
           ))}
