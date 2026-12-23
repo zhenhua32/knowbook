@@ -8,6 +8,7 @@ import { usePluginManagement } from './usePluginManagement'
 type PluginsSectionProps = ComponentProps<typeof PluginsSection>
 
 type UsePluginsDomainParams = {
+  flushPendingChanges: () => Promise<boolean>
   homeData: HomeData
   onDraftSummaryChange: Dispatch<SetStateAction<string>>
   onHomeDataChange: Dispatch<SetStateAction<HomeData>>
@@ -19,6 +20,7 @@ type UsePluginsDomainParams = {
 }
 
 export function usePluginsDomain({
+  flushPendingChanges,
   homeData,
   onDraftSummaryChange,
   onHomeDataChange,
@@ -35,6 +37,7 @@ export function usePluginsDomain({
   const systemPlugins = homeData.systemPlugins ?? []
 
   const pluginState = usePluginManagement({
+    flushPendingChanges,
     selectedDocumentId,
     selectedDocument,
     ui,

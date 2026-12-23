@@ -36,6 +36,7 @@ async function withManagement(load: Loader, api: MockApi, run: (context: {
   let selected = 'source', state!: State, mounted = true
   function Harness() {
     state = usePluginManagement({ selectedDocumentId: selected, selectedDocument: { id: selected, summary: selected } as DocumentDetail,
+      flushPendingChanges: async () => true,
       ui: getUiText('en-US'), onHomeDataChange: value => homeChanges.push(typeof value === 'function' ? value({} as HomeData) : value),
       onSelectedDocumentChange: value => detailChanges.push(value), onDraftSummaryChange: value => summaries.push(value),
       onMessage: (...values) => messages.push(values) }, load)

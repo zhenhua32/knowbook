@@ -23,6 +23,17 @@ test('Full Trust renderer Main calls bind the owning identity and reject a deact
   })
   try {
     const api = await registry.activatePlugin({ id: 'activity-pulse', version: '3.0.0', revisionHash: 'sha256:current' }, () => undefined)
+    const failed = registry.bindDocumentEditor('editing', async () => { throw new Error('save failed') })
+    await assert.rejects(api.invokeMain('summarize', { documentId: 'editing' }), /save failed/)
+    failed()
+    let release!: () => void
+    const unbind = registry.bindDocumentEditor('editing', () => new Promise<void>(resolve => { release = resolve }))
+    const action = api.invokeMain('summarize', { documentId: 'editing' })
+    unbind()
+    registry.bindDocumentEditor('editing', async () => {})
+    release()
+    await assert.rejects(action, /Document changed/)
+    assert.equal(calls.length, 0)
     assert.deepEqual(await api.invokeMain('snapshot', { count: 2 }), { received: { count: 2 } })
     assert.deepEqual(calls[0], {
       pluginId: 'activity-pulse', revisionHash: 'sha256:current', method: 'snapshot', input: { count: 2 }

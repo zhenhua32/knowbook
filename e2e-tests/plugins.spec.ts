@@ -241,6 +241,16 @@ test.describe('Plugin systems @electron', () => {
       await ensureDocumentMetadataEditor(context.page)
       await expect(context.page.locator('.document-summary-card .editor-textarea').first()).toHaveValue('E2E 前缀：第一段 正文')
       expect(await context.page.evaluate(async (id) => (await window.knowbook.getDocumentDetail(id))?.summary, documentId)).toBe('E2E 前缀：第一段 正文')
+      // Invoke immediately, before the 800 ms editor autosave.
+      const body = context.page.locator('textarea.block-inline-textarea').last()
+      await body.fill('修改后的正文')
+      await context.page.getByTestId('activity-pulse-action').getByRole('button').click()
+      await expect(context.page.locator('.document-summary-card .editor-textarea').first()).toHaveValue('E2E 前缀：修改后的正文')
+      await expect(body).toHaveValue('修改后的正文')
+      expect(await context.page.evaluate(async id => {
+        const saved = await window.knowbook.getDocumentDetail(id)
+        return [saved?.blocks[0].content, saved?.summary]
+      }, documentId)).toEqual(['修改后的正文', 'E2E 前缀：修改后的正文'])
       await closeElectronApp(context, { preserveUserData: true })
       context = null
       context = await launchElectronApp({}, { userDataRoot: retainedRoot })

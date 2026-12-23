@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createColdBlockPopup } from '../utils/coldBlockPopup'
+import { fullTrustPluginRegistry } from '../full-trust-plugin-registry'
 import type { createPluginManagementActions, PluginManagementContext, UsePluginManagementParams } from './pluginManagementActions'
 
 type Actions = ReturnType<typeof createPluginManagementActions>
@@ -49,6 +50,15 @@ export function usePluginManagement(params: UsePluginManagementParams, loadActio
     return () => { mounted.current = false; lifecycle.current++; pending.current.clear() }
   }, [])
 
+  const flushEditor = useCallback(async () => {
+    if (!await latest.current.flushPendingChanges()) throw new Error(latest.current.ui.documentSaveFailed)
+  }, [])
+  useLayoutEffect(() => {
+    if (params.selectedDocumentId) {
+      return fullTrustPluginRegistry.bindDocumentEditor(params.selectedDocumentId, flushEditor)
+    }
+  }, [params.selectedDocumentId, flushEditor])
+
   const invoke = useCallback(async (name: keyof Actions, args: unknown[]) => {
     if (!mounted.current) return
     const snapshot = latest.current, generation = lifecycle.current, session = documentSession.current.revision
@@ -88,6 +98,10 @@ export function usePluginManagement(params: UsePluginManagementParams, loadActio
       const module = await request
       loaded = true
       if (!isCurrent() || documentAction && !ownsDocument() || cold?.vetoed()) return
+      if (documentAction) {
+        await flushEditor()
+        if (!ownsDocument()) return
+      }
       cold?.dispose()
       const action = module.createPluginManagementActions(context)[name] as (...values: unknown[]) => Promise<void>
       await action(...args)
@@ -103,7 +117,7 @@ export function usePluginManagement(params: UsePluginManagementParams, loadActio
         else if (!directory && !restart) setPluginBusyId(null)
       }
     }
-  }, [])
+  }, [flushEditor])
   const actions = useMemo(() => Object.fromEntries(actionNames.map(name =>
     [name, (...args: unknown[]) => invoke(name, args)])) as Actions, [invoke])
   return { pluginBusyId, pluginActionBusyKey, pluginInventoryBusy, ...actions }

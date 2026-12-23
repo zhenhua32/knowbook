@@ -40,6 +40,7 @@ export function useAppFeatureDomains({
   })
 
   const plugins = usePluginsDomain({
+    flushPendingChanges: documents.flushPendingChanges,
     homeData: shell.homeData,
     onDraftSummaryChange: documents.setDraftSummary,
     onHomeDataChange: shell.setHomeData,

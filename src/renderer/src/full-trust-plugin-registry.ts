@@ -242,6 +242,15 @@ export class FullTrustPluginRegistry {
   private readonly pendingSlotPublishes = new Set<PluginUiSlot>()
   private pendingCommandPublish = false
   private pendingPagePublish = false
+  private documentEditor: { id: string; flush: () => Promise<void> } | null = null
+
+  bindDocumentEditor(id: string, flush: () => Promise<void>): () => void {
+    const binding = { id, flush }
+    this.documentEditor = binding
+    return () => {
+      if (this.documentEditor === binding) this.documentEditor = null
+    }
+  }
 
   get currentPlugin(): Readonly<FullTrustRendererPluginIdentity> | null {
     return this.activatingPlugin?.identity ?? null
@@ -484,6 +493,17 @@ export class FullTrustPluginRegistry {
       ReactDOMClient,
       invokeMain: async (method: string, input?: SystemPluginServiceRpcJson) => {
         this.assertActiveRecord(record)
+        // Existing v3 actions target the editor by documentId. Main reads from
+        // SQLite, so finish the editor's pending write before dispatching them.
+        const editor = this.documentEditor
+        if (editor && input && typeof input === 'object' && !Array.isArray(input)
+          && input.documentId === editor.id) {
+          await editor.flush()
+          this.assertActiveRecord(record)
+          if (this.documentEditor !== editor || input.documentId !== editor.id) {
+            throw new Error('Document changed before the plugin action could run.')
+          }
+        }
         const result = await window.knowbook.invokeSystemPluginMain({
           pluginId: record.identity.id,
           revisionHash: record.identity.revisionHash,

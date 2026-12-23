@@ -49,7 +49,7 @@ module.exports = {
       const body = first.content.trim().replace(/\s+/g, ' ').slice(0, 80)
       const summary = prefix.trim() ? `${prefix}${body}` : body
       await api.documents.update(documentId, {
-        title: document.title, blocks: document.blocks, summary
+        expectedUpdatedAt: document.updatedAt, title: document.title, blocks: document.blocks, summary
       })
       console.info(`Activity Pulse: 已从首个内容块更新“${document.title}”的摘要。`)
       return { message: '已从首个非空内容块更新摘要。', refreshDocument: true }

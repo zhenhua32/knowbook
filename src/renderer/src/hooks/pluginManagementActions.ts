@@ -11,6 +11,7 @@ import type {
 import type { UiText } from '../i18n'
 
 export type UsePluginManagementParams = {
+  flushPendingChanges: () => Promise<boolean>
   selectedDocumentId: string | null
   selectedDocument: DocumentDetail | null
   ui: UiText
