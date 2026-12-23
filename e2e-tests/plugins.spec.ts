@@ -76,7 +76,8 @@ test.describe('Plugin systems @electron', () => {
       await expect(details.getByText(uiText('Current permissions', '当前权限'))).toBeVisible()
       await expect(details).toContainText('documents.read@1')
       await expect(details.getByText(uiText('Revision history', '版本历史'))).toBeVisible()
-      await expect(details).toContainText('1.0.0')
+      await expect(details).toContainText('1.0.1')
+      await expect(details).not.toContainText('ai.automation.summarize-document@1')
       await expect(details.getByText(uiText('Recent runtime logs', '最近运行日志'))).toBeVisible()
       const layout = await page.evaluate(() => {
         const bounds = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()

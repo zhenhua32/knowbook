@@ -753,14 +753,7 @@ function initializeServices(emptyReceiver: boolean): void {
         })
         notifyWorkspaceMutation()
       },
-      runDocumentSummaryAutomation: async (documentId) => {
-        const config = store.getAiConfigPublic()
-        if (!config.enabled || !config.autoSummaryOnSave || !getDecryptedAiApiKey()) {
-          return { summaryGenerated: false }
-        }
-        const result = await runDocumentAiAutomations(documentId)
-        return { summaryGenerated: result.summaryGenerated }
-      },
+      runDocumentSummaryAutomation: runEnabledDocumentSummary,
       notify: (notification) => {
         if (mainWindow && !mainWindow.webContents.isDestroyed()) {
           mainWindow.webContents.send('knowbook:plugin-notification', notification)
@@ -1325,11 +1318,25 @@ function createWindow(): ElectronBrowserWindow {
   return mainWindow
 }
 
-function registerWorkspaceEventHandlers(): void {
+function registerWorkspaceEventHandlers(restoredDatabaseSafeMode: boolean): void {
   workspaceEventBus.subscribe((event) => {
     const record = createWorkspaceEventRecord(event)
     store.recordWorkspaceEvent(record)
   })
+
+  // The workspace preference must also work without a running plugin runtime.
+  // A save must not wait for the model, or send data during restore recovery.
+  if (!restoredDatabaseSafeMode) {
+    workspaceEventBus.subscribe(event => {
+      if (event.type !== 'document.updated') return
+      setImmediate(() => {
+        if (editorCloseBarrier.isShuttingDown()) return
+        void runEnabledDocumentSummary(event.documentId).catch(error => {
+          console.warn('Automatic document summary failed.', error)
+        })
+      })
+    })
+  }
 
   workspaceEventBus.subscribe((event) => {
     setImmediate(() => {
@@ -2828,6 +2835,15 @@ async function previewDocumentBlockAiEdit(
   }
 }
 
+async function runEnabledDocumentSummary(documentId: string) {
+  const config = store.getAiConfigPublic()
+  if (!config.enabled || !config.autoSummaryOnSave || !config.hasApiKey) {
+    return { summaryGenerated: false }
+  }
+  const { summaryGenerated } = await runDocumentAiAutomations(documentId)
+  return { summaryGenerated }
+}
+
 async function runDocumentAiAutomations(documentId: string): Promise<RunDocumentAiAutomationsResult> {
   const aiConfig = store.getAiConfigPublic()
   if (!aiConfig.enabled) {
@@ -3349,7 +3365,7 @@ if (hasSingleInstanceLock && (databaseRestoreRequested || maintenanceArgumentErr
     registerAssetPreviewProtocol()
     registerPluginUiProtocol()
     appUpdateManager.initialize()
-    registerWorkspaceEventHandlers()
+    registerWorkspaceEventHandlers(restoredDatabaseSafeMode)
     registerIpcHandlers()
     if (process.env['KNOWBOOK_PACKAGED_PLUGIN_RUNTIME_SMOKE'] === '1' && !restoredDatabaseSafeMode) {
       void pluginPlatformV2.activateBuiltinPlugins().then(() => {

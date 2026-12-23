@@ -420,6 +420,25 @@ test.describe('AI Settings @electron', () => {
         )
 
         await expect(getSummaryInput(page)).toHaveValue(generatedSummary)
+        // The preference belongs to the workspace, independent of the sample plugin.
+        for (const enabled of [false, true]) {
+          const id = await page.evaluate(async active => {
+            await window.knowbook.setPluginV2Enabled({ pluginId: 'activity-pulse-v2', enabled: active })
+            const doc = await window.knowbook.createDocument(null)
+            await window.knowbook.updateDocument(doc.id, {
+              title: 'Summary with Activity Pulse ' + String(active),
+              summary: '',
+              blocks: [{ type: 'text', depth: 0, checked: false,
+                content: 'Saving this document should trigger exactly one summary even when Activity Pulse is disabled.' }]
+            })
+            return doc.id
+          }, enabled)
+          await expect.poll(() => page.evaluate(async key => (await window.knowbook.getDocumentDetail(key))?.summary, id))
+            .toBe(generatedSummary)
+          const matching = mockAiServer.requests.filter(request =>
+            request.body.includes('Document title: Summary with Activity Pulse ' + String(enabled)))
+          expect(matching).toHaveLength(1)
+        }
       })
     } finally {
       await mockAiServer.close()
