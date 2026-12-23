@@ -259,6 +259,7 @@ export function DocumentsPage({
     summaryCardProps
   } = useDocumentsDetailPresentation({
     aiAnswer: ai.aiAnswer,
+    aiSources: ai.aiSources,
     aiAnsweredPrompt: ai.aiAnsweredPrompt,
     aiAnswerError: ai.aiAnswerError,
     aiFailedPrompt: ai.aiFailedPrompt,

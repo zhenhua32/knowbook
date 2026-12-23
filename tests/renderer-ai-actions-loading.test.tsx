@@ -161,6 +161,39 @@ test('cancel ignores a cold question and a late reply without touching a newer q
   })
 })
 
+test('reviewing notes freezes the exact excerpts across retries and isolates sent sources from later searches', async () => {
+  const requests: Parameters<ElectronApi['askAiAboutDocument']>[0][] = []
+  const note = (id: string) => ({ documentId: id, title: id, path: id, snippet: 'Excerpt ' + id, summary: '', score: 1, contentHash: 'hash-' + id })
+  let count = 0
+  await withAi(async () => actions, {
+    searchSemanticNotes: async () => ++count === 1 ? [note('a'), note('b')] : [note('new')],
+    askAiAboutDocument: async input => {
+      requests.push(input)
+      if (requests.length === 1) throw new Error('retry this')
+      return { answer: 'answer', references: [note('a')] }
+    }
+  }, async context => {
+    const search = await context.begin(state => state.findRelatedNotesForPrompt())
+    await context.settle(() => {}, search.completion)
+    await context.edit(state => state.aiSources.setReview({ ...state.aiSources.review!,
+      notes: [note('a'), { ...note('b'), excluded: true }] }))
+    const first = await context.begin(state => state.askAiOnSelectedDocument())
+    await context.settle(() => {}, first.completion)
+    assert.deepEqual(requests[0].reviewedNotes, [{ documentId: 'a', contentHash: 'hash-a' }])
+    await context.edit(state => state.setAiPromptDraft('another question'))
+    const retry = await context.begin(state => state.retryFailedAiRequest())
+    await context.settle(() => {}, retry.completion)
+    assert.deepEqual(requests[1], requests[0])
+    const next = await context.begin(state => state.findRelatedNotesForPrompt())
+    await context.settle(() => {}, next.completion)
+    assert.deepEqual(context.state().aiSources.reply?.references, [note('a')])
+    assert.deepEqual(context.state().aiContextResults, [note('new')])
+    await context.select('other')
+    assert.equal(context.state().aiSources.reply, null)
+    assert.equal(context.state().aiSources.review, null)
+  })
+})
+
 test('summary results respect edits, no-op results, document switches and the revision for the next save', async () => {
   for (const scenario of ['unchanged', 'existing draft', 'typed', 'edited then cleared', 'no result', 'switched']) {
     const response = deferred<{ summaryGenerated: boolean }>()

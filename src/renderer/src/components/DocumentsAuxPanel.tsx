@@ -4,6 +4,7 @@ import type { UiText } from '../i18n'
 import { isImeKeyboardEvent } from '../utils/imeKeyboard'
 import { WorkspaceIcon } from './WorkspaceIcon'
 import { AiAnswerCard } from './AiAnswerCard'
+import { AiNotePreview, AiSourcesHint } from './AiNoteSources'
 import { AiRequestError } from './AiRequestError'
 import { AiSummaryButton } from './AiSummaryButton'
 import { useAuxiliaryFocusVisibility } from '../hooks/useAuxiliaryFocusVisibility'
@@ -36,6 +37,7 @@ type DocumentsAuxPanelProps = {
   documentId: string
   aiContextError: string
   aiContextResults: SemanticSearchResult[]
+  aiSources?: import('../hooks/aiStateActions').AiSources
   onOpenDocument: (documentId: string) => void
   aiAnswer: string
   aiAnsweredPrompt: string
@@ -215,11 +217,12 @@ export function DocumentsAuxPanel(props: DocumentsAuxPanelProps) {
                 running={aiAutomationsRunning} onRun={onRunEnabledAutomations} />
             </div>
             <p className="mini-hint document-aux-ai-shortcut" id={promptHintId}>{isZh ? 'Enter 换行 · Ctrl / ⌘ + Enter 发送' : 'Enter for a new line · Ctrl / ⌘ + Enter to send'}</p>
+            <AiSourcesHint sources={props.aiSources} isZh={isZh} prompt={aiPromptDraft} />
             {aiAsking ? <div className="document-aux-ai-pending" role="status">{isZh ? '正在结合文档思考…' : 'Thinking with your document…'}</div> : null}
             {aiAnswerError ? <AiRequestError isZh={isZh} error={aiAnswerError} failedPrompt={aiFailedPrompt}
               busy={aiAsking} canRetry={canUseAi} onRetry={onRetryAi} /> : null}
             {aiAnswer && !aiAnswerError && !aiAsking ? (
-              <AiAnswerCard className="document-aux-ai-answer" content={aiAnswer} prompt={aiAnsweredPrompt} isZh={isZh} />
+              <AiAnswerCard className="document-aux-ai-answer" sources={props.aiSources} onOpenDocument={onOpenDocument} content={aiAnswer} prompt={aiAnsweredPrompt} isZh={isZh} />
             ) : null}
             {aiContextSearching ? <p className="mini-hint" role="status">{isZh ? '正在检索本地笔记…' : 'Searching local notes…'}</p> : null}
             {aiContextError ? <div className="document-aux-ai-search-error" role="alert">
@@ -229,23 +232,8 @@ export function DocumentsAuxPanel(props: DocumentsAuxPanelProps) {
               </button>
             </div> : null}
             {aiContextResults.length > 0 ? (
-              <div className="ai-context-list">
-                {aiContextResults.map((result) => (
-                  <button
-                    className="ai-context-card"
-                    key={`${result.documentId}-${result.path}`}
-                    onClick={() => onOpenDocument(result.documentId)}
-                    type="button"
-                  >
-                    <div className="ai-context-head">
-                      <strong className="ai-context-title">{result.title}</strong>
-                      <span className="ai-context-score">{ui.matchPercent(Math.round(result.score * 100))}</span>
-                    </div>
-                    <span className="ai-context-path">{result.path}</span>
-                    <span className="ai-context-snippet">{result.snippet || result.summary || ui.common.noPreviewAvailable}</span>
-                  </button>
-                ))}
-              </div>
+              <AiNotePreview sources={props.aiSources} notes={aiContextResults} prompt={aiPromptDraft}
+                onOpenDocument={onOpenDocument} isZh={isZh} ui={ui} />
             ) : !aiContextSearching && !aiContextError && aiPromptDraft.trim() ? (
               <p className="mini-hint">{aiContextHasSearched
                 ? (isZh ? '没有找到相关笔记。试试更具体的关键词。' : 'No related notes found. Try more specific keywords.')

@@ -6,6 +6,8 @@ import { createBackupRevisionReader } from './canonical-backup-revision'
 import { nextSiblingTitle } from './document-sibling-title'
 import { prepareDocumentSuggestions } from './document-suggestions'
 import { createAiBlockReader } from './ai-document-context'
+import { relatedNoteExcerpt, relatedNoteTerms } from '../../shared/semantic-search'
+import { documentSummaryText } from '../../shared/documentSummary'
 import { readConfirmedSyncedBackupV3PublicationClaimOwned, readConfirmedSyncedBackupV3PublicationOwned } from './synced-backup-v3-publication-read'
 import { isTaskBlockType, isOrderedListBlockType, canBlockHaveParent, canBlockNestUnder, isListBlockType } from '@shared/blockTypes'
 import { assertColumnStructure } from '@shared/columns'
@@ -105,7 +107,8 @@ import { WorkspaceSearchRepository } from './workspace-search'
 import { SyncedEditingSessionRepository } from './synced-editing-session'
 import { readEditorRecoveryWorkspace } from './synced-editing-fence'
 import type { OpenSyncedEditingSessionInput, OpenSyncedEditingSessionResult, SyncedEditingMethod, SyncedEditingRequest, SyncedEditingResult } from '../../shared/synced-editing-session'
-import { resolveWorkspaceSearchOccurrence, resolveSyncedInlineInstance, resolveSyncedStoredBlockLink } from './workspace-search-occurrences'
+import { canonicalSearchOccurrencesSql, registerCanonicalSearchFunctions, resolveWorkspaceSearchOccurrence,
+  resolveSyncedInlineInstance, resolveSyncedStoredBlockLink } from './workspace-search-occurrences'
 import { resolveSyncedCanonicalBlockAddress } from './synced-canonical-block-navigation'
 import type { WorkspaceSearchOccurrence, WorkspaceSearchOccurrenceResult } from '../../shared/workspace-search-occurrence'
 import type { ResolveSyncedInlineInstanceInput, SyncedInlineInstanceResult } from '../../shared/workspace-search-occurrence'
@@ -334,7 +337,6 @@ export interface SemanticSearchCandidate {
   summary: string
   snippet: string
   content: string
-  contentHash: string
 }
 
 export interface ExportDocument {
@@ -2269,12 +2271,12 @@ export class KnowbookStore {
     input: AskAiInput,
     relatedNotes: Array<{ title: string; path: string; summary: string; content: string }> = []
   ): string {
-    return this.prepareAiQuestion(input, relatedNotes).prompt
+    return this.prepareAiQuestion(input, relatedNotes.map(note => ({ ...note, snippet: note.content }))).prompt
   }
 
   prepareAiQuestion(
     input: AskAiInput,
-    relatedNotes: Array<{ title: string; path: string; summary: string; content: string }> = []
+    relatedNotes: Pick<SemanticSearchResult, 'title' | 'path' | 'snippet'>[] = []
   ) {
     const detail = this.getDocumentDetail(input.documentId)
     if (!detail) {
@@ -2290,8 +2292,7 @@ export class KnowbookStore {
           ...relatedNotes.map((note, index) => [
             `Context ${index + 1}: ${note.title}`,
             `Path: ${note.path}`,
-            `Summary: ${note.summary || '(empty)'}`,
-            note.content
+            note.snippet
           ].join('\n'))
         ]
       : ['Related workspace context: none']
@@ -2374,84 +2375,64 @@ export class KnowbookStore {
     return this.readSetting('ai.apiKey')
   }
 
+  searchRelatedNotes(input: SearchSemanticNotesInput, reviewedNotes?: AskAiInput['reviewedNotes']): SemanticSearchResult[] {
+    if (!input.query.trim() || (reviewedNotes !== undefined && !reviewedNotes.length)) return []
+    const terms = relatedNoteTerms(input.query)
+    const results: SemanticSearchResult[] = []
+    for (const candidate of this.getSemanticSearchCandidates(input)) {
+      const { documentId, title, path, summary, content } = candidate
+      const excerpt = relatedNoteExcerpt(terms, title, path, documentSummaryText(summary) + '\n' + content)
+      if (!excerpt) continue
+      const contentHash = createHash('sha256').update(JSON.stringify([title, path, excerpt.snippet])).digest('hex')
+      if (reviewedNotes && !reviewedNotes.some(note => note.documentId === documentId && note.contentHash === contentHash)) continue
+      results.push({ documentId, title, path, summary: '', contentHash, ...excerpt })
+    }
+    return results.sort((a, b) => b.score - a.score).slice(0, Math.min(Math.max(input.limit ?? 4, 1), 8))
+  }
+
   getSemanticSearchCandidates(
     input: Pick<SearchSemanticNotesInput, 'excludeDocumentId'> & Partial<Pick<SearchSemanticNotesInput, 'query'>> = {}
   ): SemanticSearchCandidate[] {
     const normalizedQuery = input.query?.trim() ?? ''
-    const ftsMatchQuery = this.buildFtsPhraseQuery(normalizedQuery)
-    const likeQuery = `%${this.escapeLikePattern(normalizedQuery)}%`
-    const documents = !normalizedQuery
-      ? input.excludeDocumentId
-        ? this.db.prepare(`
-        SELECT id, title, path, summary
-        FROM documents
-        WHERE id != ?
-        ORDER BY path ASC
-      `).all(input.excludeDocumentId) as SemanticSearchDocumentRow[]
-        : this.db.prepare(`
-        SELECT id, title, path, summary
-        FROM documents
-        ORDER BY path ASC
-      `).all() as SemanticSearchDocumentRow[]
-      : ftsMatchQuery
-        ? this.db.prepare(`
-        WITH matched_documents AS (
-          SELECT document_id
-          FROM document_search
-          WHERE document_search MATCH ?
-          LIMIT 500
-        ), matched_blocks AS (
-          SELECT document_id
-          FROM block_search
-          WHERE block_search MATCH ?
-          LIMIT 500
-        ), matched AS (
-          SELECT document_id FROM matched_documents
-          UNION
-          SELECT document_id FROM matched_blocks
-        )
-        SELECT d.id, d.title, d.path, d.summary
-        FROM documents AS d
-        INNER JOIN matched AS m ON m.document_id = d.id
-        WHERE (? IS NULL OR d.id != ?)
-        ORDER BY d.path ASC
-        LIMIT 500
-      `).all(
-          ftsMatchQuery,
-          ftsMatchQuery,
-          input.excludeDocumentId ?? null,
-          input.excludeDocumentId ?? null
-        ) as SemanticSearchDocumentRow[]
-        : this.db.prepare(`
-        WITH matched_documents AS (
-          SELECT document_id
-          FROM document_search
-          WHERE title LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\'
-          LIMIT 500
-        ), matched_blocks AS (
-          SELECT document_id
-          FROM block_search
-          WHERE content LIKE ? ESCAPE '\\'
-          LIMIT 500
-        ), matched AS (
-          SELECT document_id FROM matched_documents
-          UNION
-          SELECT document_id FROM matched_blocks
-        )
-        SELECT d.id, d.title, d.path, d.summary
-        FROM documents AS d
-        INNER JOIN matched AS m ON m.document_id = d.id
-        WHERE (? IS NULL OR d.id != ?)
-        ORDER BY d.path ASC
-        LIMIT 500
-      `).all(
-          likeQuery,
-          likeQuery,
-          likeQuery,
-          likeQuery,
-          input.excludeDocumentId ?? null,
-          input.excludeDocumentId ?? null
-        ) as SemanticSearchDocumentRow[]
+    const terms = relatedNoteTerms(normalizedQuery)
+    if (normalizedQuery && !terms.length) return []
+    const match = terms.map(term => this.buildFtsPhraseQuery(term)).filter(Boolean).join(' OR ')
+    const parameters: Record<string, string | null> = { excluded: input.excludeDocumentId ?? null }
+    if (match) {
+      parameters.match = match
+      registerCanonicalSearchFunctions(this.db)
+      parameters.terms = JSON.stringify(terms)
+    }
+    // Prefer indexed phrases. FTS5 cannot match fewer than three characters,
+    // so use literal LIKE patterns for short queries (including % and _).
+    const predicate = (table: string, fields: string[]) => {
+      if (match) return table + ' MATCH @match'
+      return terms.slice(0, 8).map((term, i) => {
+        parameters['term' + i] = '%' + this.escapeLikePattern(term) + '%'
+        return fields.map(field => field + " LIKE @term" + i + " ESCAPE '\\'").join(' OR ')
+      }).join(' OR ')
+    }
+    const matchedRows = (table: string, fields: string[]) => `
+      SELECT document_id FROM ${table}
+      WHERE (${predicate(table, fields)}) AND (@excluded IS NULL OR document_id != @excluded)
+      ${match ? 'ORDER BY rank' : ''}
+      LIMIT 500`
+    const documents = this.db.prepare(normalizedQuery ? `
+      WITH matched_documents AS (${matchedRows('document_search', ['title', 'path', 'summary'])}),
+           matched_blocks AS (${matchedRows('block_search', ['content'])}),
+           matched_shared AS (
+             SELECT DISTINCT document_id FROM (${canonicalSearchOccurrencesSql})
+             WHERE (@excluded IS NULL OR document_id != @excluded) AND block_type != 'database-view'
+               AND (${match ? 'knowbook_canonical_terms_v1(content, @terms, 1)' : predicate('shared', ['content'])})
+             LIMIT 500
+           )
+      SELECT id, title, path, summary FROM documents
+      WHERE id IN (SELECT document_id FROM matched_documents UNION SELECT document_id FROM matched_blocks
+                   UNION SELECT document_id FROM matched_shared)
+      ORDER BY path ASC LIMIT 500
+    ` : `
+      SELECT id, title, path, summary FROM documents WHERE @excluded IS NULL OR id != @excluded ORDER BY path ASC
+    `).all(parameters) as SemanticSearchDocumentRow[]
 
     if (documents.length === 0) {
       return []
@@ -2479,19 +2460,12 @@ export class KnowbookStore {
     const readBlock = createAiBlockReader(this.db, blockRows)
     return documents.map((document) => {
       const blocks = (blocksByDocumentId.get(document.id) ?? []).map(block => readBlock(document.id, block))
-      const blockContent = blocks
+      const content = blocks
         .map((block) => block.line)
         .join('\n')
-      const content = [
-        `Title: ${document.title}`,
-        `Path: ${document.path}`,
-        `Summary: ${document.summary || '(empty)'}`,
-        'Blocks:',
-        blockContent || '- [empty] (no blocks yet)'
-      ].join('\n')
       const snippet = blocks
-        .map((block) => block.content.trim())
-        .find((value) => value.length > 0)
+        .map(block => block.content.trim())
+        .find(Boolean)
         ?? document.summary.trim()
         ?? document.path
 
@@ -2501,8 +2475,7 @@ export class KnowbookStore {
         path: document.path,
         summary: document.summary,
         snippet,
-        content,
-        contentHash: createHash('sha256').update(content).digest('hex')
+        content
       }
     })
   }

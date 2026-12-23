@@ -1,7 +1,7 @@
 import type { AppMessageHandler } from '../notify'
-import type { AiStateActionContext, AiStateActionRequest } from './aiStateActions'
+import type { AiFailure, AiReply, AiReview, AiStateActionContext, AiStateActionRequest } from './aiStateActions'
 import { useCallback, useLayoutEffect, useRef, useState, type SetStateAction } from 'react'
-import type { AiConfig, DocumentDetail, HomeData, SemanticSearchResult } from '@shared/contracts'
+import type { AiConfig, DocumentDetail, HomeData } from '@shared/contracts'
 import { DEFAULT_AI_TIMEOUT_SECONDS, parseAiTimeoutSeconds } from '@shared/ai-timeout'
 import type { UiText } from '../i18n'
 import { getErrorMessage } from '../utils/errorMessage'
@@ -27,8 +27,8 @@ async function runDeferredAiAction(
       : request.kind === 'automation' ? context.ui.aiAutomationFailed : context.ui.aiRequestFailed
     const message = getErrorMessage(error, fallback)
     if (request.kind === 'save') context.setAiSaveError(message)
-    if (request.kind === 'related') { context.setAiContextResults([]); context.setAiContextError(message); context.setAiContextHasSearched(true) }
-    if (request.kind === 'ask') { context.setAiAnswerError(message); context.setAiFailedPrompt(request.requestedPrompt) }
+    if (request.kind === 'related') { context.setReview({ prompt: request.requestedPrompt, notes: [] }); context.setAiContextError(message) }
+    if (request.kind === 'ask') { context.setFailure({ message, prompt: request.requestedPrompt, review: request.review }) }
     if (request.kind === 'save' || request.kind === 'clear' || request.kind === 'automation') context.onMessage(message, 'error')
   } finally {
     if (!began) {
@@ -104,16 +104,13 @@ export function useAiState({
   const [aiClearingApiKey, setAiClearingApiKey] = useState(false)
   const [aiSaveError, setAiSaveError] = useState('')
   const [aiPromptDraft, setAiPromptDraft] = useState('')
-  const [aiAnswer, setAiAnswer] = useState('')
-  const [aiAnsweredPrompt, setAiAnsweredPrompt] = useState('')
-  const [aiAnswerError, setAiAnswerError] = useState('')
-  const [aiFailedPrompt, setAiFailedPrompt] = useState('')
+  const [reply, setReply] = useState<AiReply | null>(null)
+  const [failure, setFailure] = useState<AiFailure | null>(null)
+  const [review, setReview] = useState<AiReview | null>(null)
   const [aiAsking, setAiAsking] = useState(false)
   const [aiAutomationsRunning, setAiAutomationsRunning] = useState(false)
-  const [aiContextResults, setAiContextResults] = useState<SemanticSearchResult[]>([])
   const [aiContextSearching, setAiContextSearching] = useState(false)
   const [aiContextError, setAiContextError] = useState('')
-  const [aiContextHasSearched, setAiContextHasSearched] = useState(false)
   const selectedDocumentIdRef = useRef(selectedDocumentId)
   const aiDocumentSessionRef = useRef(0)
   const aiAnswerRequestIdRef = useRef<string | null>(null)
@@ -189,14 +186,11 @@ export function useAiState({
   const resetAiSession = useCallback(() => {
     cancelAiQuestion()
     aiContextRequestIdRef.current += 1
-    setAiAnswer('')
-    setAiAnsweredPrompt('')
-    setAiAnswerError('')
-    setAiFailedPrompt('')
-    setAiContextResults([])
+    setReply(null)
+    setFailure(null)
+    setReview(null)
     setAiContextSearching(false)
     setAiContextError('')
-    setAiContextHasSearched(false)
   }, [cancelAiQuestion])
 
   useLayoutEffect(() => {
@@ -212,7 +206,7 @@ export function useAiState({
 
   // Each original callback captures this same render closure and its original
   // request/session refs; no latest render can replace a queued operation.
-  const createActionContext = (): AiStateActionContext => ({ editor, savedConfigRef, settingsUiRef, settingsLockedRef, selectedDocumentIdRef, applyAiConfig, onAiConfigChange, onMessage, onHomeDataChange, onSelectedDocumentChange, onDraftSummaryChange, setAiSaveError, setAiSaving, setAiClearingApiKey, setAiContextResults, setAiContextHasSearched, setAiContextError, setAiContextSearching, setAiAnswer, setAiAnsweredPrompt, setAiAnswerError, setAiFailedPrompt, setAiAsking, setAiAutomationsRunning, ui })
+  const createActionContext = (): AiStateActionContext => ({ editor, savedConfigRef, settingsUiRef, settingsLockedRef, selectedDocumentIdRef, applyAiConfig, onAiConfigChange, onMessage, onHomeDataChange, onSelectedDocumentChange, onDraftSummaryChange, setAiSaveError, setAiSaving, setAiClearingApiKey, setReview, setAiContextError, setAiContextSearching, setReply, setFailure, setAiAsking, setAiAutomationsRunning, ui })
 
   const saveAiConfig = useCallback(async () => {
     if (!settingsMountedRef.current || settingsLockedRef.current) return
@@ -254,7 +248,7 @@ export function useAiState({
     await runDeferredAiAction(createActionContext(), { kind: 'related', isCurrentRequest, requestedDocumentId, requestedPrompt }, loadActions)
   }, [aiPromptDraft, selectedDocumentId, ui, loadActions])
 
-  const askAiWithPrompt = useCallback(async (prompt: string) => {
+  const askAiWithPrompt = useCallback(async (prompt: string, review: AiReview | null) => {
     const requestedDocumentId = selectedDocumentId
     const requestedPrompt = prompt.trim()
     if (!requestedDocumentId || requestedDocumentId !== selectedDocumentIdRef.current || !requestedPrompt || !aiConfig.enabled || !aiConfig.hasApiKey) {
@@ -271,24 +265,24 @@ export function useAiState({
       aiAnswerRequestIdRef.current === requestId && selectedDocumentIdRef.current === requestedDocumentId
     )
     setAiAsking(true)
-    setAiAnswer('')
-    setAiAnsweredPrompt('')
-    setAiAnswerError('')
-    setAiFailedPrompt('')
+    setReply(null)
+    setFailure(null)
     setAiContextError('')
-    setAiContextResults([])
+    if (review?.prompt !== requestedPrompt) setReview(null)
     setAiContextSearching(false)
-    setAiContextHasSearched(false)
 
     try {
-      await runDeferredAiAction(createActionContext(), { kind: 'ask', requestId, isCurrentRequest, requestedDocumentId, requestedPrompt }, loadActions)
+      await runDeferredAiAction(createActionContext(), { kind: 'ask', review, requestId, isCurrentRequest, requestedDocumentId, requestedPrompt }, loadActions)
     } finally {
       if (isCurrentRequest()) aiAnswerRequestIdRef.current = null
     }
   }, [aiConfig.enabled, aiConfig.hasApiKey, cancelAiQuestion, selectedDocumentId, ui, loadActions])
 
-  const askAiOnSelectedDocument = useCallback(() => askAiWithPrompt(aiPromptDraft), [aiPromptDraft, askAiWithPrompt])
-  const retryFailedAiRequest = useCallback(() => askAiWithPrompt(aiFailedPrompt), [aiFailedPrompt, askAiWithPrompt])
+  const askAiOnSelectedDocument = useCallback(() => {
+    const pending = aiContextSearching ? { prompt: aiPromptDraft.trim(), notes: [] } : null
+    return askAiWithPrompt(aiPromptDraft, review ?? pending)
+  }, [aiPromptDraft, review, aiContextSearching, askAiWithPrompt])
+  const retryFailedAiRequest = useCallback(() => askAiWithPrompt(failure?.prompt ?? '', failure?.review ?? null), [failure, askAiWithPrompt])
 
   const runEnabledAiAutomationsOnSelectedDocument = useCallback(async () => {
     const requestedDocumentId = selectedDocumentId
@@ -302,6 +296,21 @@ export function useAiState({
     const isCurrentRequest = () => settingsMountedRef.current && aiDocumentSessionRef.current === requestedSession && selectedDocumentIdRef.current === requestedDocumentId
     await runDeferredAiAction(createActionContext(), { kind: 'automation', isCurrentRequest, requestedDocumentId }, loadActions)
   }, [onDraftSummaryChange, onHomeDataChange, onMessage, onSelectedDocumentChange, selectedDocumentId, ui, loadActions])
+
+  const questionProps = {
+    aiPromptDraft,
+    aiAnswer: reply?.answer ?? '',
+    aiAnsweredPrompt: reply?.prompt ?? '',
+    aiAnswerError: failure?.message ?? '',
+    aiFailedPrompt: failure?.prompt ?? '',
+    aiAsking,
+    aiAutomationsRunning,
+    aiContextResults: review?.notes ?? [],
+    aiContextSearching,
+    aiContextError,
+    aiContextHasSearched: Boolean(review),
+    aiSources: { enabled: aiConfig.enabled && aiConfig.hasApiKey && aiConfig.relatedNotesEnabled, review, setReview, reply }
+  }
 
   return {
     aiEnabledDraft,
@@ -323,18 +332,9 @@ export function useAiState({
     aiSaveError,
     aiSettingsDirty,
     resetAiSettingsDraft,
-    aiPromptDraft,
+    questionProps,
+    ...questionProps,
     setAiPromptDraft,
-    aiAnswer,
-    aiAnsweredPrompt,
-    aiAnswerError,
-    aiFailedPrompt,
-    aiAsking,
-    aiAutomationsRunning,
-    aiContextResults,
-    aiContextSearching,
-    aiContextError,
-    aiContextHasSearched,
     saveAiConfig,
     clearAiApiKey,
     findRelatedNotesForPrompt,

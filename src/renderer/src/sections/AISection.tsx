@@ -5,6 +5,7 @@ import { AssistantConversation } from '../components/AssistantConversation'
 import { WorkspaceIcon } from '../components/WorkspaceIcon'
 import { AiTaskSwitcher } from '../components/AiTaskSwitcher'
 import { AiAnswerCard } from '../components/AiAnswerCard'
+import { AiNotePreview, AiSourcesHint } from '../components/AiNoteSources'
 import { AiRequestError } from '../components/AiRequestError'
 import { AiSummaryButton } from '../components/AiSummaryButton'
 import { isImeKeyboardEvent } from '../utils/imeKeyboard'
@@ -36,6 +37,7 @@ type AISectionProps = {
   onCancelAiQuestion: () => void
   aiContextError: string
   aiContextResults: SemanticSearchResult[]
+  aiSources?: import('../hooks/aiStateActions').AiSources
   onOpenDocument: (documentId: string) => void
   aiAnswer: string
   aiAnsweredPrompt: string
@@ -99,7 +101,7 @@ export function AISection(props: AISectionProps) {
           {aiAsking ? <div className="ai-answer-pending" role="status"><span className="ai-thinking-dot" aria-hidden="true" />{isZh ? '正在结合文档思考…' : 'Thinking with your document…'}</div> : null}
           {aiAnswerError ? <AiRequestError isZh={isZh} error={aiAnswerError} failedPrompt={aiFailedPrompt}
             busy={aiAsking} canRetry={documentReady && canUseAi} onRetry={onRetryAi} /> : null}
-          {aiAnswer && !aiAnswerError && !aiAsking ? <AiAnswerCard content={aiAnswer} prompt={aiAnsweredPrompt} isZh={isZh} /> : null}
+          {aiAnswer && !aiAnswerError && !aiAsking ? <AiAnswerCard sources={props.aiSources} onOpenDocument={onOpenDocument} content={aiAnswer} prompt={aiAnsweredPrompt} isZh={isZh} /> : null}
           {!aiAnswer && !aiAnswerError && !aiAsking ? <div className="ai-document-welcome">
             <span className="ai-welcome-icon"><WorkspaceIcon name="sparkles" size={24} /></span>
             <h3>{documentReady ? (isZh ? '从一个问题开始' : 'Start with a question') : (isZh ? '先选择一篇文档' : 'Choose a document first')}</h3>
@@ -121,12 +123,8 @@ export function AISection(props: AISectionProps) {
               </button>
               {aiContextSearching ? <p role="status">{isZh ? '正在检索本地笔记…' : 'Searching local notes…'}</p>
                 : aiContextError ? <p className="ai-context-error" role="alert">{aiContextError}</p>
-                  : aiContextResults.length > 0 ? <div className="ai-context-list">
-                    {aiContextResults.map(result => <button className="ai-context-card" key={result.documentId + '-' + result.path} onClick={() => onOpenDocument(result.documentId)} type="button">
-                      <div className="ai-context-head"><strong className="ai-context-title">{result.title}</strong><span className="ai-context-score">{ui.matchPercent(Math.round(result.score * 100))}</span></div>
-                      <span className="ai-context-path">{result.path}</span><span className="ai-context-snippet">{result.snippet || result.summary || ui.common.noPreviewAvailable}</span>
-                    </button>)}
-                  </div> : <p className="ai-related-empty">{aiContextHasSearched
+                  : aiContextResults.length > 0 ? <AiNotePreview sources={props.aiSources} notes={aiContextResults}
+                    prompt={aiPromptDraft} onOpenDocument={onOpenDocument} isZh={isZh} ui={ui} /> : <p className="ai-related-empty">{aiContextHasSearched
                     ? (isZh ? '没有找到相关笔记。试试更具体的关键词，或换一种说法。' : 'No related notes found. Try more specific keywords or rephrase your question.')
                     : aiPromptDraft.trim() ? (isZh ? '点击“查找相关笔记”查看可参考的内容。' : 'Select Find related notes to see relevant sources.')
                       : (isZh ? '先写下问题，再查找可参考的笔记。' : 'Write a question first, then search for useful notes.')}</p>}
@@ -134,6 +132,7 @@ export function AISection(props: AISectionProps) {
           </details>
         </div>
         <div className="ai-panel ai-document-composer">
+          <AiSourcesHint sources={props.aiSources} isZh={isZh} prompt={aiPromptDraft} />
           <label className="ai-prompt-label" htmlFor={promptId}>{isZh ? '你想了解什么？' : 'What would you like to know?'}</label>
           <textarea id={promptId} aria-describedby={promptHintId} className="editor-textarea ai-document-prompt" rows={3}
             value={aiPromptDraft} onChange={event => onAiPromptChange(event.target.value)}

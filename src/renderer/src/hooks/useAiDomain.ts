@@ -60,18 +60,8 @@ export function useAiDomain({
   })
 
   const sectionProps: AISectionProps = {
-    aiAnswer: aiState.aiAnswer,
-    aiAnsweredPrompt: aiState.aiAnsweredPrompt,
-    aiAnswerError: aiState.aiAnswerError,
-    aiFailedPrompt: aiState.aiFailedPrompt,
-    aiAsking: aiState.aiAsking,
-    aiAutomationsRunning: aiState.aiAutomationsRunning,
-    aiContextError: aiState.aiContextError,
-    aiContextResults: aiState.aiContextResults,
-    aiContextSearching: aiState.aiContextSearching,
-    aiContextHasSearched: aiState.aiContextHasSearched,
+    ...aiState.questionProps,
     aiEnabled: aiConfig.enabled,
-    aiPromptDraft: aiState.aiPromptDraft,
     hasApiKey: aiConfig.hasApiKey,
     isZh,
     onAiPromptChange: aiState.setAiPromptDraft,

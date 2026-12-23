@@ -293,6 +293,61 @@ test.describe('AI Settings @electron', () => {
     } finally { await server.close() }
   })
 
+  test('reviewed excerpts match the outgoing request and both answer panels, including an empty selection', async () => {
+    const server = await startMockAiServer('三万七千元')
+    try {
+      await withElectronApp(async ({ page }) => {
+        await page.evaluate(async baseUrl => {
+          await window.knowbook.updateAiConfig({ enabled: true, apiKey: 'test-api-key', baseUrl, model: 'test',
+            relatedNotesEnabled: true, autoSummaryOnSave: false })
+          for (const [title, content] of [
+            ['预算备忘', '海棠计划的预算为三万七千元。无关测试标记。'],
+            ['内部审批', '海棠计划的预算尚未复核。']
+          ]) {
+            const { id } = await window.knowbook.createDocument(null)
+            await window.knowbook.updateDocument(id, { title, summary: '私有摘要',
+              blocks: [{ type: 'paragraph', content, checked: false, depth: 0 }] })
+          }
+        }, server.baseUrl)
+        await page.reload()
+        await openDocumentsPage(page)
+        await createRootDocument(page, '春季展会', '本次展会在三号楼举行。')
+        const auxiliary = page.locator('.document-aux-ai-section')
+        if (!await auxiliary.locator('textarea').isVisible()) await page.getByRole('button', { name: uiText('Show auxiliary', '展开辅助区') }).click()
+        await auxiliary.locator('textarea').fill('海棠计划的预算是多少？')
+        await auxiliary.getByRole('button', { name: uiText('Find related notes', '查找相关笔记') }).click()
+        await expect(auxiliary.locator('.ai-note-preview')).toHaveCount(2)
+        const approval = auxiliary.getByRole('checkbox', { name: /内部审批/ })
+        await expect(approval).toBeChecked()
+        await approval.click()
+        await expect(approval).not.toBeChecked()
+        expect(server.requests).toHaveLength(0)
+        await auxiliary.locator('textarea').press('Control+Enter')
+        const sent = auxiliary.locator('.ai-sent-sources')
+        await expect(sent.locator('summary')).toHaveText('预算备忘')
+        await sent.locator('summary').click()
+        await expect(sent.locator('p')).toHaveText('海棠计划的预算为三万七千元。')
+        expect(server.requests).toHaveLength(1)
+        expect(server.requests[0].body).toContain('海棠计划的预算为三万七千元。')
+        expect(server.requests[0].body).not.toMatch(/无关测试标记|内部审批|尚未复核|私有摘要/)
+        await openAiPage(page)
+        const workspace = page.locator('.ai-document-workspace')
+        await expect(workspace.locator('.ai-sent-sources summary')).toHaveText('预算备忘')
+        await workspace.locator('.ai-related-notes > summary').click()
+        await expect(workspace.getByRole('checkbox', { name: /内部审批/ })).not.toBeChecked()
+        const budget = workspace.getByRole('checkbox', { name: /预算备忘/ })
+        await expect(budget).toBeChecked()
+        await budget.click()
+        await expect(budget).not.toBeChecked()
+        await workspace.locator('textarea').press('Control+Enter')
+        await expect(workspace.locator('.ai-sent-sources')).toContainText(/No other notes|本次未附加其他笔记/)
+        expect(server.requests).toHaveLength(2)
+        expect(server.requests[1].body).toContain('Related workspace context: none')
+        expect(server.requests[1].body).not.toMatch(/三万七千元|预算备忘|内部审批/)
+      })
+    } finally { await server.close() }
+  })
+
   test('runs document summary automation against a configured AI endpoint', async () => {
     test.skip(!hasBuiltElectronApp(), 'Built Electron app not found. Run npm run build before E2E tests.')
 

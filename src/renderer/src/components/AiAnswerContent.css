@@ -10,6 +10,15 @@
 .ai-answer .ai-answer-copy { min-height: 36px; max-width: 100%; white-space: normal; }
 .ai-answer-content { min-width: 0; overflow-wrap: anywhere; color: var(--kb-text); font-size: 14px; line-height: 1.8; }
 .ai-answer-content > :first-child { margin-top: 0; }
+.ai-note-preview { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.ai-note-preview .ai-note-include { display: flex; align-items: flex-start; justify-content: center; align-self: stretch; flex: 0 0 32px; padding-top: 14px; cursor: pointer; }
+.ai-note-include > input[type='checkbox'] { width: 16px; height: 16px; margin: 0; accent-color: var(--kb-accent); cursor: pointer; }
+.ai-note-preview > .ai-context-card { flex: 1; }
+.ai-note-preview .ai-context-head { align-self: stretch; flex-wrap: wrap; }
+.ai-sources-hint { margin: 4px 0; line-height: 1.6; }
+.ai-sent-sources { margin-top: 14px; border-top: 1px solid var(--kb-line); padding-top: 10px; color: var(--kb-text-muted); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; white-space: normal; }
+.ai-sent-sources summary { padding: 5px 0; color: var(--kb-accent-strong); cursor: pointer; }
+.ai-sent-sources p { margin: 4px 0 8px; color: var(--kb-text-soft); white-space: pre-wrap; }
 .ai-answer-content > :last-child { margin-bottom: 0; }
 .ai-answer-content :is(h1, h2, h3, h4, h5, h6) { margin: 18px 0 8px; color: var(--kb-text); font-size: 18px; font-weight: 650; line-height: 1.5; }
 .ai-answer-content p { margin: 8px 0; white-space: normal; }

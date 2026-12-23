@@ -21,6 +21,7 @@ export type DocumentsRelationGroup = {
 
 type UseDocumentsDetailPresentationParams = {
   aiAnswer: string
+  aiSources?: DocumentsAuxPanelProps['aiSources']
   aiAnsweredPrompt: string
   aiAnswerError: string
   aiFailedPrompt: string
@@ -84,6 +85,7 @@ type UseDocumentsDetailPresentationParams = {
 
 export function useDocumentsDetailPresentation({
   aiAnswer,
+  aiSources,
   aiAnsweredPrompt,
   aiAnswerError,
   aiFailedPrompt,
@@ -220,6 +222,7 @@ export function useDocumentsDetailPresentation({
   const auxPanelProps: DocumentsAuxPanelProps | null = selectedDocument
     ? {
         aiAnswer,
+        aiSources,
         aiAnsweredPrompt,
         aiAnswerError,
         aiFailedPrompt,

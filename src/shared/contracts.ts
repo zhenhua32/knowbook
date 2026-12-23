@@ -490,6 +490,8 @@ export interface AiConfig {
 
 export interface SemanticSearchResult {
   documentId: string
+  /** Identifies the exact title, path and excerpt shown in the local preview. */
+  contentHash?: string
   title: string
   path: string
   summary: string
@@ -910,6 +912,8 @@ export interface SearchSemanticNotesInput {
 export interface AskAiInput {
   documentId: string
   prompt: string
+  /** No selection means automatic matching. An empty list explicitly opts out. */
+  reviewedNotes?: Array<{ documentId: string; contentHash: string }>
 }
 
 export interface AskAiResult {

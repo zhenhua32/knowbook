@@ -1,14 +1,17 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { AiAnswerContent } from './AiAnswerContent'
+import { AiSentSources } from './AiNoteSources'
 
 type AiAnswerCardProps = {
   content: string
   prompt: string
   isZh: boolean
   className?: string
+  sources?: import('../hooks/aiStateActions').AiSources
+  onOpenDocument?: (id: string) => void
 }
 
-export function AiAnswerCard({ content, prompt, isZh, className = '' }: AiAnswerCardProps) {
+export function AiAnswerCard({ content, prompt, isZh, className = '', sources, onOpenDocument }: AiAnswerCardProps) {
   const [copyState, setCopyState] = useState<'idle' | 'copying' | 'copied' | 'error'>('idle')
   const copyRequest = useRef(0)
   const copying = useRef(false)
@@ -54,5 +57,6 @@ export function AiAnswerCard({ content, prompt, isZh, className = '' }: AiAnswer
       </div>
     </div>
     <AiAnswerContent content={content} />
+    {onOpenDocument && <AiSentSources sources={sources} isZh={isZh} onOpenDocument={onOpenDocument} />}
   </section>
 }

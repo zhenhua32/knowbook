@@ -125,7 +125,6 @@ import type {
   PluginUiRuntimeFailure
 } from '@shared/plugin-ui'
 import { encodeDocumentCatalogEntry, encodeDocumentIndexEntry } from '@shared/document-catalog-payload'
-import { scoreKeywordSearchCandidate } from '@shared/semantic-search'
 import { buildDocumentSummarySource } from '@shared/ai-summary'
 import { aiTimeoutMilliseconds } from '@shared/ai-timeout'
 import { aiFetchForTimeout, AiRequestRegistry } from './ai-request'
@@ -955,11 +954,6 @@ async function createRestoreSafetyBackup(): Promise<string> {
   const destinationPath = join(restoreSafetyBackupRoot, `knowbook-before-restore-${timestamp}-${randomUUID()}.db`)
   await store.backupDatabase(destinationPath)
   return destinationPath
-}
-
-type SemanticContextNote = SemanticSearchResult & {
-  content: string
-  contentHash: string
 }
 
 async function activateFullTrustRenderer(input: {
@@ -2760,18 +2754,18 @@ async function askAiAboutDocument(input: AskAiInput, signal: AbortSignal): Promi
     throw new Error('Missing API key. Save an API key in AI settings.')
   }
 
-   let relatedNotes: SemanticContextNote[] = []
-   if (aiConfig.relatedNotesEnabled) {
-     try {
-       relatedNotes = await buildSemanticContextNotes({
-         query: input.prompt,
-         excludeDocumentId: input.documentId,
-         limit: 4
-       })
-     } catch (error) {
-       console.warn('Semantic retrieval failed. Falling back to current document only.', error)
-     }
-   }
+  let relatedNotes: SemanticSearchResult[] = []
+  if (aiConfig.relatedNotesEnabled) {
+    try {
+      relatedNotes = store.searchRelatedNotes({
+        query: input.prompt,
+        excludeDocumentId: input.documentId,
+        limit: 4
+      }, input.reviewedNotes)
+    } catch (error) {
+      console.warn('Semantic retrieval failed. Falling back to current document only.', error)
+    }
+  }
 
   signal.throwIfAborted()
   const { prompt, omittedBlocks } = store.prepareAiQuestion(input, relatedNotes)
@@ -2790,7 +2784,7 @@ async function askAiAboutDocument(input: AskAiInput, signal: AbortSignal): Promi
   return {
     answer,
     ...(omittedBlocks.length ? { omittedBlocks } : {}),
-    references: relatedNotes.map(({ content, contentHash, ...note }) => note)
+    references: relatedNotes
   }
 }
 
@@ -2894,8 +2888,7 @@ async function runDocumentAiAutomations(documentId: string): Promise<RunDocument
 }
 
 async function searchSemanticNotes(input: SearchSemanticNotesInput): Promise<SemanticSearchResult[]> {
-  const notes = await buildSemanticContextNotes(input)
-  return notes.map(({ content, contentHash, ...note }) => note)
+  return store.searchRelatedNotes(input)
 }
 
 async function generateDocumentSummary(
@@ -3019,46 +3012,6 @@ function commitGeneratedSummaryIfCurrent(
     store.updateDocumentSummary(sourceDetail.id, generatedSummary)
     return store.getDocumentDetail(sourceDetail.id)
   })
-}
-
-async function buildSemanticContextNotes(
-  input: SearchSemanticNotesInput
-): Promise<SemanticContextNote[]> {
-  const query = input.query.trim()
-  if (!query) {
-    return []
-  }
-
-  const candidates = store.getSemanticSearchCandidates({
-    query,
-    excludeDocumentId: input.excludeDocumentId ?? null
-  })
-  if (candidates.length === 0) {
-    return []
-  }
-
-  const normalizedLimit = Math.min(Math.max(input.limit ?? 4, 1), 8)
-
-  const scored = candidates
-    .map((candidate) => {
-      const text = (candidate.title + ' ' + candidate.summary + ' ' + candidate.content + ' ' + candidate.snippet).toLowerCase()
-      const score = scoreKeywordSearchCandidate(query, text)
-      return { ...candidate, score }
-    })
-    .filter((candidate) => candidate.score > 0)
-    .sort((left, right) => right.score - left.score)
-
-  const topMatches = scored.slice(0, normalizedLimit)
-  return topMatches.map((candidate) => ({
-    documentId: candidate.documentId,
-    title: candidate.title,
-    path: candidate.path,
-    summary: candidate.summary,
-    snippet: candidate.snippet,
-    score: candidate.score,
-    content: candidate.content,
-    contentHash: candidate.contentHash
-  }))
 }
 
 function sanitizeMarkdownFileName(fileName: string): string {
