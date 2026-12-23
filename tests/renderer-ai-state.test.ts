@@ -1,65 +1,31 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import test from 'node:test'
 import { act, createElement } from 'react'
 import { JSDOM } from 'jsdom'
 import { useAiState } from '../src/renderer/src/hooks/useAiState'
 import * as aiStateActions from '../src/renderer/src/hooks/aiStateActions'
 import { getUiText } from '../src/renderer/src/i18n'
-import type { AskAiInput, AskAiResult, ElectronApi, SearchSemanticNotesInput, SemanticSearchResult } from '../src/shared/contracts'
+import type { AskAiInput, AskAiResult, DocumentDetail, ElectronApi, HomeData, SearchSemanticNotesInput, SemanticSearchResult } from '../src/shared/contracts'
 
-const hookSource = readFileSync(
-  join(process.cwd(), 'src/renderer/src/hooks/useAiState.ts'),
-  'utf8'
-)
-
-const actionsSource = readFileSync(join(process.cwd(), 'src/renderer/src/hooks/aiStateActions.ts'), 'utf8')
-
-function extractFunction(name: string): string {
-  const startIndex = hookSource.indexOf(`const ${name} = useCallback`)
-  assert.ok(startIndex !== -1, `expected ${name} to exist in useAiState.ts`)
-
-  const endIndex = hookSource.indexOf('\n  }, [', startIndex)
-  assert.ok(endIndex !== -1, `expected ${name} to be a useCallback`)
-
-  const hook = hookSource.slice(startIndex, endIndex)
-  assert.match(hook, /runDeferredAiAction\(createActionContext\(\), \{ kind: 'automation'/)
-  const actionStart = actionsSource.indexOf('async function completeRunAutomations(')
-  const actionEnd = actionsSource.indexOf('\nexport async function completeAiAction', actionStart)
-  assert.ok(actionStart !== -1 && actionEnd > actionStart, 'the real deferred automation must exist')
-  return hook + '\n' + actionsSource.slice(actionStart, actionEnd)
+for (const switched of [true, false]) {
+  test(`automation refresh after a summary is applied only to its originating session (switched=${switched})`, async () => {
+    await withAiState(async ({ state, selectDocument, automation }) => {
+      let request!: Promise<void>
+      await act(async () => { request = state().runEnabledAiAutomationsOnSelectedDocument() })
+      await automation.started.promise
+      if (switched) {
+        await selectDocument('b')
+        await selectDocument('a')
+      }
+      await act(async () => {
+        automation.detail.resolve({ id: 'a', summary: 'updated' } as DocumentDetail)
+        await request
+      })
+      assert.deepEqual(automation.applied, switched ? [] : ['home', 'document:a', 'summary:updated', 'message'])
+      assert.equal(state().aiAutomationsRunning, false)
+    })
+  })
 }
-
-test('AI automation results are ignored when the user switches documents mid-flight', () => {
-  const source = extractFunction('runEnabledAiAutomationsOnSelectedDocument')
-
-  assert.match(
-    source,
-    /const requestedDocumentId = selectedDocumentId/,
-    'automation must capture the requested document id before awaiting'
-  )
-
-  const refSyncIndex = hookSource.indexOf('selectedDocumentIdRef.current = selectedDocumentId')
-  assert.ok(refSyncIndex !== -1, 'hook must track the current selected document id in a ref')
-
-  const guardIndex = source.indexOf('if (selectedDocumentIdRef.current === requestedDocumentId)')
-  assert.ok(guardIndex !== -1, 'automation must compare the current selection against the requested id')
-
-  const detailApplyIndex = source.indexOf('onSelectedDocumentChange(refreshedDetail)')
-  const summaryApplyIndex = source.indexOf('onDraftSummaryChange(')
-  assert.ok(detailApplyIndex > guardIndex, 'document detail must be applied only after the staleness guard')
-  assert.ok(summaryApplyIndex > guardIndex, 'draft summary must be applied only after the staleness guard')
-})
-
-test('AI automations still refresh home data and report results when the selection changed', () => {
-  const source = extractFunction('runEnabledAiAutomationsOnSelectedDocument')
-
-  const homeDataIndex = source.indexOf('onHomeDataChange(refreshedHome)')
-  const messageIndex = source.indexOf('onMessage(ui.aiAutomationResult(result))')
-  assert.ok(homeDataIndex !== -1, 'home data is global and should stay fresh')
-  assert.ok(messageIndex !== -1, 'the automation result message should still be surfaced')
-})
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -78,6 +44,7 @@ function relatedNote(documentId: string): SemanticSearchResult {
 async function withAiState(run: (context: {
   state: () => ReturnType<typeof useAiState>
   selectDocument: (id: string | null) => Promise<void>
+  automation: { started: ReturnType<typeof deferred<void>>; detail: ReturnType<typeof deferred<DocumentDetail>>; applied: string[] }
   answers: Array<ReturnType<typeof deferred<AskAiResult>> & { input: AskAiInput }>
   searches: Array<ReturnType<typeof deferred<SemanticSearchResult[]>> & { input: SearchSemanticNotesInput }>
 }) => Promise<void>, availability = { enabled: true, hasApiKey: true }) {
@@ -85,7 +52,11 @@ async function withAiState(run: (context: {
   const originals = new Map<string, PropertyDescriptor | undefined>()
   const answers: Array<ReturnType<typeof deferred<AskAiResult>> & { input: AskAiInput }> = []
   const searches: Array<ReturnType<typeof deferred<SemanticSearchResult[]>> & { input: SearchSemanticNotesInput }> = []
+  const automation = { started: deferred<void>(), detail: deferred<DocumentDetail>(), applied: [] as string[] }
   const api: Partial<ElectronApi> = {
+    runDocumentAiAutomations: async () => ({ summaryGenerated: true }),
+    getHomeData: async () => ({} as HomeData),
+    getDocumentDetail: () => { automation.started.resolve(); return automation.detail.promise },
     askAiAboutDocument: (input) => {
       const request = { ...deferred<AskAiResult>(), input }
       answers.push(request)
@@ -110,7 +81,10 @@ async function withAiState(run: (context: {
   const aiConfig = { ...availability, baseUrl: '', model: '', autoSummaryOnSave: false, relatedNotesEnabled: true }
   function Harness({ id }: { id: string | null }) {
     state = useAiState({ aiConfig, selectedDocumentId: id, ui: getUiText('zh-CN'),
-      onHomeDataChange: noop, onAiConfigChange: noop, onSelectedDocumentChange: noop, onDraftSummaryChange: noop, onMessage: noop }, async () => aiStateActions)
+      onHomeDataChange: () => automation.applied.push('home'), onAiConfigChange: noop,
+      onSelectedDocumentChange: detail => automation.applied.push('document:' + detail?.id),
+      onDraftSummaryChange: summary => automation.applied.push('summary:' + summary),
+      onMessage: () => { automation.applied.push('message') } }, async () => aiStateActions)
     return null
   }
   const selectDocument = async (id: string | null) => {
@@ -119,7 +93,7 @@ async function withAiState(run: (context: {
   try {
     await selectDocument('a')
     await act(async () => state.setAiPromptDraft('  查找资料  '))
-    await run({ state: () => state, selectDocument, answers, searches })
+    await run({ state: () => state, selectDocument, answers, searches, automation })
   } finally {
     await act(async () => root.unmount())
     for (const [key, descriptor] of originals) {
