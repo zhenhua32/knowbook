@@ -26,9 +26,10 @@ module.exports = {
     let controller = null
     let disposed = false
     function state() {
-      const config = api.ai.getConfig()
+      // Reading the public status must not need an unlocked credential store.
+      const config = api.settings.getAiConfig()
       return {
-        aiReady: Boolean(config.enabled && config.apiKey && config.model.trim() && config.baseUrl.trim()),
+        aiReady: Boolean(config.enabled && config.hasApiKey && config.model.trim() && config.baseUrl.trim()),
         model: config.model, targets,
         job: job ? { ...job } : null
       }
@@ -76,8 +77,10 @@ module.exports = {
           const message = error instanceof Error ? error.message : ''
           current.error = error instanceof Error && error.name === 'TimeoutError'
             ? `AI 请求超过 ${timeoutSeconds} 秒，请稍后重试或在 AI 设置中延长超时时间。`
-            : /^(AI |原文|译文)/.test(message) && !message.startsWith('AI request failed')
-              ? message.slice(0, 300) : '翻译失败，请检查 AI 配置、网络和模型额度后重试。'
+            : /stored API key could not be decrypted|Secure credential storage is unavailable/i.test(message)
+              ? '无法读取已保存的密钥，请检查系统凭据存储，必要时在配置中心重新保存 API Key。'
+              : /^(AI |原文|译文)/.test(message) && !message.startsWith('AI request failed')
+                ? message.slice(0, 300) : '翻译失败，请检查 AI 配置、网络和模型额度后重试。'
         }
       }
     }

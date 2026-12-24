@@ -48,7 +48,7 @@ async function withTranslator(operation: (fixture: {
   requests: Request[]
   listeners: Set<() => void>
   renderer: FullTrustRendererPluginInitializer
-  configure(update: Partial<{ enabled: boolean; apiKey: string | null; model: string; baseUrl: string }>): void
+  configure(update: Partial<{ enabled: boolean; apiKey: string | null; model: string; baseUrl: string; locked: boolean }>): void
 }) => Promise<void>, respond: (request: Request) => Response | Promise<Response> = ({ items }) => responseFor(items)): Promise<void> {
   const directory = mkdtempSync(join(tmpdir(), 'knowbook-v3-translator-'))
   const runtime = join(directory, 'runtime')
@@ -58,7 +58,14 @@ async function withTranslator(operation: (fixture: {
   const handlers = new Map<string, (input: Json) => Json | Promise<Json>>()
   const listeners = new Set<() => void>()
   const requests: Request[] = []
-  const credentials = { enabled: true, apiKey: 'test-private-key' as string | null, model: 'test-model', baseUrl: 'https://ai.example.invalid/v1' }
+  const credentials = { enabled: true, apiKey: 'test-private-key' as string | null, model: 'test-model', baseUrl: 'https://ai.example.invalid/v1', locked: false }
+  function syncPublicSettings() {
+    store.saveSetting('ai.enabled', String(credentials.enabled))
+    store.saveSetting('ai.apiKey', credentials.apiKey ? 'protected-test-placeholder' : '')
+    store.saveSetting('ai.model', credentials.model)
+    store.saveSetting('ai.baseUrl', credentials.baseUrl)
+  }
+  syncPublicSettings()
   let host: SystemPluginHost<ReturnType<typeof createKnowbookFullTrustServices>> | undefined
   try {
     cpSync(resolve('plugins/document-translator'), runtime, { recursive: true })
@@ -75,7 +82,10 @@ async function withTranslator(operation: (fixture: {
         return createKnowbookFullTrustServices({
           store, sqlite: store.getUnsafeDatabaseHandle(), workspaceEventBus: bus,
           electron: {} as KnowbookFullTrustServiceOptions['electron'], getMainWindow: () => null,
-          getAiCredentials: () => credentials,
+          getAiCredentials: () => {
+            if (credentials.locked) throw new Error('The stored API key could not be decrypted.')
+            return credentials
+          },
           fetchImplementation: async (_url, init) => {
             const body = JSON.parse(String(init!.body)) as Record<string, unknown>
             const messages = body.messages as Array<{ role: string; content: string }>
@@ -105,7 +115,7 @@ async function withTranslator(operation: (fixture: {
     await operation({
       store, bus, services: host.context, call, rawCall, requests, listeners,
       renderer: createRequire(import.meta.url)(join(runtime, 'renderer.cjs')) as FullTrustRendererPluginInitializer,
-      configure(update) { Object.assign(credentials, update); for (const listener of listeners) listener() },
+      configure(update) { Object.assign(credentials, update); syncPublicSettings(); for (const listener of listeners) listener() },
       async settled() {
         for (let attempt = 0; attempt < 100; attempt++) {
           const state = await call('get-state')
@@ -286,6 +296,23 @@ test('document translator rejects invalid requests and missing AI configuration 
     await services.documents.update(source.id, { title: source.title, summary: '', blocks: [] })
     await assert.rejects(call('start-translation', { documentId: source.id, mode: 'chinese' }), /正文为空/)
     assert.equal(requests.length, 0)
+  })
+})
+
+test('translator reads public status with locked credentials and recovers after an explicit retry', async () => {
+  await withTranslator(async ({ services, call, requests, configure, settled }) => {
+    const source = await services.documents.create({ title: 'Guide', blocks: [
+      { type: 'paragraph', content: 'Hello', checked: false, depth: 0 }
+    ] })
+    configure({ locked: true })
+    assert.equal((await call('get-state')).aiReady, true)
+    const start = () => call('start-translation', { documentId: source.id, mode: 'chinese' })
+    await start()
+    assert.match((await settled()).job?.error ?? '', /密钥/)
+    assert.equal(requests.length, 0)
+    configure({ locked: false })
+    await start()
+    assert.equal((await settled()).job?.status, 'completed')
   })
 })
 

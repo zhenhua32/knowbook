@@ -21,6 +21,10 @@ async function withExample(id: string, check: (fixture: {
 }) => Promise<void>, fetchImplementation?: typeof fetch) {
   const root = mkdtempSync(join(tmpdir(), 'kb-example-'))
   const store = new KnowbookStore(join(root, 'workspace.db'))
+  if (fetchImplementation) {
+    store.saveSetting('ai.model', 'mock-atlas')
+    store.saveSetting('ai.apiKey', 'protected-test-placeholder')
+  }
   const dataRoot = join(root, 'data')
   mkdirSync(dataRoot)
   const handlers = new Map<string, Handler>()
@@ -159,6 +163,9 @@ test('atlas worker ranks passages, resolves paths and invalidates the index on e
       throw new Error('Atlas index did not finish')
     }
     const search = (query: string, filter = '') => call('query', { query, filter, focus: left.id, target: right.id }) as Promise<Snapshot>
+    // Fixture credentials throw. Even a saved key must not block offline reads.
+    services.settings.set('ai.apiKey', 'locked-placeholder')
+    assert.equal((await call('workspace') as Workspace).evidence.length, 0)
     await sync()
     const first = await search('天文观测')
     assert.equal(first.hits[0].id, left.id)

@@ -82,11 +82,11 @@ function registerProjects(api) {
   function workspace() {
     const { id, pins } = current()
     const evidence = pins.map(read)
-    const config = api.ai.getConfig()
+    const config = api.settings.getAiConfig()
     const key = digest([id, evidence])
     return { projects: data.projects.map(p => ({ id: p.id, name: p.name, count: p.pins.length })),
       current: id, evidence, key, job: job && (job.key === key || job.status === 'running') ? { ...job } : null,
-      ai: config.enabled && config.apiKey && config.baseUrl && config.model ? config.model : '' }
+      ai: config.enabled && config.hasApiKey && config.baseUrl.trim() && config.model.trim() ? config.model : '' }
   }
 
   /** @param {Workspace} state */
@@ -109,10 +109,12 @@ function registerProjects(api) {
       if (workspace().key !== task.key) throw new Error()
       task.items = parseResponse(response, evidence.length)
       task.status = 'done'
-    } catch {
+    } catch (error) {
       task.status = abort.signal.aborted ? 'cancelled' : 'failed'
       task.message = abort.signal.aborted ? '已取消生成。' : signal.aborted ? 'AI 请求超时，请重试。'
-        : '未生成有效的带引文分析，请检查来源、模型设置与返回格式。'
+        : error instanceof Error && /stored API key could not be decrypted|Secure credential storage is unavailable/i.test(error.message)
+          ? '无法读取已保存的密钥，请检查系统凭据存储，必要时在配置中心重新保存 API Key。'
+          : '未生成有效的带引文分析，请检查来源、模型设置与返回格式。'
     } finally {
       if (controller === abort) controller = undefined
     }
