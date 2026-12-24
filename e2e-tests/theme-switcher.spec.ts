@@ -200,6 +200,17 @@ test('built-in v3 Theme Switcher activates automatically, preserves palettes and
     expect(await readSurfaces(context.page)).toEqual(originalLight)
     expect(await context.page.locator(`style[data-full-trust-plugin="${pluginId}"]`).count()).toBeGreaterThan(0)
 
+    await context.page.emulateMedia({ colorScheme: 'light' })
+    await settings.getByTestId('theme-follow-system').click()
+    await expect(context.page.locator('html')).toHaveAttribute(themeAttribute, 'cloud')
+    await settings.getByLabel('系统深色').selectOption('violet')
+    await expect(settings.getByLabel('系统深色')).toHaveValue('violet')
+    await context.page.emulateMedia({ colorScheme: 'dark' })
+    await expect(context.page.locator('html')).toHaveAttribute(themeAttribute, 'violet')
+    await expect(context.page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await context.page.emulateMedia({ colorScheme: null })
+    await restoreHostTheme(context.page, 'light')
+
     const palettes = new Map<string, Record<string, string>>()
     for (const theme of themes) {
       await chooseTheme(context.page, theme, 'light')

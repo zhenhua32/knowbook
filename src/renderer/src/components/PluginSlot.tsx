@@ -22,7 +22,8 @@ import type {
 } from '@shared/plugin-ui'
 import {
   useFullTrustSlotContributions,
-  type FullTrustReactSlotContribution
+  type FullTrustReactSlotContribution,
+  type FullTrustPluginSlotProps
 } from '../full-trust-plugin-registry'
 
 export type PluginUiContext = NonNullable<RunPluginUiActionInput['context']>
@@ -32,12 +33,13 @@ type PluginSlotProps = {
   slot: PluginUiSlot
   context?: PluginUiContext
   className?: string
+  openDocument?: FullTrustPluginSlotProps['openDocument']
 }
 
 const MAX_PENDING_IFRAME_ACTIONS = 8
 const MAX_IFRAME_ACTIONS_PER_MINUTE = 120
 
-export function PluginSlot({ contributions = [], slot, context, className }: PluginSlotProps) {
+export function PluginSlot({ contributions = [], slot, context, className, openDocument }: PluginSlotProps) {
   const visible = useMemo(
     () => contributions.filter((contribution) => contribution.slot === slot),
     [contributions, slot]
@@ -64,7 +66,7 @@ export function PluginSlot({ contributions = [], slot, context, className }: Plu
           contributionId={`${contribution.plugin.id}:${contribution.id}`}
           key={`${contribution.plugin.id}:${contribution.plugin.revisionHash}:${contribution.id}`}
         >
-          <FullTrustContributionView contribution={contribution} context={context} />
+          <FullTrustContributionView contribution={contribution} context={context} openDocument={openDocument} />
         </PluginContributionBoundary>
       ))}
     </section>
@@ -73,9 +75,11 @@ export function PluginSlot({ contributions = [], slot, context, className }: Plu
 
 function FullTrustContributionView({
   contribution,
+  openDocument,
   context
 }: {
   contribution: FullTrustReactSlotContribution
+  openDocument?: FullTrustPluginSlotProps['openDocument']
   context?: PluginUiContext
 }) {
   const Contribution = contribution.component
@@ -86,7 +90,7 @@ function FullTrustContributionView({
       data-full-trust-plugin-revision={contribution.plugin.revisionHash}
       data-plugin-contribution={contribution.id}
     >
-      <Contribution plugin={contribution.plugin} slot={contribution.slot} context={context} />
+      <Contribution plugin={contribution.plugin} slot={contribution.slot} context={context} openDocument={openDocument} />
     </div>
   )
 }

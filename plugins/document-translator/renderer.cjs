@@ -2,7 +2,7 @@
 
 /** @typedef {import('../../src/shared/system-plugin-sdk').SystemPluginServiceRpcJson} Json */
 /** @typedef {import('./main.cjs').Job} Job */
-/** @typedef {{ aiReady: boolean, model: string, job: Job | null }} State */
+/** @typedef {{ aiReady: boolean, model: string, targets: string[], job: Job | null }} State */
 /** @typedef {State & { pending: boolean, error: string }} ViewState */
 /** @typedef {import('../../src/shared/system-plugin-sdk').AppNotificationHandle} Notice */
 /** @typedef {import('../../src/shared/system-plugin-sdk').AppNotificationInput} NoticeInput */
@@ -26,6 +26,7 @@ module.exports = async (api) => {
   let disposed = false
   let request = 0
   let refreshFailed = false
+  let lastTarget = '中文'
   /** @type {Notice | undefined} */
   let notice
   /** @type {Notice | undefined} */
@@ -42,7 +43,7 @@ module.exports = async (api) => {
     let input
     if (job.status === 'running' || job.status === 'saving') {
       input = {
-        title: job.status === 'saving' ? '正在保存译文' : job.mode === 'bilingual' ? '正在生成双语对照' : '正在翻译成中文',
+        title: job.status === 'saving' ? '正在保存译文' : job.mode === 'bilingual' ? '正在生成双语对照' : '正在翻译成' + job.target,
         message: `「${job.sourceTitle}」${error ? `\n${error}` : ''}`,
         level: 'progress',
         progress: job.completed / Math.max(1, job.total) * 100,
@@ -142,22 +143,31 @@ module.exports = async (api) => {
   /** @param {import('../../src/shared/system-plugin-sdk').FullTrustPluginSlotProps} props */
   function TranslationActions({ context }) {
     const current = React.useSyncExternalStore(subscribe, snapshot, snapshot)
+    const [target, setTarget] = React.useState(lastTarget)
     React.useEffect(() => { void refresh() }, [])
     const { job, aiReady, pending } = current
     const documentId = context?.documentId
     const active = job?.status === 'running' || job?.status === 'saving'
     const disabled = !documentId || !aiReady || active || pending
-    /** @param {'chinese' | 'bilingual'} mode */
+    /** @param {Job['mode']} mode */
     const start = (mode) => {
-      if (!disabled && documentId) void run('start-translation', { documentId, mode })
+      if (!disabled && documentId) void run('start-translation', { documentId, mode, target })
     }
     const hint = aiReady
       ? `使用 ${current.model} 翻译已保存的内容，请先保存编辑。待译内容会发送到已配置的 AI 服务，结果保存为同级副本。`
       : '请先在 KnowBook 设置中启用 AI，并填写接口地址、模型和 API Key。'
     return h('section', { className: 'document-translator context-menu-section', 'aria-label': '文档翻译', 'data-testid': 'document-translator' },
       h('p', { className: 'context-menu-label', title: hint }, '文档翻译'),
+      h('label', { style: { display: 'flex', alignItems: 'center', gap: 12, padding: '4px 10px', fontSize: 13 } },
+        '目标语言', h('select', { className: 'editor-select', 'aria-label': '目标语言', value: target,
+          style: { width: 'auto', flex: 1, paddingBlock: 5 }, disabled: active || pending,
+          onChange: (/** @type {import('react').ChangeEvent<HTMLSelectElement>} */ event) => {
+            lastTarget = event.target.value
+            setTarget(lastTarget)
+          }
+        }, ...current.targets.map(item => h('option', { key: item, value: item }, item)))),
       h('div', { className: 'context-menu-group' },
-        h('button', { type: 'button', className: 'context-menu-item', title: hint, disabled, onClick: () => start('chinese') }, '翻译成中文'),
+        h('button', { type: 'button', className: 'context-menu-item', title: hint, disabled, onClick: () => start(target === '中文' ? 'chinese' : 'translated') }, '翻译成' + target),
         h('button', { type: 'button', className: 'context-menu-item', title: hint, disabled, onClick: () => start('bilingual') }, '生成双语对照')))
   }
   api.registerSlotContribution({ id: 'translate-document', slot: 'documents.header.menu', component: TranslationActions })

@@ -13,6 +13,14 @@ module.exports = async (api) => {
   const catalog = /** @type {Catalog} */ (/** @type {unknown} */ (await api.invokeMain('get-catalog')))
   const themes = catalog.themes
   const validIds = new Set(['default', ...themes.map((theme) => theme.id)])
+  const lights = themes.filter(theme => theme.mode === 'light')
+  const darks = themes.filter(theme => theme.mode === 'dark')
+  for (const light of lights) for (const dark of darks) validIds.add('system:' + light.id + ':' + dark.id)
+  const scheme = window.matchMedia?.('(prefers-color-scheme: dark)')
+  /** @param {string} id */
+  function effectiveTheme(id) {
+    return id.startsWith('system:') ? id.split(':')[scheme?.matches ? 2 : 1] : id
+  }
   /** @param {Json} value */
   function selectedId(value) {
     const id = value && typeof value === 'object' && !Array.isArray(value) ? value.selectedThemeId : null
@@ -34,7 +42,7 @@ module.exports = async (api) => {
     if (disposed || !committed) return
     root.setAttribute(ownerAttribute, owner)
     if (state.selectedThemeId === 'default') root.removeAttribute(attribute)
-    else root.setAttribute(attribute, state.selectedThemeId)
+    else root.setAttribute(attribute, effectiveTheme(state.selectedThemeId))
   }
   /** @param {Partial<State>} next */
   function publish(next) {
@@ -64,13 +72,19 @@ module.exports = async (api) => {
       ++request // Invalidate reads started by the save's workspace notification.
       publish({ selectedThemeId: selectedId(next), message: id === 'default'
         ? '已恢复 KnowBook 默认外观。'
+        : id.startsWith('system:') ? '已保存配色组合，将随系统外观自动切换。'
         : `已应用「${themes.find((theme) => theme.id === id)?.name}」，下次启动自动恢复。` })
     } catch (error) {
       publish({ message: `主题保存失败：${error instanceof Error ? error.message : String(error)}`, error: true })
     } finally { publish({ busy: false }) }
   }
 
+  const onSchemeChange = () => {
+    if (state.selectedThemeId.startsWith('system:')) publish({ message: '' })
+  }
+  scheme?.addEventListener('change', onSchemeChange)
   api.registerDisposable(() => {
+    scheme?.removeEventListener('change', onSchemeChange)
     disposed = true
     ++request
     listeners.clear()
@@ -96,7 +110,7 @@ module.exports = async (api) => {
     .theme-switcher-settings .theme-switcher-current { padding: 6px 10px; border-radius: 20px; color: var(--kb-accent-strong, #444bc7); background: var(--kb-accent-soft, #eef0ff); font-size: 12px; white-space: nowrap; }
     .theme-switcher-settings .theme-switcher-group { margin-top: 24px; }
     .theme-switcher-settings h4 { margin: 0 0 12px; font-size: 12px; color: var(--kb-text-soft, #596174); font-weight: 600; }
-    .theme-switcher-settings .theme-switcher-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .theme-switcher-settings .theme-switcher-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(clamp(144px, 30%, 100%), 1fr)); gap: 12px; }
     .theme-switcher-settings button.theme-switcher-option { min-width: 0; display: block; padding: 8px; border: 1px solid var(--kb-line, #d9dee8); border-radius: 12px; background: var(--kb-canvas, #fff); color: var(--kb-text, #1a2030); text-align: left; cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease; }
     .theme-switcher-settings button.theme-switcher-option:hover { border-color: var(--kb-accent, #5b63e8); }
     .theme-switcher-settings button.theme-switcher-option[aria-pressed='true'] { border-color: var(--kb-accent, #5b63e8); box-shadow: 0 0 0 2px var(--kb-accent, #5b63e8); }
@@ -118,12 +132,15 @@ module.exports = async (api) => {
     .theme-switcher-settings button.theme-switcher-default { padding: 8px 12px; border: 1px solid var(--kb-line-strong, #d9dee8); border-radius: 8px; color: inherit; background: transparent; cursor: pointer; font-size: 12px; }
     .theme-switcher-settings button.theme-switcher-default[aria-pressed='true'] { color: var(--kb-accent-strong, #444bc7); background: var(--kb-accent-soft, #eef0ff); }
     .theme-switcher-settings .theme-switcher-footer p { margin: 0; font-size: 12px; }
+    .theme-switcher-system { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin-top:16px; padding:12px; border:1px solid var(--kb-line); border-radius:10px }
+    .theme-switcher-system label { display:inline-flex; align-items:center; gap:6px; font-size:13px }
+    .theme-switcher-system select { width:auto; font-size:13px; padding-block:5px }
     .theme-switcher-settings .theme-switcher-feedback { min-height: 20px; }
     .theme-switcher-settings .theme-switcher-feedback[role='alert'] { color: var(--kb-danger, #d1455b); }
     @media (prefers-reduced-motion: reduce) { .theme-switcher-settings button.theme-switcher-option { transition: none; } }
     @media (max-width: 620px) { .theme-switcher-settings .theme-switcher-heading { flex-direction: column; } }
     /* Appearance theme picker integration. */
-    .settings-category-panel .plugin-full-trust-view[data-full-trust-plugin='theme-switcher'],
+    :root .settings-category-panel .plugin-full-trust-view[data-full-trust-plugin='theme-switcher'],
     .settings-category-panel .plugin-full-trust-view[data-full-trust-plugin='theme-switcher'] .theme-switcher-settings {
       padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
     }
@@ -160,12 +177,28 @@ module.exports = async (api) => {
   }
   function Settings() {
     const current = React.useSyncExternalStore(subscribe, snapshot, snapshot)
-    const currentName = themes.find((theme) => theme.id === current.selectedThemeId)?.name ?? '跟随 KnowBook'
+    const automatic = current.selectedThemeId.startsWith('system:')
+    const [, light, dark] = automatic ? current.selectedThemeId.split(':') : ['system', 'cloud', 'midnight']
+    const active = themes.find(theme => theme.id === effectiveTheme(current.selectedThemeId))
+    const currentName = (automatic ? '系统 · ' : '') + (active?.name ?? '跟随 KnowBook')
+    /** @param {string} label @param {Theme[]} choices @param {string} value @param {(id:string)=>string} pair */
+    const picker = (label, choices, value, pair) => h('label', null, label,
+      h('select', { className: 'editor-select', value, disabled: current.busy,
+        onChange: (/** @type {import('react').ChangeEvent<HTMLSelectElement>} */ event) => { void selectTheme(pair(event.target.value)) }
+      }, ...choices.map(t => h('option', { key: t.id, value: t.id }, t.name))))
     return h('section', { className: 'theme-switcher-settings', 'data-testid': 'theme-switcher-settings', 'aria-label': '主题切换', 'aria-busy': current.busy },
       h('div', { className: 'theme-switcher-heading' },
         h('div', null, h('span', { className: 'theme-switcher-kicker' }, 'THEME COLLECTION'),
           h('h3', null, '为知识，换一种氛围'), h('p', null, '六款精选配色，点击即刻应用并自动保存。')),
         h('span', { className: 'theme-switcher-current' }, currentName)),
+      h('div', { className: 'theme-switcher-system' },
+        h('button', { type: 'button', className: 'theme-switcher-default', 'data-testid': 'theme-follow-system',
+          'aria-pressed': automatic, disabled: current.busy || !scheme,
+          onClick: () => { void selectTheme(automatic ? effectiveTheme(current.selectedThemeId) : 'system:' + light + ':' + dark) } },
+          automatic ? '✓ 跟随系统外观' : '跟随系统外观'),
+        automatic ? picker('系统浅色', lights, light, id => 'system:' + id + ':' + dark) : null,
+        automatic ? picker('系统深色', darks, dark, id => 'system:' + light + ':' + id) : null,
+        !automatic && h('small', null, '浅色用云白，深色用午夜，开启后可分别选择。')),
       ...(['light', 'dark'].map((mode) => h('div', { key: mode, className: 'theme-switcher-group' },
         h('h4', null, mode === 'light' ? '浅色 · 清晰轻盈' : '深色 · 沉静专注'),
         h('div', { className: 'theme-switcher-grid' }, ...themes.filter((theme) => theme.mode === mode).map((theme) => themeOption(theme, current)))))),

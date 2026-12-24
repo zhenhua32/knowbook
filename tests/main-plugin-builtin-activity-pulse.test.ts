@@ -21,6 +21,7 @@ test('activity-pulse v2 activates and performs document/event work through capab
     scope: { kind: 'workspace' as const, workspaceId: 'workspace-1' }
   }
   const calls: PluginCapabilityCall[] = []
+  let counters: PluginJsonValue = { value: { documentTitle: 'Previous version' } }
   const root = mkdtempSync(join(tmpdir(), 'knowbook-pulse-v2-'))
   const store = new KnowbookStore(join(root, 'notes.db'))
   const kernel = new PluginPlatformKernel()
@@ -51,6 +52,8 @@ test('activity-pulse v2 activates and performs document/event work through capab
     callCapability: async (active, call) => {
       calls.push(call)
       if (call.capability.startsWith('documents.')) return broker.invoke(active, call)
+      if (call.capability === 'plugin.storage.read') return counters
+      if (call.capability === 'plugin.storage.write') counters = call.input
       return null
     }
   })
@@ -58,7 +61,6 @@ test('activity-pulse v2 activates and performs document/event work through capab
   try {
     const snapshot = await realm.activate()
     assert.deepEqual(snapshot.contributions.map((item) => item.descriptor.slot), [
-      'dashboard.card',
       'workspace.dashboard',
       'document.action',
       'workspace.event'
@@ -73,13 +75,12 @@ test('activity-pulse v2 activates and performs document/event work through capab
     setContent('  First\n  block content  ')
     const actionResult = await summarize()
     assert.deepEqual(actionResult, {
-      message: 'Summary refreshed from the first non-empty block.',
+      message: '已从首段更新摘要。',
       refreshDocument: true
     })
     assert.deepEqual(calls.map((call) => call.capability), [
       'documents.read',
-      'documents.update',
-      'ui.notify'
+      'documents.update'
     ])
     assert.deepEqual((calls[1].input as Record<string, PluginJsonValue>).summary, 'First block content')
     const lead = '汉'.repeat(79)
@@ -92,7 +93,7 @@ test('activity-pulse v2 activates and performs document/event work through capab
       assert.equal(saved.blocks[1].content, content)
     }
     setContent('   ')
-    assert.deepEqual(await summarize(), { message: 'No non-empty block was found.', refreshDocument: false })
+    assert.deepEqual(await summarize(), { message: '文档没有非空内容，已保留原摘要。', refreshDocument: false })
     assert.equal(store.getDocumentDetail(documentId)?.summary, 'Original')
 
     await realm.invokeHandler(owner, 'workspace.remember-activity', {
@@ -100,10 +101,19 @@ test('activity-pulse v2 activates and performs document/event work through capab
         type: 'document.updated',
         documentId: 'doc-1',
         documentTitle: 'Document',
-        createdAt: '2026-08-26T00:00:00.000Z'
+        createdAt: new Date().toISOString()
       }
     }, new AbortController().signal)
     assert.equal(calls.at(-1)?.capability, 'plugin.storage.write')
+    for (const days of [1, 8]) {
+      await realm.invokeHandler(owner, 'workspace.remember-activity', {
+        event: { type: 'document.created', createdAt: new Date(Date.now() - days * 86400000).toISOString() }
+      }, new AbortController().signal)
+    }
+    assert.doesNotMatch(JSON.stringify(counters), /documentTitle|doc-1/)
+    await realm.invokeHandler(owner, 'workspace.show-week', {}, new AbortController().signal)
+    assert.equal(calls.at(-1)?.capability, 'ui.notify')
+    assert.match(JSON.stringify(calls.at(-1)?.input), /写作 2 天 · 新建 1 篇 · 保存 1 次/)
 
     assert.ok(!package_.manifest.permissions.some(permission => permission.capability === 'ai.automation.summarize-document'))
   } finally {

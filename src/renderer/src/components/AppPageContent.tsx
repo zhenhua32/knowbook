@@ -156,7 +156,7 @@ export function AppPageContent({
               summary={shell.homeData.summary} aiEndpoint={shell.homeData.aiConfig.baseUrl}
               recentDocuments={shell.homeData.recentDocuments} onOpenDocument={documents.openDocumentInDocumentsPage} />
           </WorkspaceDashboardSection>
-          <PluginSlot contributions={pluginUiContributions} slot="workspace.dashboard" />
+          <PluginSlot contributions={pluginUiContributions} slot="workspace.dashboard" openDocument={documents.openDocumentInDocumentsPage} />
           </>
         ) : null}
 

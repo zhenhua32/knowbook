@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 3,
+  "trust": "full",
+  "id": "daily-notes",
+  "name": "每日笔记",
+  "version": "1.0.0",
+  "description": "从总览创建当天的计划、随记或复盘，同一天再次点击可打开已有笔记。",
+  "publisher": "KnowBook",
+  "fullAccess": true,
+  "entries": {
+    "main": "main.cjs",
+    "renderer": "renderer.cjs"
+  },
+  "riskDeclarations": [
+    "node",
+    "documents",
+    "renderer"
+  ]
+}

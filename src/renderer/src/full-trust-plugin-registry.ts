@@ -22,6 +22,8 @@ export interface FullTrustPluginSlotProps {
   plugin: Readonly<FullTrustRendererPluginIdentity>
   slot: PluginUiSlot
   context?: FullTrustPluginSlotContext
+  /** Dashboard only. Uses the same save and navigation checks as the host's document links. */
+  openDocument?: (documentId: string) => Promise<boolean>
 }
 
 export interface FullTrustReactSlotContributionInput {

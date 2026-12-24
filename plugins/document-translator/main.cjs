@@ -6,7 +6,9 @@ const { prepareTranslation, translationMessages, readTranslations, buildDocument
 /** @typedef {import('../../src/shared/system-plugin-sdk').FullTrustPluginContext} Context */
 /** @typedef {import('../../src/shared/system-plugin-sdk').SystemPluginServiceRpcJson} Json */
 /** @typedef {import('./translation.cjs').Mode} Mode */
-/** @typedef {{ id: string, documentId: string, sourceTitle: string, mode: Mode, status: 'running' | 'saving' | 'completed' | 'cancelled' | 'failed', completed: number, total: number, skippedBlocks: number, resultId: string | null, resultTitle: string | null, resultPath: string | null, error: string | null }} Job */
+/** @typedef {{ id: string, documentId: string, sourceTitle: string, mode: Mode, target: string, status: 'running' | 'saving' | 'completed' | 'cancelled' | 'failed', completed: number, total: number, skippedBlocks: number, resultId: string | null, resultTitle: string | null, resultPath: string | null, error: string | null }} Job */
+
+const targets = ['中文', '英语', '日语', '韩语', '法语', '德语', '西班牙语']
 
 /** @param {Json} input @param {string} key */
 function requireString(input, key) {
@@ -27,7 +29,7 @@ module.exports = {
       const config = api.ai.getConfig()
       return {
         aiReady: Boolean(config.enabled && config.apiKey && config.model.trim() && config.baseUrl.trim()),
-        model: config.model,
+        model: config.model, targets,
         job: job ? { ...job } : null
       }
     }
@@ -45,7 +47,7 @@ module.exports = {
           const response = await new Promise((resolve, reject) => {
             const onAbort = () => reject(signal.reason)
             signal.addEventListener('abort', onAbort, { once: true })
-            api.ai.complete({ messages: translationMessages(batch), signal })
+            api.ai.complete({ messages: translationMessages(batch, current.target), signal })
               .then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
           })
           signal.throwIfAborted()
@@ -61,7 +63,7 @@ module.exports = {
         if (!entry) throw new Error('原文已被删除，未创建翻译文档。')
         current.status = 'saving'
         // Save beside the source so relative Markdown links keep the same base.
-        const result = await api.documents.create({ parentId: entry.parentId, ...buildDocument(source, plan, translations, current.mode) })
+        const result = await api.documents.create({ parentId: entry.parentId, ...buildDocument(source, plan, translations, current.mode, current.target) })
         current.resultId = result.id
         current.resultTitle = result.title
         current.resultPath = result.path
@@ -84,14 +86,19 @@ module.exports = {
       if (disposed) throw new Error('翻译插件已停用。')
       const documentId = requireString(input, 'documentId')
       const mode = requireString(input, 'mode')
-      if (mode !== 'chinese' && mode !== 'bilingual') throw new Error('请选择中文翻译或双语对照。')
+      if (mode !== 'chinese' && mode !== 'translated' && mode !== 'bilingual') throw new Error('请选择译文副本或双语对照。')
+      const target = input && typeof input === 'object' && !Array.isArray(input) && input.target !== undefined
+        ? input.target : '中文'
+      if (typeof target !== 'string' || !targets.includes(target) || (mode === 'chinese' && target !== '中文')) {
+        throw new Error('请选择支持的目标语言。')
+      }
       if (job?.status === 'running' || job?.status === 'saving') throw new Error('已有翻译任务正在进行，请等待完成或先取消。')
       if (!state().aiReady) throw new Error('请先在 KnowBook 设置中启用 AI，并填写接口地址、模型和 API Key。')
       const document = api.documents.get(documentId)
       if (!document) throw new Error('文档不存在或已被删除。')
       const plan = prepareTranslation(document)
       controller = new AbortController()
-      job = { id: randomUUID(), documentId, sourceTitle: document.title, mode, status: 'running',
+      job = { id: randomUUID(), documentId, sourceTitle: document.title, mode, target, status: 'running',
         completed: 0, total: plan.batches.length, skippedBlocks: plan.skippedBlocks,
         resultId: null, resultTitle: null, resultPath: null, error: null }
       void translate(job, document, plan, controller)

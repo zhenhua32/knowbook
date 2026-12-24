@@ -5,6 +5,9 @@ const { themes } = require('./themes.cjs')
 const { buildThemeCss } = require('./theme-css.cjs')
 const THEME_KEY = 'theme-switcher.selected-theme'
 const validIds = new Set(['default', ...themes.map((theme) => theme.id)])
+for (const light of themes.filter(theme => theme.mode === 'light')) {
+  for (const dark of themes.filter(theme => theme.mode === 'dark')) validIds.add('system:' + light.id + ':' + dark.id)
+}
 
 /** @param {Context} api */
 function readState(api) {

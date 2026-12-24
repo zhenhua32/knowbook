@@ -39,12 +39,16 @@ test('built-in document translator lives in the More menu and preserves manual o
     await expect(panel.getByRole('button', { name: '翻译成中文', exact: true })).toBeDisabled()
     await expect(panel.getByRole('button', { name: '生成双语对照', exact: true })).toBeDisabled()
     await expect(panel.getByRole('button', { name: '翻译成中文', exact: true })).toHaveAttribute('title', /请先在 KnowBook 设置中启用 AI/)
+    await expect(panel.getByRole('option')).toHaveCount(7)
+    await panel.getByLabel('目标语言').selectOption('英语')
+    await expect(panel.getByRole('button', { name: '翻译成英语', exact: true })).toBeDisabled()
     await context.page.locator('.document-header-action-menu').screenshot({ path: testInfo.outputPath('translation-more-menu.png') })
     await context.page.locator('.context-menu-overlay').click({ position: { x: 1, y: 1 } })
     await expect(panel).toHaveCount(0)
     await context.page.screenshot({ path: testInfo.outputPath('document-without-translation-banner.png') })
     await context.page.locator('.document-header-more-button').click()
     await expect(panel).toBeVisible()
+    await expect(panel.getByLabel('目标语言')).toHaveValue('英语')
     const state = await context.page.evaluate(async () => {
       const plugin = (await window.knowbook.listSystemPlugins()).find((entry) => entry.pluginId === 'document-translator')!
       return window.knowbook.invokeSystemPluginMain({

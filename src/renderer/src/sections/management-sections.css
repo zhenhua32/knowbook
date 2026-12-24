@@ -235,7 +235,7 @@
   box-shadow: none;
 }
 
-.settings-layout {
+.detail-grid.settings-layout {
   flex-shrink: 0;
   grid-template-columns: 190px minmax(0, 1fr);
   align-items: start;
@@ -546,7 +546,7 @@
 }
 
 @media (max-width: 820px) {
-  .settings-layout {
+  .detail-grid.settings-layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
   }

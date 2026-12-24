@@ -92,7 +92,7 @@ async function withActivityPulse(operation: (fixture: {
 
 test('Activity Pulse v3 preserves settings and updates real documents, events, and lifecycle cleanup', async () => {
   await withActivityPulse(async ({ store, bus, host, services, call, restart }) => {
-    assert.deepEqual(await call('get-state'), { summaryPrefix: '迁移前缀：', activity: null })
+    assert.deepEqual(await call('get-state'), { summaryPrefix: '迁移前缀：', length: 80, activity: null })
     await call('set-summary-prefix', { prefix: '摘要： ' })
     const document = await services.documents.create({ title: '活动测试', summary: '原摘要' })
     const content = `  First\n content\t${'x'.repeat(100)}  `
@@ -146,6 +146,20 @@ test('Activity Pulse v3 keeps the first 80 graphemes intact independently of pre
   })
 })
 
+test('Activity Pulse v3 persists a bounded summary length and never slices a grapheme', async () => {
+  await withActivityPulse(async ({ services, call, restart }) => {
+    const content = '文'.repeat(19) + '👨‍👩‍👧‍👦尾'
+    const note = await services.documents.create({ title: '摘要长度', blocks: [{ type: 'text', content, checked: false, depth: 0 }] })
+    await call('set-summary-prefix', { prefix: '短：', length: 20 })
+    for (const length of [19, 241, 25.5]) {
+      await assert.rejects(call('set-summary-prefix', { prefix: 'bad', length }), /整数/)
+    }
+    await restart()
+    await call('summary-from-first-block', { documentId: note.id })
+    assert.equal(services.documents.get(note.id)?.summary, '短：' + content.slice(0, -1))
+  })
+})
+
 test('Activity Pulse v3 renders live slots, invokes Main actions, and removes subscriptions and styles', async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><html><head></head><body><div id="mount"></div></body></html>', { pretendToBeVisual: true })
@@ -163,7 +177,7 @@ test('Activity Pulse v3 renders live slots, invokes Main actions, and removes su
       Object.defineProperty(dom.window, 'knowbook', { configurable: true, value: {
         onWorkspaceMutated(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener) }
       } })
-      const identity = { id: 'activity-pulse', version: '1.0.1', revisionHash: 'sha256:activity-test' }
+      const identity = { id: 'activity-pulse', version: '1.1.0', revisionHash: 'sha256:activity-test' }
       const document = await services.documents.create({ title: 'Renderer 文档', blocks: [{ type: 'text', content: '测试正文', checked: false, depth: 0 }] })
       await registry.activatePlugin(identity, (api) => renderer({ ...api, invokeMain: call }))
       await registry.commitPlugin(identity.id, identity.revisionHash)

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 3,
+  "trust": "full",
+  "id": "note-checkup",
+  "name": "文档体检",
+  "version": "1.0.0",
+  "description": "在编辑器检查标题层级、重复段落、缺失摘要和过长段落，按内容块标明位置。",
+  "publisher": "KnowBook",
+  "fullAccess": true,
+  "entries": {
+    "main": "main.cjs",
+    "renderer": "renderer.cjs"
+  },
+  "riskDeclarations": [
+    "node",
+    "documents",
+    "renderer"
+  ]
+}

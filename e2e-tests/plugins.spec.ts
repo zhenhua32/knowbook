@@ -76,7 +76,7 @@ test.describe('Plugin systems @electron', () => {
       await expect(details.getByText(uiText('Current permissions', '当前权限'))).toBeVisible()
       await expect(details).toContainText('documents.read@1')
       await expect(details.getByText(uiText('Revision history', '版本历史'))).toBeVisible()
-      await expect(details).toContainText('1.0.2')
+      await expect(details).toContainText('1.1.0')
       await expect(details).not.toContainText('ai.automation.summarize-document@1')
       await expect(details.getByText(uiText('Recent runtime logs', '最近运行日志'))).toBeVisible()
       const layout = await page.evaluate(() => {
@@ -228,8 +228,9 @@ test.describe('Plugin systems @electron', () => {
       await expect(context.page.getByTestId('activity-pulse-dashboard')).toBeVisible()
       const settings = await openActivityPulseSettings(context.page)
       await settings.getByLabel('摘要前缀').fill('E2E 前缀：')
-      await settings.getByRole('button', { name: '保存摘要前缀' }).click()
-      await expect(settings.getByRole('status')).toHaveText('摘要前缀已保存。')
+      await settings.getByLabel('摘要正文长度').fill('120')
+      await settings.getByRole('button', { name: '保存摘要设置' }).click()
+      await expect(settings.getByRole('status')).toHaveText('摘要设置已保存。')
       const documentId = await context.page.evaluate(async () => {
         const created = await window.knowbook.createDocument(null)
         await window.knowbook.updateDocument(created.id, {
@@ -262,6 +263,7 @@ test.describe('Plugin systems @electron', () => {
       context = await launchElectronApp({}, { userDataRoot: retainedRoot })
       const restoredSettings = await openActivityPulseSettings(context.page)
       await expect(restoredSettings.getByLabel('摘要前缀')).toHaveValue('E2E 前缀：')
+      await expect(restoredSettings.getByLabel('摘要正文长度')).toHaveValue('120')
       const activeRevision = await context.page.evaluate(async () => {
         const plugin = (await window.knowbook.listSystemPlugins()).find((item) => item.pluginId === 'activity-pulse')
         return `sha256:${plugin!.currentArtifactSha256}`

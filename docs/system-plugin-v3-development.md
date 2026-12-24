@@ -70,7 +70,9 @@ Settings 的任意值是字符串，复杂值自行 JSON 编码并给 key 加插
 
 Renderer `.cjs` 导出 `(api) => ...` 初始化函数。使用 `api.React/ReactDOM/ReactDOMClient` 的宿主单例，避免随插件打包另一份 React。`registerSlotContribution`、`registerCommand`、`registerPage`、`injectCss`、DOM/theme helper 和注册的 disposable 随 revision 激活/撤销；自建副作用仍须自行登记。
 
-`documents.header.menu` 位于文档右上角“…”更多操作菜单内，接收当前 `documentId`；使用 `context-menu-item` 样式的按钮执行后自动关闭菜单。该插槽只在菜单打开时挂载，异步任务及需要跨开关保留的状态应放在 Main 或 Renderer 初始化作用域中。`documents.header.actions` 仍是文档页面顶部的独立区域。
+`workspace.dashboard` 位于总览。Full Trust 组件可使用插槽属性 `openDocument?(documentId)`，沿用宿主保存和导航流程。返回的 `Promise<boolean>` 表示是否成功打开。兼容旧版宿主时，可以用带 `documentId` 动作的通知作为备用入口。参见[每日笔记](../plugins/daily-notes/renderer.cjs)和[间隔复习](../plugins/review-cards/renderer.cjs)。
+
+`documents.header.menu` 位于文档右上角“…”更多操作菜单内，接收当前 `documentId`。使用 `context-menu-item` 样式的按钮执行后自动关闭菜单。该插槽只在菜单打开时挂载，异步任务及需要跨开关保留的状态应放在 Main 或 Renderer 初始化作用域中。`documents.header.actions` 仍是文档页面顶部的独立区域，可参考[文档体检](../plugins/note-checkup/renderer.cjs)。
 
 `api.showNotification({ title, message, level, progress, progressLabel, actions, persistent })` 使用宿主右下角的应用内通知，返回 `update(input)` 和 `dismiss()` 句柄。`update` 替换同一通知，不重复堆叠，也不会重新弹出已关闭的通知。`level: 'progress'` 的任务通知持续显示，`progress` 为 0–100 百分比，省略时显示不确定进度。操作可用 `{ label, run }` 执行回调，或 `{ label, documentId }` 经宿主正常导航流程打开文档。错误、任务和带操作的通知不自动消失；普通提示在 6 秒后关闭，悬停或键盘聚焦时暂停。通知在 revision 提交后显示，停用、替换或激活失败时自动清理。需要保留任务结果时设置 `persistent: true`；应用退出后通知不持久化。
 

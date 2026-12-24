@@ -562,6 +562,29 @@
 .document-header-action-menu .document-header-menu-move { padding: 0 8px 5px; }
 .document-header-action-menu .document-header-menu-move :is(button, select) { min-height: 36px; padding: 6px 9px; font-size: 13px; }
 
+/* Keep document actions together so installing more plugins leaves room to edit. */
+.page-documents .plugin-slot-documents-header-actions {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0;
+  padding: 8px 16px;
+  max-height: 40vh;
+  flex-shrink: 0;
+  overflow: auto;
+  border-bottom: 1px solid var(--kb-line);
+}
+
+:root .page-documents .plugin-slot-documents-header-actions > .plugin-full-trust-view {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+}
+
 .document-header-action-menu .plugin-slot {
   gap: 0;
   margin: 0;

@@ -98,9 +98,13 @@ async function capture(page: Page, app: ElectronApplication, tempRoot: string, i
   expect(native.userData.toLowerCase()).toBe(tempRoot.toLowerCase()); expect(native.windows).toHaveLength(1); expect(native.windows[0].minimum).toEqual([760, 760]); expect(native.windows[0].content).toEqual(metrics.inner)
   expect(native.windows[0].size).toEqual([native.windows[0].bounds.width, native.windows[0].bounds.height]); expect(native.windows.every(window => !window.visible && !window.focused && !window.focusable)).toBe(true)
   for (const box of [metrics.wrapper, metrics.panel]) { expect(box.padding).toEqual(['0px', '0px', '0px', '0px']); expect(box.border).toEqual(['0px', '0px', '0px', '0px']); expect(box.radius).toBe('0px'); expect(box.background).toBe('rgba(0, 0, 0, 0)'); expect(box.shadow).toBe('none') }
-  expect(metrics.options.map(option => option.id)).toEqual(ids.map(id => `theme-option-${id}`)); expect(metrics.horizontalOverflow).toBeLessThanOrEqual(1)
-  for (const [index, option] of metrics.options.entries()) {
+  expect(metrics.options.map(option => option.id)).toEqual(['theme-follow-system', ...ids.map(id => `theme-option-${id}`)])
+  expect(metrics.horizontalOverflow).toBeLessThanOrEqual(1)
+  for (const option of metrics.options) {
     expect(option.bounds.width).toBeGreaterThan(0); expect(option.bounds.height).toBeGreaterThanOrEqual(32); expect(option.glyphs.length).toBeGreaterThan(0); expect(option.glyphs.every(glyph => glyph.own), `${option.id} complete title and description`).toBe(true)
+  }
+  expect(metrics.options[0].text).toBe('跟随系统外观')
+  for (const [index, option] of metrics.options.slice(1).entries()) {
     if (index < 6) { expect(option.title).toBe(catalog.themes[index].name); expect(option.description).toBe(catalog.themes[index].description) } else expect(option.text).toBe('跟随 KnowBook')
   }
   if (requireFocus) { const focused = metrics.options.filter(option => option.focused); expect(focused).toHaveLength(1); expect(focused[0].focusVisible).toBe(true); expect(focused[0].contained && focused[0].hit).toBe(true)
@@ -125,6 +129,8 @@ for (const { language, theme } of [{ language: 'en-US', theme: 'light' }, { lang
         }
       })
       await nativeSize(page, app, 760, false)
+      await tabTo(page, page.getByTestId('theme-follow-system'))
+      await capture(page, app, tempRoot, info, '760-expanded-keyboard-system', catalog, true)
       for (const id of ids) { await tabTo(page, page.getByTestId(`theme-option-${id}`)); const layout = await capture(page, app, tempRoot, info, `760-expanded-keyboard-${id}`, catalog, true); expect(layout.grids.every(grid => grid.columns === 2)).toBe(true) }
       for (const [width, collapsed] of [[760, true], [1280, false]] as const) {
         await nativeSize(page, app, width, collapsed); await tabTo(page, page.getByTestId('theme-option-cloud'))

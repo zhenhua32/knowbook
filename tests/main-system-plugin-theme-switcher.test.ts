@@ -150,7 +150,9 @@ test('Theme Switcher v3 applies React selections, preserves state on failed save
       Object.defineProperty(dom.window, 'knowbook', { configurable: true, value: {
         onWorkspaceMutated(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener) }
       } })
-      const identity = { id: 'theme-switcher', version: '1.0.0', revisionHash: 'sha256:theme-test' }
+      const identity = { id: 'theme-switcher', version: '1.1.0', revisionHash: 'sha256:theme-test' }
+      const scheme = Object.assign(new dom.window.EventTarget(), { matches: false })
+      Object.defineProperty(dom.window, 'matchMedia', { value: () => scheme })
       let failSave = false
       let pendingRefresh: Promise<Json> | undefined
       await registry.activatePlugin(identity, (api) => renderer({
@@ -184,6 +186,16 @@ test('Theme Switcher v3 applies React selections, preserves state on failed save
         assert.ok(mount.querySelector('[data-testid="theme-switcher-settings"]'))
         assert.equal(button('default').getAttribute('aria-pressed'), 'true')
         for (const theme of catalog.themes) assert.equal(button(theme.id).getAttribute('aria-pressed'), 'false')
+
+        const system = mount.querySelector<HTMLButtonElement>('[data-testid="theme-follow-system"]')!
+        await act(async () => { system.click(); await flush() })
+        assert.equal(element.getAttribute(themeAttribute), 'cloud')
+        const dark = mount.querySelectorAll('select')[1]
+        await act(async () => { dark.value = 'violet'; dark.dispatchEvent(new dom.window.Event('change', { bubbles: true })); await flush() })
+        assert.equal(store.getSettingPublic(settingKey), 'system:cloud:violet')
+        await act(async () => { scheme.matches = true; scheme.dispatchEvent(new dom.window.Event('change')) })
+        assert.equal(element.getAttribute(themeAttribute), 'violet')
+        await assert.rejects(call('set-theme', { themeId: 'system:violet:cloud' }), /有效/)
 
         await act(async () => { button(firstTheme.id).click(); await flush() })
         assert.equal(element.getAttribute(themeAttribute), firstTheme.id)

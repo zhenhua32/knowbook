@@ -123,6 +123,34 @@ async function withTranslator(operation: (fixture: {
   }
 }
 
+test('translator only allows known language targets and applies them to every batch and result title', async () => {
+  await withTranslator(async ({ services, call, settled, requests }) => {
+    const source = await services.documents.create({ title: 'Guide', blocks: [
+      { type: 'text', content: 'Hello '.repeat(1500), depth: 0, checked: false }
+    ] })
+    const documentId = source.id
+    await assert.rejects(call('start-translation', { documentId, mode: 'translated', target: 'invented' }), /目标语言/)
+    assert.equal(requests.length, 0)
+    for (const mode of ['translated', 'bilingual']) {
+      const before = requests.length
+      await call('start-translation', { documentId, mode, target: '日语' })
+      const job = (await settled()).job!
+      assert.equal(job.status, 'completed', job.error ?? '')
+      assert.ok(requests.length - before > 1)
+      for (const request of requests.slice(before)) {
+        assert.match((request.body.messages as {content:string}[])[0].content, /翻译成日语/)
+      }
+      const saved = services.documents.get(job.resultId!)!
+      assert.equal(saved.title, mode === 'translated' ? 'ガイド（日语）' : 'Guide（双语对照 · 日语）')
+      assert.ok(saved.blocks.some(block => block.content.includes('こんにちは')))
+      assert.equal(saved.blocks.some(block => block.content.includes('Hello')), mode === 'bilingual')
+    }
+    assert.equal(services.documents.get(documentId)?.title, 'Guide')
+  }, ({ items }) => responseFor(items.map(item => ({
+    ...item, text: item.text.replaceAll('Hello', 'こんにちは').replaceAll('Guide', 'ガイド')
+  }))))
+})
+
 test('document translator creates Chinese and bilingual siblings through v3 services without changing the source', async () => {
   await withTranslator(async ({ services, bus, call, settled, requests }) => {
     const parent = await services.documents.create({ title: 'Folder' })
@@ -246,7 +274,7 @@ test('a rejected plugin document write leaves no placeholder, trash or creation 
 test('document translator rejects invalid requests and missing AI configuration before making network requests', async () => {
   await withTranslator(async ({ services, call, requests, configure }) => {
     const source = await services.documents.create({ title: 'Guide', blocks: [{ type: 'paragraph', content: 'Hello', checked: false, depth: 0 }] })
-    await assert.rejects(call('start-translation', { documentId: source.id, mode: 'replace' }), /中文翻译或双语/)
+    await assert.rejects(call('start-translation', { documentId: source.id, mode: 'replace' }), /译文副本或双语/)
     await assert.rejects(call('start-translation', { documentId: 3, mode: 'chinese' }), /documentId/)
     await assert.rejects(call('start-translation', { documentId: 'missing', mode: 'chinese' }), /不存在/)
     for (const change of [{ enabled: false }, { apiKey: null }, { model: '' }, { baseUrl: '' }]) {
@@ -402,7 +430,7 @@ test('document translator keeps progress and results in host notifications acros
         onWorkspaceMutated(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener) }
       } })
       const registry = new FullTrustPluginRegistry()
-      const identity = { id: 'document-translator', version: '1.0.0', revisionHash: 'sha256:translation-test' }
+      const identity = { id: 'document-translator', version: '1.1.0', revisionHash: 'sha256:translation-test' }
       await registry.activatePlugin(identity, (api) => renderer({ ...api, invokeMain: rawCall }))
       await registry.commitPlugin(identity.id, identity.revisionHash)
       const mount = dom.window.document.querySelector('#mount')!
