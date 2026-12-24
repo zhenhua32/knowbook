@@ -23,7 +23,7 @@ test('document action popovers support Escape, keyboard navigation and focus res
     await page.keyboard.press('Shift+Tab')
     await expect(last).toBeFocused()
 
-    const move = actions.locator('select')
+    const move = actions.locator('.document-header-menu-move').getByRole('combobox')
     await move.focus()
     await page.keyboard.press('ArrowDown')
     await expect(move).toBeFocused()
