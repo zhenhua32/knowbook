@@ -11,6 +11,7 @@ const DATA_SCOPES = ['workspace', 'session'] as const
 const MAX_QUERY_LIMIT = 100
 const MAX_BLOCKS = 2_000
 const MAX_BLOCK_CONTENT_CHARS = 500_000
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 export interface CorePluginCapabilityHooks {
   onDocumentCreated?: (document: DocumentDetail, owner: PluginActiveOwner) => void | Promise<void>
@@ -61,12 +62,15 @@ export function registerCorePluginCapabilities(
       id: 'documents.read',
       version: 1,
       scopes: DATA_SCOPES,
-      parseInput: parseDocumentIdInput,
+      parseInput: parseDocumentReadInput,
       authorize: authorizeDocumentConstraint,
       execute: (_context, input) => {
         const detail = store.getDocumentDetail(input.documentId)
         if (!detail) {
           throw new Error('Document not found.')
+        }
+        if (input.firstBlockPreviewLength !== undefined) {
+          return { firstBlockPreview: firstBlockPreview(detail, input.firstBlockPreviewLength) }
         }
         return documentResult(detail, 'documents.read')
       }
@@ -227,6 +231,29 @@ function parseDocumentIdInput(value: PluginJsonValue): DocumentIdInput {
   const input = objectInput(value, 'document input')
   onlyKeys(input, ['documentId'], 'document input')
   return { documentId: requiredId(input.documentId, 'documentId') }
+}
+
+function parseDocumentReadInput(value: PluginJsonValue): DocumentIdInput & { firstBlockPreviewLength?: number } {
+  const input = objectInput(value, 'documents.read input')
+  onlyKeys(input, ['documentId', 'firstBlockPreviewLength'], 'documents.read input')
+  return {
+    documentId: requiredId(input.documentId, 'documentId'),
+    firstBlockPreviewLength: input.firstBlockPreviewLength === undefined ? undefined
+      : integer(input.firstBlockPreviewLength, 'documents.read firstBlockPreviewLength', 1, 2_000)
+  }
+}
+
+// QuickJS has no Intl.Segmenter. Return just the requested excerpt after read authorization.
+function firstBlockPreview(detail: DocumentDetail, limit: number): string {
+  const first = detail.blocks.find(block => block.content.trim())
+  if (!first) return ''
+  const text = first.content.trim().replace(/\s+/g, ' ')
+  let count = 0
+  for (const { index } of graphemes.segment(text)) {
+    if (count === limit) return text.slice(0, index)
+    count++
+  }
+  return text
 }
 
 function parseCreateDocumentInput(value: PluginJsonValue): CreateDocumentInput {

@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import { KnowbookStore } from '../src/main/database/store'
+import { PluginCapabilityBroker, PluginPlatformKernel } from '../src/main/plugin-platform'
+import { registerCorePluginCapabilities } from '../src/main/plugin-platform/core-capabilities'
 import { ACTIVITY_PULSE_V2_PACKAGE } from '../src/main/plugin-platform/builtin-activity-pulse.ts'
 import { QuickJsWasiPluginRealm } from '../src/main/plugin-platform/quickjs-realm.ts'
 import { buildPluginRevisionPackage } from '../src/main/plugin-platform/revision-package.ts'
 import type { PluginCapabilityCall, PluginJsonValue } from '../src/shared/plugin-platform.ts'
 
-test('activity-pulse v2 activates and performs document/event work through capabilities only', async () => {
+test('activity-pulse v2 activates and performs document/event work through capabilities only', async t => {
   const package_ = buildPluginRevisionPackage(ACTIVITY_PULSE_V2_PACKAGE).package
   const identity = {
     pluginId: package_.manifest.id,
@@ -15,18 +21,36 @@ test('activity-pulse v2 activates and performs document/event work through capab
     scope: { kind: 'workspace' as const, workspaceId: 'workspace-1' }
   }
   const calls: PluginCapabilityCall[] = []
+  const root = mkdtempSync(join(tmpdir(), 'knowbook-pulse-v2-'))
+  const store = new KnowbookStore(join(root, 'notes.db'))
+  const kernel = new PluginPlatformKernel()
+  const broker = new PluginCapabilityBroker(kernel)
+  const unregister = registerCorePluginCapabilities(broker, store)
+  t.after(async () => {
+    unregister()
+    await kernel.destroy()
+    store.destroy()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const documentId = store.createDocument(null)
+  const setContent = (content: string) => store.updateDocument(documentId, {
+    title: 'Document', summary: 'Original',
+    blocks: ['  ', content].map(value => ({ type: 'text', content: value, depth: 0, checked: false }))
+  })
+  broker.registerGrantSet({
+    id: identity.grantSetId, pluginId: identity.pluginId, revisionId: identity.revisionId,
+    scope: identity.scope, createdAt: new Date().toISOString(),
+    grants: package_.manifest.permissions.map(({ capability, version }) => ({
+      capability, version, constraints: { documentIds: [documentId] }
+    }))
+  })
+  const owner = (await kernel.beginActivation(identity).commit()).owner
   const realm = await QuickJsWasiPluginRealm.create({
     identity,
     package: package_,
-    callCapability: async (_owner, call) => {
+    callCapability: async (active, call) => {
       calls.push(call)
-      if (call.capability === 'documents.read') {
-        return {
-          id: 'doc-1',
-          title: 'Document',
-          blocks: [{ id: 'block-1', type: 'text', content: '  First block content  ' }]
-        }
-      }
+      if (call.capability.startsWith('documents.')) return broker.invoke(active, call)
       return null
     }
   })
@@ -39,14 +63,15 @@ test('activity-pulse v2 activates and performs document/event work through capab
       'document.action',
       'workspace.event'
     ])
-    const owner = { ...identity, epoch: 1 }
     realm.commit(owner)
-    const actionResult = await realm.invokeHandler(
+    const summarize = () => realm.invokeHandler(
       owner,
       'document.summary-from-first-block',
-      { documentId: 'doc-1' },
+      { documentId },
       new AbortController().signal
     )
+    setContent('  First\n  block content  ')
+    const actionResult = await summarize()
     assert.deepEqual(actionResult, {
       message: 'Summary refreshed from the first non-empty block.',
       refreshDocument: true
@@ -57,6 +82,18 @@ test('activity-pulse v2 activates and performs document/event work through capab
       'ui.notify'
     ])
     assert.deepEqual((calls[1].input as Record<string, PluginJsonValue>).summary, 'First block content')
+    const lead = '汉'.repeat(79)
+    for (const last of ['🙂', '👩🏽‍💻', '👨‍👩‍👧‍👦', '🇨🇳', 'e\u0301']) {
+      const content = lead + last + '余下内容'
+      setContent(content)
+      await summarize()
+      const saved = store.getDocumentDetail(documentId)!
+      assert.equal(saved.summary, lead + last)
+      assert.equal(saved.blocks[1].content, content)
+    }
+    setContent('   ')
+    assert.deepEqual(await summarize(), { message: 'No non-empty block was found.', refreshDocument: false })
+    assert.equal(store.getDocumentDetail(documentId)?.summary, 'Original')
 
     await realm.invokeHandler(owner, 'workspace.remember-activity', {
       event: {

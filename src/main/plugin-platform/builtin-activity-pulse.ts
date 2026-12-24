@@ -7,7 +7,7 @@ export const ACTIVITY_PULSE_V2_PACKAGE: PluginRevisionPackageInput = {
     schemaVersion: 2,
     id: ACTIVITY_PULSE_V2_ID,
     name: 'Activity Pulse v2',
-    version: '1.0.1',
+    version: '1.0.2',
     apiVersion: '2',
     worker: 'worker.js',
     description: '记录文档活动，提供首页状态卡片和一键更新文档摘要功能。',
@@ -90,18 +90,14 @@ export default definePlugin({
       return null;
     },
     async 'document.summary-from-first-block'(input) {
-      const detail = await callCapability({
+      const { firstBlockPreview: summary } = await callCapability({
         capability: 'documents.read',
         version: 1,
-        input: { documentId: input.documentId }
+        input: { documentId: input.documentId, firstBlockPreviewLength: 80 }
       });
-      const first = Array.isArray(detail.blocks)
-        ? detail.blocks.find((block) => block && typeof block.content === 'string' && block.content.trim())
-        : null;
-      if (!first) {
+      if (!summary) {
         return { message: 'No non-empty block was found.', refreshDocument: false };
       }
-      const summary = first.content.trim().replace(/\\s+/g, ' ').slice(0, 80);
       await callCapability({
         capability: 'documents.update',
         version: 1,
