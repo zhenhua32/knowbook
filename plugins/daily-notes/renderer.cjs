@@ -59,7 +59,7 @@ module.exports = api => {
   api.injectCss(`
     .daily-notes { display:flex; gap:18px; align-items:flex-start; flex-wrap:wrap; padding:5px; color:var(--kb-text) }
     .daily-notes-date { display:grid; width:64px; text-align:center; border-radius:12px; border:1px solid var(--kb-line); overflow:hidden }
-    .daily-notes-date span { background:var(--kb-accent); color:white; font-size:12px; padding:4px }
+    .daily-notes-date span { background:var(--kb-accent-strong); color:var(--kb-canvas); font-size:12px; padding:4px }
     .daily-notes-date strong { font-size:26px; padding:6px; font-variant-numeric:tabular-nums }
     .daily-notes-body { flex:1 1 250px; min-width:0 }
     .daily-notes h3, .daily-notes p { margin:0 0 8px }

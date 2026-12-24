@@ -409,7 +409,7 @@ module.exports = api => {
     .ka-desk .ka-evidence .ka-line button{padding:3px 7px}
     .ka-desk .ka-brief{background:var(--tint)}
     .ka-desk .ka-foot{padding-top:12px;border-top:1px solid var(--line);display:grid;gap:7px}
-    .ka-desk .ka-primary{background:var(--kb-accent,#515dd3);color:white;font-weight:600;padding:10px}
+    .ka-desk .ka-primary{background:var(--accent);color:var(--paper);font-weight:600;padding:10px}
     .ka-desk .ka-empty{padding:30px 12px;color:var(--muted);line-height:1.85;font-size:13px}
     .ka-desk .ka-empty b{font-size:15px;color:var(--ink)}
     .ka-desk .ka-error,.ka-desk .ka-warn{background:#fff1de;color:#8e4118;padding:6px 12px;overflow-wrap:anywhere}
