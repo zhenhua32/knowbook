@@ -14,5 +14,5 @@ export type {
 } from '../main/system-plugin/service-rpc'
 export type {
   FullTrustRendererPluginApi, FullTrustRendererPluginInitializer,
-  FullTrustPluginSlotProps, FullTrustFrameOptions
+  FullTrustPluginSlotProps, FullTrustFrameOptions, FullTrustEditorApi, FullTrustEditorSelection
 } from '../renderer/src/full-trust-plugin-registry'

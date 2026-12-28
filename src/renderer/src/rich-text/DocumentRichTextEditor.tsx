@@ -1272,6 +1272,31 @@ export function ForestRichTextEditor(input: ForestProps) {
     })
     viewRef.current = editor
     const unregister = registerRichTextHistoryBridge(editor.dom, {
+      capturePluginSelection() {
+        const scope = latest.current.binding.scope
+        const { doc, selection } = editor.state
+        const { $from, $to } = selection
+        const blockId = $from.parent.attrs.block?.id
+        const current = () => scope.owner.kind === 'document' && scope.isCurrent()
+          && editor === viewRef.current && editor.hasFocus() && !editor.composing && !canonicalInlineInputLocked()
+          && doc === editor.state.doc && editor.state.selection.eq(selection)
+        if (!current() || !blockId || !(selection instanceof TextSelection) || !$from.sameParent($to)
+          || $from.parent.type !== richTextSchema.nodes.text_block) return null
+        const text = selection.empty ? '' : serializeRichTextInline($from.parent.cut($from.parentOffset, $to.parentOffset))
+        return { blockId, text, replace(markdown) {
+          if (!current()) return false
+          const inline = draftBlocksToRichDoc([{ type: 'paragraph', content: markdown, checked: false, depth: 0 }],
+            latest.current.references).firstChild
+          if (inline?.type !== richTextSchema.nodes.text_block || (markdown && !inline.content.size)) return false
+          const tr = editor.state.tr.replaceWith(selection.from, selection.to, inline.content)
+          if (doc.eq(tr.doc)) return false
+          tr.setSelection(TextSelection.create(tr.doc, selection.from + inline.content.size))
+          latest.current.checkpoint()
+          boundary.current = true
+          flushSync(() => editor.dispatch(tr.scrollIntoView()))
+          return editor.state.doc !== doc
+        } }
+      },
       capture() {
         return captureRichBookmark(editor.state)
       },

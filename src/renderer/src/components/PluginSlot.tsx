@@ -9,6 +9,7 @@ import {
   type ReactNode
 } from 'react'
 import type { PluginJsonValue } from '@shared/plugin-platform'
+import type { PluginEditorFactory } from '../hooks/usePluginEditor'
 import {
   readPluginFrameAction,
   readPluginFrameReadiness
@@ -34,12 +35,13 @@ type PluginSlotProps = {
   context?: PluginUiContext
   className?: string
   openDocument?: FullTrustPluginSlotProps['openDocument']
+  createEditor?: PluginEditorFactory
 }
 
 const MAX_PENDING_IFRAME_ACTIONS = 8
 const MAX_IFRAME_ACTIONS_PER_MINUTE = 120
 
-export function PluginSlot({ contributions = [], slot, context, className, openDocument }: PluginSlotProps) {
+export function PluginSlot({ contributions = [], slot, context, className, openDocument, createEditor }: PluginSlotProps) {
   const visible = useMemo(
     () => contributions.filter((contribution) => contribution.slot === slot),
     [contributions, slot]
@@ -66,7 +68,7 @@ export function PluginSlot({ contributions = [], slot, context, className, openD
           contributionId={`${contribution.plugin.id}:${contribution.id}`}
           key={`${contribution.plugin.id}:${contribution.plugin.revisionHash}:${contribution.id}`}
         >
-          <FullTrustContributionView contribution={contribution} context={context} openDocument={openDocument} />
+          <FullTrustContributionView contribution={contribution} context={context} openDocument={openDocument} createEditor={createEditor} />
         </PluginContributionBoundary>
       ))}
     </section>
@@ -76,21 +78,26 @@ export function PluginSlot({ contributions = [], slot, context, className, openD
 function FullTrustContributionView({
   contribution,
   openDocument,
+  createEditor,
   context
 }: {
   contribution: FullTrustReactSlotContribution
   openDocument?: FullTrustPluginSlotProps['openDocument']
+  createEditor?: PluginEditorFactory
   context?: PluginUiContext
 }) {
   const Contribution = contribution.component
+  const owner = useRef<HTMLDivElement>(null)
+  const editor = useMemo(() => createEditor?.(() => Boolean(owner.current?.isConnected)), [createEditor])
   return (
     <div
+      ref={owner}
       className="plugin-view plugin-full-trust-view"
       data-full-trust-plugin={contribution.plugin.id}
       data-full-trust-plugin-revision={contribution.plugin.revisionHash}
       data-plugin-contribution={contribution.id}
     >
-      <Contribution plugin={contribution.plugin} slot={contribution.slot} context={context} openDocument={openDocument} />
+      <Contribution plugin={contribution.plugin} slot={contribution.slot} context={context} openDocument={openDocument} editor={editor} />
     </div>
   )
 }

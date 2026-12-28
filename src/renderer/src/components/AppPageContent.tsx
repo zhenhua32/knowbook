@@ -194,9 +194,11 @@ export function AppPageContent({
 
         {shell.activePage === 'documents' ? (
           <>
-          <PluginSlot context={documentContext} contributions={pluginUiContributions} slot="documents.header.actions" />
-          <PluginSlot context={documentContext} contributions={pluginUiContributions} slot="documents.editor.toolbar" />
           <DocumentsPage
+            renderPluginActions={createEditor => <>
+              <PluginSlot createEditor={createEditor} context={documentContext} contributions={pluginUiContributions} slot="documents.header.actions" />
+              <PluginSlot createEditor={createEditor} context={documentContext} contributions={pluginUiContributions} slot="documents.editor.toolbar" />
+            </>}
             onOpenHistory={() => { if (documents.selectedDocumentId) onOpenRecovery?.({ kind: 'history', documentId: documents.selectedDocumentId }) }}
             ai={features.ai}
             aiConfig={shell.homeData.aiConfig}

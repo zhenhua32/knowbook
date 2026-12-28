@@ -18,12 +18,29 @@ export interface FullTrustRendererPluginIdentity {
 
 export type FullTrustPluginSlotContext = NonNullable<RunPluginUiActionInput['context']>
 
+/** One-shot handle owned by the contribution that captured it. */
+export type FullTrustEditorSelection = Readonly<{
+  documentId: string
+  blockId: string
+  mode: 'markdown' | 'rich-text'
+  /** Selected inline Markdown. An empty string denotes a caret. */
+  text: string
+}>
+
+export interface FullTrustEditorApi {
+  getSelection(): FullTrustEditorSelection | null
+  /** Replace the captured range or insert at its caret. Returns false if no longer current. */
+  replaceSelection(selection: FullTrustEditorSelection, markdown: string): boolean
+}
+
 export interface FullTrustPluginSlotProps {
   plugin: Readonly<FullTrustRendererPluginIdentity>
   slot: PluginUiSlot
   context?: FullTrustPluginSlotContext
   /** Dashboard only. Uses the same save and navigation checks as the host's document links. */
   openDocument?: (documentId: string) => Promise<boolean>
+  /** Available in documents.editor.toolbar and documents.header.actions. */
+  editor?: FullTrustEditorApi
 }
 
 export interface FullTrustReactSlotContributionInput {

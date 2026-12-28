@@ -13,6 +13,7 @@ import type { ClipWebPageInput, HomeData } from '@shared/contracts'
 import type { UiText } from '../i18n'
 import { DocumentSelectionAiPanel } from '../components/DocumentSelectionAiPanel'
 import { useDocumentSelectionAiState } from '../hooks/useDocumentSelectionAiState'
+import { usePluginEditor, type PluginEditorFactory } from '../hooks/usePluginEditor'
 import { useDocumentsBlockEditorPresentation } from '../hooks/useDocumentsBlockEditorPresentation'
 import { MarkdownNavigationContext } from '../components/MarkdownNavigationContext'
 import { useDocumentsDetailPresentation } from '../hooks/useDocumentsDetailPresentation'
@@ -45,6 +46,7 @@ type DocumentsPageProps = {
   onMoveSelectedDocument: () => Promise<unknown> | void
   plugins: PluginsDomainState
   pluginMenuContent?: ReactNode
+  renderPluginActions?: (createEditor: PluginEditorFactory) => ReactNode
   ui: UiText
 }
 
@@ -61,8 +63,10 @@ export function DocumentsPage({
   onMoveSelectedDocument,
   plugins,
   pluginMenuContent,
+  renderPluginActions,
   ui
 }: DocumentsPageProps) {
+  const createEditor = usePluginEditor(documents)
   const runtime = getCanonicalInlineRuntime(), currentHost = documents.getSyncedHostEditorState()
   const openHostSource = () => { void runtime.openHostSource(document.activeElement instanceof HTMLElement ? document.activeElement : null) }
   const openCreateSyncedBlock = (ids: string[]) => {
@@ -393,6 +397,7 @@ export function DocumentsPage({
       onOpenDocument: documents.openDocumentInDocumentsPage, onOpenBlock: documents.openDocumentBlockInDocumentsPage,
       onOpenAnchor: documents.openDocumentAnchorInDocumentsPage } : null}>
     <DatabaseEmbedProvider value={databaseViews.context}>
+    {renderPluginActions?.(createEditor)}
     <div {...attachments.surfaceProps}>
       <MarkdownNavigationContext.Provider value={documents.navigateMarkdownLink}>
       {documents.documentLoadError ? <RecoveryState

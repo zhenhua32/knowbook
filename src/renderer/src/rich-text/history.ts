@@ -3,6 +3,7 @@ import type { EditorHistoryBookmark } from '../utils/editorHistoryFocus'
 export type RichTextHistoryBridge = {
   capture: () => EditorHistoryBookmark
   restore: (bookmark: EditorHistoryBookmark) => void
+  capturePluginSelection?: () => { blockId: string; text: string; replace(markdown: string): boolean } | null
 }
 
 // The document's existing history owns both source and rich text transactions.

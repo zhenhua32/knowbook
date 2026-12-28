@@ -100,7 +100,7 @@ export function buildPluginRecipe(
     : { descriptor: { slot: 'workspace.dashboard', id: 'card' }, value: { kind: 'view', view: { version: 1, root: {
       type: 'stack', gap: 8, children: [
         { type: 'badge', label: name }, { type: 'text', text: description, tone: 'muted' },
-        { type: 'button', label, action: { handler } }
+        { type: 'button', label, variant: 'primary', action: { handler } }
       ]
     } } } }
   return {

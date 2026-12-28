@@ -513,8 +513,8 @@ export function AssistantConversation({
           {projection.items.length === 0 ? (
             <p className="mini-hint">
               {isZh
-                ? '描述你想添加的功能，例如整理文档、生成首页卡片或自动处理笔记。助手会准备扩展，并在启用前让你确认。'
-                : 'Describe a feature you need, such as organizing notes or adding a dashboard card. The assistant will prepare an extension for you to review before enabling it.'}
+                ? '描述你想添加的功能，例如整理文档、生成首页卡片或自动处理笔记。助手可直接在工作区启用 v2 插件，执行结果和权限变更会显示在对话中。'
+                : 'Describe a feature such as organizing notes or adding a dashboard card. The assistant can enable v2 plugins directly in this workspace. Review results and permission changes here.'}
             </p>
           ) : <AssistantTranscriptItems
             captureReadingPosition={captureReadingPosition}
