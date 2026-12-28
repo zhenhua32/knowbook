@@ -30,6 +30,7 @@ type AssistantConversationProps = {
   hasApiKey: boolean
   isZh: boolean
   initialDraft?: string
+  draftExamples?: { label: string; prompt: string }[]
   /** Omitted on the general assistant. Null opens a fresh, uncreated conversation. */
   initialSessionId?: AssistantSessionId | null
   onSessionCreated?: (id: AssistantSessionId) => void
@@ -47,6 +48,7 @@ export function AssistantConversation({
   hasApiKey,
   isZh,
   initialDraft = '',
+  draftExamples,
   initialSessionId,
   onSessionCreated,
   newSessionTitle,
@@ -558,6 +560,17 @@ export function AssistantConversation({
         {transcriptAfter}
         </div>
       </div>
+      {draftExamples && !draft && !busy && !selectedId && (
+        <div className="plugin-recipe-examples">
+          {draftExamples.map(example => <button key={example.label} type="button" className="secondary-button"
+            disabled={!canUseAi || providerChanged}
+            onClick={event => {
+              const input = event.currentTarget.parentElement?.nextElementSibling?.querySelector('textarea')
+              commitDraft(example.prompt)
+              input?.focus()
+            }}>{example.label}</button>)}
+        </div>
+      )}
       <div className="assistant-composer">
         <textarea
           aria-label={isZh ? '扩展需求' : 'Extension request'}

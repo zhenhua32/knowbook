@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { buildPluginRecipe } from './plugin-recipes'
 import type {
   AssistantApprovalId,
   AssistantEvent,
@@ -325,6 +326,24 @@ export class AssistantPluginAuthoringService {
       runId: input.runId,
       operation: 'install-workspace'
     })
+  }
+
+  async defineRecipe(context: PluginAuthoringContext, input: Record<string, PluginJsonValue>) {
+    this.requireActiveTurn(context)
+    let previous: PluginRevisionPackage | undefined
+    if (input.pluginId !== undefined) {
+      if (typeof input.pluginId !== 'string') throw new Error('Expected pluginId.')
+      const definition = this.requireVisibleDefinition(context.sessionId, input.pluginId)
+      const id = definition.currentRevisionId ?? definition.pendingRevisionId
+      if (!id || input.previousRevisionId !== id || definition.source !== 'dynamic') {
+        throw new Error('Inspect the current dynamic plugin and supply its exact previousRevisionId.')
+      }
+      previous = this.revisions.load(id)
+    }
+    const result = await this.defineRevision(context, {
+      ...buildPluginRecipe(input, previous), previousRevisionId: previous?.revisionId ?? null
+    })
+    return { ...result, pluginId: result.revision.pluginId, revisionId: result.revision.id }
   }
 
   async defineRevision(

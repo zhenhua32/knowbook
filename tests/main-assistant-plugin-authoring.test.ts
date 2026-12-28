@@ -27,6 +27,19 @@ import type {
   PluginRevisionPackageInput
 } from '../src/shared/plugin-platform.ts'
 
+test('structured recipes use fresh IDs, immutable edits and reject stale intent', async () => {
+  await withAuthoringPlatform(async ({ service, context }) => {
+    const input = { name: 'My meeting', kind: 'note-template', headings: ['Agenda', 'Actions'] }
+    const first = await service.defineRecipe(context, input)
+    assert.match(first.pluginId, /^recipe-/)
+    const key = { pluginId: first.pluginId, previousRevisionId: first.revisionId }
+    const second = await service.defineRecipe(context, { ...input, ...key, headings: ['Plan'] })
+    assert.equal(second.revision.previousRevisionId, first.revisionId)
+    assert.notEqual(second.revisionId, first.revisionId)
+    await assert.rejects(service.defineRecipe(context, { ...input, ...key }), /previousRevisionId/)
+  })
+})
+
 test('assistant plugin tools define a workspace plugin and atomically activate an exact revision', async () => {
   await withAuthoringPlatform(async (platform) => {
     const first = await platform.service.defineRevision(platform.context, revisionInput(

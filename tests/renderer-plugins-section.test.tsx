@@ -79,8 +79,8 @@ test('plugin overview counts v3 installations and failures alongside dynamic plu
     const document = dom.window.document
     const counts = [...document.querySelectorAll('.plugin-overview-card strong')].map((element) => element.textContent)
     assert.deepEqual(counts, ['3', '2', '1', '1'])
-    assert.equal(document.querySelectorAll('.plugin-toolbar button').length, 1)
-    assert.equal(document.querySelector('.plugin-toolbar button')?.textContent, '⚠Install Full Trust')
+    assert.deepEqual([...document.querySelectorAll('.plugin-toolbar button')].map(button => button.textContent),
+      ['Create with AI', '⚠Install Full Trust'])
     assert.match(document.querySelector('.plugin-inventory-head')!.textContent!, /Workspace plugins/)
     assert.equal(document.querySelector('.plugin-inspector'), null)
     assert.equal(document.querySelector('.plugin-details-toggle')?.getAttribute('aria-expanded'), 'false')
@@ -315,6 +315,13 @@ test('workspace plugins expand one inline detail at a time and retain independen
     assert.equal(document.activeElement, document.body, 'A later background refresh must not reuse an old action focus request')
 
     await act(async () => button('All').click())
+    await act(async () => button('Create with AI').click())
+    const createDraft = document.querySelector<HTMLTextAreaElement>('.plugin-customizer textarea')!
+    assert.equal(createDraft.value, '')
+    await act(async () => button('Weekly writing').click())
+    assert.match(createDraft.value, /last 7 days/)
+    assert.equal(document.activeElement, createDraft)
+    await act(async () => document.querySelector<HTMLButtonElement>('.plugin-customizer-close')!.click())
     await act(async () => button('Customize with AI').click())
     const context = () => document.querySelector('.plugin-customizer-context')?.textContent ?? ''
     const composer = document.querySelector<HTMLTextAreaElement>('.plugin-customizer textarea')!

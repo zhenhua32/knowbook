@@ -922,6 +922,24 @@ export class KnowbookStore {
     })
   }
 
+  /** Count distinct notes over local calendar days. New and edited are disjoint. */
+  getDocumentActivityCounts(days: number) {
+    if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('Invalid statistics window.')
+    const start = new Date()
+    const end = start.toISOString()
+    start.setHours(0, 0, 0, 0)
+    start.setDate(start.getDate() - days + 1)
+    return this.db.prepare(`
+      SELECT count(*) AS total,
+        count(*) FILTER (WHERE created_at BETWEEN @start AND @end) AS created,
+        count(*) FILTER (WHERE created_at < @start AND updated_at BETWEEN @start AND @end) AS edited,
+        count(*) FILTER (WHERE trim(coalesce(summary, ''), char(9, 10, 13, 32)) IN ('', @placeholder)) AS missing
+      FROM documents
+    `).get({ start: start.toISOString(), end, placeholder: DEFAULT_DOCUMENT_SUMMARY }) as {
+      total: number; created: number; edited: number; missing: number
+    }
+  }
+
   getDocumentCatalog(databaseId: string = this.getDefaultDocumentDatabaseId()): DocumentCatalogEntry[] {
     const databaseColumns = this.getDocumentDatabaseColumns(databaseId)
     return this.buildDocumentCatalog(databaseColumns, databaseId, this.getHomeDocumentCatalogRows())

@@ -37,6 +37,17 @@ export function registerCorePluginCapabilities(
 ): () => void {
   const disposers = [
     broker.register({
+      id: 'documents.statistics',
+      version: 1,
+      scopes: DATA_SCOPES,
+      parseInput: value => {
+        const input = objectInput(value, 'documents.statistics input')
+        onlyKeys(input, ['days'], 'documents.statistics input')
+        return integer(input.days, 'documents.statistics days', 1, 365)
+      },
+      execute: (_context, days) => store.getDocumentActivityCounts(days)
+    }),
+    broker.register({
       id: 'documents.query',
       version: 1,
       scopes: DATA_SCOPES,

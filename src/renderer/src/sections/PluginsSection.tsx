@@ -20,6 +20,20 @@ import '../components/confirmation-dialog.css'
 import './plugins-section.css'
 
 type PluginFilter = 'all' | 'running' | 'disabled' | 'attention'
+// A colon is invalid in a real v2 plugin id, keeping creation drafts separate.
+const CREATE_PLUGIN = ':new'
+
+function creationExamples(zh: boolean) {
+  return zh ? [
+    { label: '写作周报', prompt: '帮我创建一个写作周报插件，在总览页点按钮时显示近 7 天的新建、修改篇数和全库缺少摘要的数量。只需统计权限和应用内通知。' },
+    { label: '会议笔记', prompt: '帮我做一个会议笔记模板插件。从总览点击后创建包含「议题」「决定」「行动项」三个小节的笔记。' },
+    { label: '阅读与待办', prompt: '请创建一个只读的文档操作插件，按每分钟 300 字词估算当前笔记的阅读时间，并显示未完成的待办数量。' }
+  ] : [
+    { label: 'Weekly writing', prompt: 'Create a dashboard plugin with a button showing new and edited notes in the last 7 days and missing summaries across my workspace. Use only statistics and notifications.' },
+    { label: 'Meeting notes', prompt: 'Create a meeting note template plugin. Clicking its dashboard button should create a note with Agenda, Decisions, and Actions sections.' },
+    { label: 'Reading and tasks', prompt: 'Create a read-only document action to estimate reading time at 300 words per minute and count open tasks.' }
+  ]
+}
 
 type InventoryPlugin = { key: string; plugin: PluginV2InstallationSummary }
 
@@ -354,13 +368,14 @@ export function PluginsSection({
     }
   }, [pluginV2DetailsReload, selectedV2DetailsKey])
 
+  const creating = customizingPluginId === CREATE_PLUGIN
   const customizingPlugin = pluginV2Installations.find(plugin => plugin.pluginId === customizingPluginId)
+  const customizerName = customizingPlugin?.name ?? (isZh ? '创建新插件' : 'Create a plugin')
   useEffect(() => {
-    if (customizingPluginId && !customizingPlugin) setCustomizingPluginId(null)
-  }, [customizingPluginId, customizingPlugin])
-  const customizerDraft = customizingPlugin
-    ? customizerDrafts[customizingPlugin.pluginId] ?? pluginCustomizationDraft(customizingPlugin, isZh)
-    : ''
+    if (customizingPluginId && !creating && !customizingPlugin) setCustomizingPluginId(null)
+  }, [customizingPluginId, creating, customizingPlugin])
+  const customizerDraft = customizingPluginId
+    ? customizerDrafts[customizingPluginId] ?? (customizingPlugin ? pluginCustomizationDraft(customizingPlugin, isZh) : '') : ''
 
   useEffect(() => {
     if (!customizingPluginId) return undefined
@@ -409,6 +424,11 @@ export function PluginsSection({
             : 'Manage installed plugins, runtime status, and permissions.'}</p>
         </div>
         <div className="plugin-toolbar">
+          <button className="primary-button" disabled={pluginInventoryBusy} type="button" onClick={event => {
+            customizerReturnFocusRef.current = event.currentTarget
+            customizerSessions.current.delete(CREATE_PLUGIN)
+            setCustomizingPluginId(CREATE_PLUGIN)
+          }}><WorkspaceIcon name="sparkles" />{isZh ? 'AI 创建插件' : 'Create with AI'}</button>
           {pendingInstalls.length > 0 && (
             <button className="secondary-button" type="button" onClick={() => setReviewId(pendingInstalls[0].id)}>
               {isZh ? '待确认安装' : 'Pending installs'} · {pendingInstalls.length}
@@ -867,12 +887,12 @@ export function PluginsSection({
         </ConfirmationDialog>
       ) : null}
 
-      {customizingPlugin ? (
+      {customizingPluginId && (customizingPlugin || creating) ? (
         <div className="plugin-customizer-backdrop" onMouseDown={(event) => {
           if (event.currentTarget === event.target) setCustomizingPluginId(null)
         }}>
           <aside
-            aria-label={isZh ? 'AI 插件定制' : 'AI plugin customization'}
+            aria-label={creating ? customizerName : isZh ? 'AI 插件定制' : 'AI plugin customization'}
             aria-modal="true"
             className="plugin-customizer"
             ref={customizerDialogRef}
@@ -881,16 +901,18 @@ export function PluginsSection({
           >
             <header>
               <div className="plugin-customizer-title">
-                <span className="plugin-avatar plugin-avatar-v2">{pluginInitials(customizingPlugin.name)}</span>
-                <div><span>✦ {isZh ? 'AI 插件工作台' : 'AI plugin workbench'}</span><h3>{customizingPlugin.name}</h3></div>
+                <span className="plugin-avatar plugin-avatar-v2">{pluginInitials(customizerName)}</span>
+                <div><span>✦ {isZh ? 'AI 插件工作台' : 'AI plugin workbench'}</span><h3>{customizerName}</h3></div>
               </div>
               <button aria-label={isZh ? '关闭' : 'Close'} className="plugin-customizer-close" onClick={() => setCustomizingPluginId(null)} type="button">×</button>
             </header>
-            <div className="plugin-customizer-context">
+            {customizingPlugin ? <div className="plugin-customizer-context">
               <span>{customizingPlugin.pluginId}</span>
               <span>{isZh ? `当前 ${customizingPlugin.version}` : `Current ${customizingPlugin.version}`}</span>
               <span>{revisionCountLabel(customizingPlugin.revisionCount, isZh)}</span>
-            </div>
+            </div> : <p className="plugin-customizer-intro">{isZh
+              ? '用自己的话描述需要的功能，或点下方示例填入可修改的需求。生成的插件在 v2 沙箱中运行。'
+              : 'Describe a feature or choose a starter prompt to edit. Generated plugins run in the v2 sandbox.'}</p>}
             <p className="plugin-customizer-intro">{isZh
               ? '助手可以直接激活新版本。插件和新增权限会立即在工作区生效，无需再次确认。你可以在对话中查看变更和权限差异。'
               : 'The assistant can activate a new version directly. Changes and new permissions take effect immediately in this workspace without another confirmation. Review the changes in this conversation.'}</p>
@@ -899,15 +921,16 @@ export function PluginsSection({
               aiEnabled={aiEnabled}
               hasApiKey={hasApiKey}
               initialDraft={customizerDraft}
-              initialSessionId={customizerSessions.current.get(customizingPlugin.pluginId) ?? null}
-              onSessionCreated={id => { customizerSessions.current.set(customizingPlugin.pluginId, id) }}
+              draftExamples={creating ? creationExamples(isZh) : undefined}
+              initialSessionId={customizerSessions.current.get(customizingPluginId) ?? null}
+              onSessionCreated={id => { customizerSessions.current.set(customizingPluginId, id) }}
               isZh={isZh}
-              key={customizingPlugin.pluginId}
-              newSessionTitle={isZh ? `定制 · ${customizingPlugin.name}` : `Customize · ${customizingPlugin.name}`}
+              key={customizingPluginId}
+              newSessionTitle={creating ? customizerName : isZh ? `定制 · ${customizerName}` : `Customize · ${customizerName}`}
               onDraftChange={(draft) => {
-                setCustomizerDrafts((current) => current[customizingPlugin.pluginId] === draft
+                setCustomizerDrafts((current) => current[customizingPluginId] === draft
                   ? current
-                  : { ...current, [customizingPlugin.pluginId]: draft })
+                  : { ...current, [customizingPluginId]: draft })
               }}
             />
           </aside>

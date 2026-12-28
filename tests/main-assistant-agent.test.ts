@@ -216,6 +216,7 @@ test('assistant loop exposes only closed plugin tools and persists calls/results
         'plugins.inspect_standard_modules',
         'plugins.list',
         'plugins.inspect',
+        'plugins.define_recipe',
         'plugins.define_revision',
         'plugins.validate_revision',
         'plugins.preview_revision',

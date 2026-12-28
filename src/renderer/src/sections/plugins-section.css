@@ -52,8 +52,16 @@
 }
 
 .plugin-page-hero .plugin-toolbar {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   margin: 0;
+}
+
+.plugin-recipe-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
 }
 
 .plugin-page-hero .plugin-toolbar button {
