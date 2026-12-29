@@ -4,6 +4,7 @@ import { normalizePluginV2Manifest } from '../plugin-platform/revision-package'
 import type {
   AssistantApprovalId,
   AssistantPluginTarget,
+  AssistantPermissionReview,
   AssistantEvent,
   AssistantSessionId,
   AssistantToolCallId,
@@ -32,6 +33,7 @@ import {
   type SqlitePluginPlatformRepository
 } from '../plugin-platform'
 import { getPluginPlatformScopeKey } from '../plugin-platform/scope'
+import { isDeepStrictEqual } from 'node:util'
 import { clonePluginRuntimeJson } from '../plugin-platform/runtime-json'
 
 const DEFAULT_APPROVAL_LIFETIME_MS = 10 * 60 * 1000
@@ -93,6 +95,7 @@ export interface RequestPluginActivationInput {
 
 export interface PluginActivationApprovalRequest {
   status: 'awaiting-approval'
+  requiresConfirmation: boolean
   operation: 'activate' | 'rollback' | 'install-workspace'
   approvalId: AssistantApprovalId
   runId: string
@@ -536,7 +539,8 @@ export class AssistantPluginAuthoringService {
     const expiresAt = new Date(this.now().getTime() + lifetime).toISOString()
     const approvalId = assistantApprovalId(randomUUID())
     const runId = input.runId ?? randomUUID()
-    const risk = classifyPermissionRisk(revision.manifest.permissions.map((permission) => permission.capability))
+    const permissionReview = this.reviewPermissions(revision, input.scope)
+    const risk = classifyPermissionRisk(permissionReview.sensitiveAdded)
     const permissions = JSON.parse(JSON.stringify(revision.manifest.permissions)) as PluginJsonValue
     const revisionPreview = buildRevisionPreview(
       revision.previousRevisionId ? this.revisions.load(revision.previousRevisionId) : null,
@@ -565,6 +569,7 @@ export class AssistantPluginAuthoringService {
         revisionId: revision.id,
         scope: input.scope,
         permissions,
+        permissionReview,
         summary: normalizeSummary(input.summary),
         risk,
         expiresAt,
@@ -573,12 +578,36 @@ export class AssistantPluginAuthoringService {
     })
     return {
       status: 'awaiting-approval',
+      requiresConfirmation: permissionReview.sensitiveAdded.length > 0,
       operation,
       approvalId,
       runId,
       revisionId: revision.id,
       expiresAt,
       risk
+    }
+  }
+
+  private reviewPermissions(revision: PluginRevisionRecord, scope: PluginPlatformScope): AssistantPermissionReview {
+    const installation = this.plugins.getInstallationForScope(revision.pluginId, scope)
+    const grant = installation?.currentGrantSetId ? this.plugins.getGrantSet(installation.currentGrantSetId) : null
+    // Revoked, expired and constrained grants never authorize a new unrestricted capability.
+    const valid = grant && installation && grant.pluginId === revision.pluginId && grant.revisionId === installation.currentRevisionId
+      && (!grant.installationId || grant.installationId === installation.id)
+      && getPluginPlatformScopeKey(grant.scope) === getPluginPlatformScopeKey(scope)
+      && (!grant.expiresAt || Date.parse(grant.expiresAt) > this.now().getTime())
+    const existing = new Set(valid
+      ? grant.grants.filter(p => p.constraints === undefined).map(p => `${p.capability}@${p.version}`)
+      : [])
+    const requested = new Set(revision.manifest.permissions.map(p => `${p.capability}@${p.version}`))
+    const added = difference(requested, existing)
+    return {
+      currentRevisionId: installation?.currentRevisionId ?? null,
+      enabled: installation?.enabled ?? false,
+      added,
+      sensitiveAdded: added.filter(id => id !== 'documents.statistics@1' && id !== 'ui.notify@1'),
+      retained: [...requested].filter(id => existing.has(id)).sort(),
+      removed: difference(existing, requested)
     }
   }
 
@@ -606,11 +635,12 @@ export class AssistantPluginAuthoringService {
       throw new Error('Plugin approval is missing its exact run request.')
     }
 
-    const finalDecision = decision === 'allowed-once'
-      && Date.parse(request.payload.expiresAt) <= this.now().getTime()
-      ? 'unavailable'
-      : decision
-    if (finalDecision !== 'allowed-once') {
+    const { permissionReview, scope } = request.payload
+    const revision = decision === 'allowed-once' ? this.plugins.getRevision(request.payload.revisionId) : null
+    if (decision !== 'allowed-once' || Date.parse(request.payload.expiresAt) <= this.now().getTime()
+      || !revision || revision.pluginId !== request.payload.pluginId
+      || (permissionReview && !isDeepStrictEqual(permissionReview, this.reviewPermissions(revision, scope)))) {
+      const finalDecision = decision === 'allowed-once' ? 'unavailable' : decision
       this.sessions.append(sessionId, {
         type: 'approval.resolved',
         payload: { approvalId, decision: finalDecision }
@@ -618,10 +648,6 @@ export class AssistantPluginAuthoringService {
       return { status: finalDecision, approvalId }
     }
 
-    const revision = this.plugins.getRevision(request.payload.revisionId)
-    if (!revision || revision.pluginId !== request.payload.pluginId) {
-      throw new Error('Approved plugin revision no longer exists.')
-    }
     const requestedPermissions = JSON.stringify(request.payload.permissions)
     if (requestedPermissions !== JSON.stringify(revision.manifest.permissions)) {
       throw new Error('Approved permission snapshot no longer matches the immutable revision.')
@@ -944,23 +970,16 @@ function hashBytes(value: Uint8Array): string {
   return createHash('sha256').update(value).digest('hex')
 }
 
-function classifyPermissionRisk(capabilities: readonly string[]): 'low' | 'medium' | 'high' {
-  if (capabilities.some((capability) => (
+function classifyPermissionRisk(sensitiveAdded: readonly string[]): 'low' | 'medium' | 'high' {
+  if (sensitiveAdded.some((capability) => (
     capability.startsWith('network.')
     || capability.startsWith('external.')
     || capability.startsWith('ai.')
-    || capability.endsWith('.delete')
+    || capability.includes('.delete@')
   ))) {
     return 'high'
   }
-  if (capabilities.some((capability) => (
-    capability.endsWith('.create')
-    || capability.endsWith('.update')
-    || capability.endsWith('.write')
-  ))) {
-    return 'medium'
-  }
-  return 'low'
+  return sensitiveAdded.length ? 'medium' : 'low'
 }
 
 function normalizeApprovalLifetime(value: number | undefined): number {

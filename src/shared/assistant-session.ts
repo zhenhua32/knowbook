@@ -15,6 +15,16 @@ export type AssistantFailure = typeof ASSISTANT_FAILURES[number]
 
 export type AssistantPluginTarget = { pluginId: string; baseRevisionId: string }
 
+/** Computed by the host from a live grant, never from a model-provided parent revision. */
+export type AssistantPermissionReview = {
+  currentRevisionId: string | null
+  enabled: boolean
+  added: string[]
+  sensitiveAdded: string[]
+  retained: string[]
+  removed: string[]
+}
+
 export interface AssistantSessionSummary {
   pluginTarget?: AssistantPluginTarget
   id: AssistantSessionId
@@ -141,6 +151,7 @@ export interface AssistantEventPayloadMap {
     revisionId: string
     scope: PluginPlatformScope
     permissions: PluginJsonValue
+    permissionReview?: AssistantPermissionReview
     summary: string
     risk: 'low' | 'medium' | 'high'
     expiresAt: string

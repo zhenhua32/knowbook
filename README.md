@@ -121,7 +121,7 @@ Markdown 备份是完整快照，不是增量同步。只有目录包含标准�
 
 ## 插件边界
 
-Plugin Platform v2 已作为一级运行平台接入：AI 助手可以在对话中检查 capability/标准模块目录、定义并验证不可变 revision，然后把精确 revision 直接激活为工作区插件。动态插件运行在独立 Electron utility process 内的 QuickJS/WASM realm；没有 Node.js、Electron、文件系统、网络、shell 或运行时 `npm install`，所有副作用必须走带权限、配额和审计的 host capability。
+AI 助手可以在对话中检查 Plugin Platform v2 的能力和标准模块目录、定义并验证不可变修订，再启用指定版本。首次启用、更新或回滚若新增敏感权限，宿主会暂停并展示权限差异，等待用户确认。动态插件运行在独立 Electron utility process 内的 QuickJS/WASM realm，无法直接使用 Node.js、Electron、文件系统、网络、shell 或运行时 `npm install`。所有副作用必须走带权限、配额和审计的宿主能力。
 
 `activity-pulse-v2` 是 v2 内置参考插件。需要 Node、Electron、npm、宿主 React 或后台服务的扩展使用独立的 System Plugin v3 通道，见 [v3 开发指南](docs/system-plugin-v3-development.md)。仓库的 [Activity Pulse](plugins/activity-pulse/README.md) 已迁为 v3，可通过插件中心选择目录，确认精确 artifact 后重启启用。
 
@@ -144,6 +144,6 @@ v1 插件系统已完全移除：不再扫描工作区或 userData 的旧 `plugi
 
 - 相关笔记检索为关键词匹配，不是向量检索。
 - Database 的表格采用行虚拟化；看板和卡片采用分批渲染。极端数据规模下仍建议使用搜索与筛选缩小当前视图。
-- v2 插件市场尚无公开的发现/安装界面，独立发布 SDK 也未开放；AI 生成插件会直接进入当前工作区，其授权仍绑定精确 revision。
+- v2 插件市场尚无公开的发现/安装界面，独立发布 SDK 也未开放。AI 插件在当前工作区生效，授权绑定精确修订。
 - 自动化目前主要覆盖文档摘要。
 - 带 manifest 的 Markdown 恢复采用快照语义，选择目录前必须先做数据库级备份。

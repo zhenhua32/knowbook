@@ -942,8 +942,8 @@ export function PluginsSection({
               ? '用自己的话描述需要的功能，或点下方示例填入可修改的需求。生成的插件在 v2 沙箱中运行。'
               : 'Describe a feature or choose a starter prompt to edit. Generated plugins run in the v2 sandbox.'}</p>}
             <p className="plugin-customizer-intro">{isZh
-              ? '助手可以直接激活新版本。插件和新增权限会立即在工作区生效，无需再次确认。你可以在对话中查看变更和权限差异。'
-              : 'The assistant can activate a new version directly. Changes and new permissions take effect immediately in this workspace without another confirmation. Review the changes in this conversation.'}</p>
+              ? '未新增敏感权限时，新版本可以直接启用。新增读取或修改笔记等敏感权限时，请先在对话中核对并确认。'
+              : 'Revisions without new sensitive permissions can run immediately. Review and confirm new sensitive access such as reading or editing notes here.'}</p>
             <AssistantConversation
               activeDocumentId={null}
               aiEnabled={aiEnabled}

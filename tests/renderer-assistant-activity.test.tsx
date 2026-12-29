@@ -311,6 +311,36 @@ for (const isZh of [false, true]) {
   })
 }
 
+test('sensitive approval shows the host diff, then removes the controls after a rejection', async () => {
+  const a = eventList('a')
+  const approvalId = assistantApprovalId('permission-review')
+  a.call('edit', 'plugins.activate_revision')
+  a.add('approval.requested', {
+    turnId, toolCallId: assistantToolCallId('edit'), approvalId,
+    pluginId: 'example', revisionId: 'new', summary: '仅更新名称', risk: 'medium',
+    permissions: [{ capability: 'documents.update', version: 1 }],
+    permissionReview: {
+      currentRevisionId: 'old', enabled: true, added: ['documents.update@1', 'ui.notify@1'],
+      sensitiveAdded: ['documents.update@1'], retained: ['documents.read@1'], removed: ['ui.theme.write@1']
+    },
+    scope: { kind: 'workspace', workspaceId: 'workspace' }, expiresAt: '2099-01-01T00:00:00Z'
+  })
+  a.result('edit', 'awaiting-approval')
+  await withConversation({ sessions: { a: a.events }, isZh: true }, async ({ transcript }) => {
+    const approval = transcript.querySelector('.assistant-approval')
+    assert.ok(approval)
+    assert.match(approval.textContent!, /新增敏感权限.*修改已有笔记.*documents.update@1/)
+    assert.match(approval.textContent!, /其他新增.*ui.notify@1.*保留权限.*documents.read@1.*移除权限.*ui.theme.write@1/)
+    assert.equal(approval.querySelector('.primary-button')?.textContent, '授权并启用')
+  })
+  a.add('approval.resolved', { approvalId, decision: 'rejected' })
+  a.result('edit', 'failed', { status: 'rejected' })
+  await withConversation({ sessions: { a: a.events }, isZh: true }, async ({ transcript }) => {
+    assert.equal(transcript.querySelector('.assistant-approval'), null)
+    assert.match(transcript.textContent!, /已拒绝授权/)
+  })
+})
+
 test('failed, warning, running, queued, cancelled and approval records remain presented beside collapsed successes', async () => {
   const a = eventList('a')
   a.call('complete', 'completed.tool'); a.result('complete', 'succeeded')

@@ -112,7 +112,8 @@ test('assistant plugin tools define a workspace plugin and atomically activate a
     })
 
     assert.equal(approval.status, 'awaiting-approval')
-    assert.equal(approval.risk, 'low')
+    assert.equal(approval.risk, 'medium')
+    assert.equal(approval.requiresConfirmation, true)
     assert.equal(platform.store.pluginPlatform.getRun('run-approved'), null)
     const resolved = await platform.service.resolveActivationApproval(
       platform.sessionId,

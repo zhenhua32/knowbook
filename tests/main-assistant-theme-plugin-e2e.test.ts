@@ -77,7 +77,7 @@ const THEME_PLUGIN_INPUT = {
   previousRevisionId: null
 }
 
-test('MiMo-style streaming builds, immediately activates, and runs a workspace theme plugin', async () => {
+test('MiMo-style streaming builds a workspace theme plugin and pauses before new theme access', async () => {
   const root = mkdtempSync(join(tmpdir(), 'knowbook-assistant-theme-plugin-'))
   const store = new KnowbookStore(join(root, 'knowbook.sqlite'))
   const runtimeFactory: NoNodePluginRuntimeFactory = {
@@ -155,12 +155,22 @@ test('MiMo-style streaming builds, immediately activates, and runs a workspace t
 
   try {
     const session = agent.createSession({ title: '主题插件完整测试' })
-    const completed = await agent.sendMessage({
+    const pending = await agent.sendMessage({
       sessionId: session.id,
       text: '做一个深色模式和浅色模式切换的插件'
     })
+    assert.equal(pending.status, 'awaiting-approval')
+    assert.equal(completionNumber, 8)
+    assert.equal(platform.listUiContributions('settings.sections').length, 0)
+    const request = agent.listEvents(session.id).find(event => event.type === 'approval.requested')
+    assert.ok(request?.type === 'approval.requested')
+    assert.deepEqual(request.payload.permissionReview?.sensitiveAdded, ['ui.theme.write@1'])
+    const completed = await agent.resolveApproval({
+      sessionId: session.id, approvalId: request.payload.approvalId, decision: 'allowed-once'
+    })
     assert.equal(completed.status, 'completed')
     assert.equal(completionNumber, 9)
+    assert.doesNotMatch(JSON.stringify(requests[8].messages), /UNTRUSTED_TOOL_RESULT status=awaiting-approval/)
 
     const activationEvents = agent.listEvents(session.id, 0, 200)
     assert.equal(activationEvents.some((event) => event.type === 'session.error'), false)

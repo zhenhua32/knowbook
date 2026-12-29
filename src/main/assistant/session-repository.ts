@@ -438,6 +438,15 @@ export function assertAssistantEventPayload(type: AssistantEventType, payload: P
         throw new Error('Assistant approval expiration is invalid.')
       }
       requireOwnField(payload, 'permissions', type)
+      if (payload.permissionReview !== undefined) {
+        const review = payload.permissionReview
+        if (!isPlainObject(review) || typeof review.enabled !== 'boolean'
+          || (review.currentRevisionId !== null && typeof review.currentRevisionId !== 'string')
+          || ['added', 'sensitiveAdded', 'retained', 'removed'].some(key =>
+            !Array.isArray(review[key]) || review[key].some(value => typeof value !== 'string'))) {
+          throw new Error('Assistant plugin permission review is invalid.')
+        }
+      }
       requireOwnField(payload, 'scope', type)
       try {
         validatePluginPlatformScope(payload.scope as unknown as PluginPlatformScope)

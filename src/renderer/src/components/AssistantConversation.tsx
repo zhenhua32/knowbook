@@ -5,6 +5,7 @@ import { withoutLegacyAssistantErrors, type AssistantFailure } from '@shared/ass
 import type { PluginJsonValue } from '@shared/plugin-platform'
 import type {
   AssistantApprovalId,
+  AssistantPermissionReview,
   AssistantEvent,
   AssistantPluginTarget,
   AssistantSessionId,
@@ -571,8 +572,8 @@ export function AssistantConversation({
           {projection.items.length === 0 ? (
             <p className="mini-hint">
               {isZh
-                ? '描述你想添加的功能，例如整理文档、生成首页卡片或自动处理笔记。助手可直接在工作区启用 v2 插件，执行结果和权限变更会显示在对话中。'
-                : 'Describe a feature such as organizing notes or adding a dashboard card. The assistant can enable v2 plugins directly in this workspace. Review results and permission changes here.'}
+                ? '描述你想添加的功能，例如整理文档或生成首页卡片。启用 v2 插件前，助手会请你确认新增的敏感权限。'
+                : 'Describe a feature such as organizing notes or adding a dashboard card. The assistant asks before granting new sensitive permissions to v2 plugins.'}
             </p>
           ) : <AssistantTranscriptItems
             captureReadingPosition={captureReadingPosition}
@@ -600,7 +601,9 @@ export function AssistantConversation({
               <strong>{isZh ? '插件激活审批' : 'Plugin activation approval'}</strong>
               <p>{approval.payload.summary}</p>
               <code>{approval.payload.pluginId} · {shortRevision(approval.payload.revisionId)}</code>
-              <code>{isZh ? '权限' : 'Permissions'}: {JSON.stringify(approval.payload.permissions)}</code>
+              {approval.payload.permissionReview
+                ? <PluginPermissionChanges review={approval.payload.permissionReview} isZh={isZh} />
+                : <code>{isZh ? '权限' : 'Permissions'}: {JSON.stringify(approval.payload.permissions)}</code>}
               {approval.payload.revisionPreview !== undefined ? (
                 <details className="assistant-revision-preview">
                   <summary>{isZh ? '查看代码、权限与贡献差异' : 'Review code, permission, and contribution diff'}</summary>
@@ -610,7 +613,7 @@ export function AssistantConversation({
             </div>
             <div className="toolbar-inline">
               <button className="primary-button" disabled={busy || !canSubmit} onClick={() => void resolveApproval(approval.payload.approvalId, 'allowed-once')} type="button">
-                {isZh ? '仅本次允许' : 'Allow once'}
+                {approval.payload.permissionReview ? (isZh ? '授权并启用' : 'Allow and enable') : (isZh ? '仅本次允许' : 'Allow once')}
               </button>
               <button className="secondary-button" disabled={busy} onClick={() => void resolveApproval(approval.payload.approvalId, 'rejected')} type="button">
                 {isZh ? '拒绝' : 'Reject'}
@@ -705,6 +708,32 @@ export function assistantSessionLabel(session: Pick<AssistantSessionSummary, 'cr
   return `${timestamp} ${time} · ${session.title}`
 }
 
+const permissionEffects = new Map<string, [string, string]>([
+  ['documents.read@1', ['读取笔记正文', 'Read note contents']],
+  ['documents.query@1', ['搜索笔记标题、路径和摘要', 'Search note titles, paths and summaries']],
+  ['documents.create@1', ['创建笔记', 'Create notes']],
+  ['documents.update@1', ['修改已有笔记', 'Edit existing notes']],
+  ['ui.theme.write@1', ['修改应用主题', 'Change the app theme']],
+  ['ai.automation.summarize-document@1', ['调用 AI 生成文档摘要', 'Request AI document summaries']],
+  ['plugin.storage.read@1', ['读取插件专属数据', 'Read plugin data']],
+  ['plugin.storage.write@1', ['写入插件专属数据', 'Write plugin data']]
+])
+
+function PluginPermissionChanges({ review, isZh }: { review: AssistantPermissionReview; isZh: boolean }) {
+  const other = review.added.filter(id => !review.sensitiveAdded.includes(id))
+  return <>
+    <strong>{isZh ? '新增敏感权限' : 'New sensitive permissions'}</strong>
+    {review.sensitiveAdded.map(id => <div key={id}>
+      {permissionEffects.get(id)?.[isZh ? 0 : 1] ?? (isZh ? '新增能力' : 'New capability')} · <code>{id}</code>
+    </div>)}
+    {other.length > 0 && <div>{isZh ? '其他新增' : 'Also added'} · {other.join(', ')}</div>}
+    {review.retained.length > 0 && <div>{isZh ? '保留权限' : 'Kept'} · {review.retained.join(', ')}</div>}
+    {review.removed.length > 0 && <div>{isZh ? '移除权限' : 'Removed'} · {review.removed.join(', ')}</div>}
+    <small>{isZh ? '确认后启用所示版本。拒绝将保留当前状态并结束本轮。'
+      : 'Approval enables this revision. Reject to keep the current state and end this turn.'}</small>
+  </>
+}
+
 type LifecycleRecord = { eventType: AssistantEvent['type']; status: string; detail: string }
 type RevisionChange = { summary: string; diff: Record<string, PluginJsonValue> }
 type PluginRetry = { sessionId: AssistantSessionId; pluginId: string; revisionId: string; request: string }
@@ -713,7 +742,7 @@ type FailedDraft = { lastGoodRevisionId?: string; lastGoodRunning?: boolean }
 type ProjectionItem =
   | { kind: 'failure'; key: string; failure: AssistantFailure }
   | { kind: 'message'; key: string; role: 'user' | 'assistant'; text: string; streaming?: boolean; incomplete?: boolean }
-  | { kind: 'tool'; key: string; toolCallId: string; tool: string; status: string; detail?: string }
+  | { kind: 'tool'; key: string; toolCallId: string; tool: string; status: string; detail?: string; denial?: 'rejected' | 'unavailable' }
   | ({ kind: 'lifecycle'; key: string; runId?: string; history?: LifecycleRecord[]; change?: RevisionChange; failedDraft?: FailedDraft } & LifecycleRecord)
 
 type ReadingPosition = {
@@ -834,7 +863,11 @@ function renderTranscriptItem(item: ProjectionItem, isZh: boolean): ReactNode {
   if (item.kind === 'tool') return (
     <div className={`assistant-tool-event assistant-tool-${item.status}`} data-tool-call-id={item.toolCallId} key={item.key}>
       <code>{item.tool}</code>
-      {item.detail ? <small>{item.detail}</small> : null}
+      {item.denial === 'rejected'
+        ? <small>{isZh ? '已拒绝授权，未启用此版本。' : 'Permission denied. Revision not enabled.'}</small>
+        : item.denial === 'unavailable'
+          ? <small>{isZh ? '审批已过期或插件状态已变化。请检查最新版本后重试。' : 'Approval expired or the plugin changed. Review the latest revision and retry.'}</small>
+          : item.detail ? <small>{item.detail}</small> : null}
       <span>{toolStatusText(item.status, isZh)}</span>
     </div>
   )
@@ -914,6 +947,9 @@ export function projectEvents(events: readonly AssistantEvent[]): {
   const updateApprovalStatus = (request: Extract<AssistantEvent, { type: 'approval.requested' }>, status: string, decision?: string) => {
     const toolIndex = toolIndexes.get(request.payload.toolCallId)
     const tool = toolIndex === undefined ? undefined : items[toolIndex]
+    if (tool?.kind === 'tool' && request.payload.permissionReview && (decision === 'rejected' || decision === 'unavailable')) {
+      tool.denial = decision
+    }
     if (tool?.kind === 'tool' && (tool.status === 'running' || tool.status === 'awaiting-approval')) tool.status = status
     const runId = runRequests.get(request.payload.toolCallId)?.runId
     const runIndex = runId === undefined ? undefined : runIndexes.get(runId)
@@ -1003,7 +1039,9 @@ export function projectEvents(events: readonly AssistantEvent[]): {
           ? revisionPreview.diff : null
         if (run && run.operation !== 'rollback' && run.pluginId === request.payload.pluginId
           && run.revisionId === request.payload.revisionId && diff && typeof diff === 'object' && !Array.isArray(diff)) {
-          changes.set(run.runId, { summary, diff })
+          const review = request.payload.permissionReview
+          changes.set(run.runId, { summary, diff: review
+            ? { ...diff, permissionsAdded: review.added, permissionsRemoved: review.removed } : diff })
         }
       }
       if (request) updateApprovalStatus(request, event.payload.decision === 'allowed-once' ? 'running'
@@ -1042,7 +1080,9 @@ export function projectEvents(events: readonly AssistantEvent[]): {
       } else items.push(lifecycle)
     }
   }
-  return { items, approvals: [...pending.values()], pluginRetry }
+  const approvals = [...pending.values()].filter(event =>
+    !event.payload.permissionReview || event.payload.permissionReview.sensitiveAdded.length > 0)
+  return { items, approvals, pluginRetry }
 }
 
 function toolResultStatus(tool: string, event: Extract<AssistantEvent, { type: 'tool.result' }>): { status: string; detail?: string } {
