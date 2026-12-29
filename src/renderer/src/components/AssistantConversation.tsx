@@ -777,6 +777,7 @@ class AssistantTranscriptItems extends Component<TranscriptItemsProps, ActivityG
 }
 
 const assistantFailures: Record<AssistantFailure, [string, string]> = {
+  'repeated-query': ['助手连续重复查询相同的插件信息，已停止本轮以避免继续消耗。请补充具体修改需求后重试。', 'The assistant kept repeating unchanged plugin queries. This turn was stopped to avoid further usage. Specify the change and try again.'],
   'plugin-validation': ['插件草稿未通过校验，本次生成已停止。请根据上方错误调整后重试。', 'Plugin generation stopped because the draft failed validation. Review the error above before retrying.'],
   incomplete: ['回复不完整，未执行本次回复中的工具调用。请重试或缩短请求。', 'Incomplete response. No tool calls from this response ran. Retry or shorten the request.'],
   authentication: ['服务商拒绝了请求，请检查 API Key 和模型权限。', 'The provider denied access. Check the API key and model permissions.'],

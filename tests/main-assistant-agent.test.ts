@@ -355,6 +355,40 @@ test('an invalid plugin draft ends the turn before another model request or acti
   })
 })
 
+test('unchanged alternating plugin queries end the turn and retain the last usage', async () => {
+  await withStore(async store => {
+    let calls = 0
+    const platform = {
+      authoring: { inspectCapabilities: () => [{ id: 'documents.statistics' }] },
+      getSessionScope: (sessionId: string) => ({ kind: 'session', workspaceId: 'workspace-1', sessionId })
+    } as unknown as PluginPlatformV2Service
+    const service = new AssistantAgentService(store.assistantSessions, platform, {
+      workspaceId: 'workspace-1',
+      getAiConfig: () => ({ enabled: true, apiKey: 'test', baseUrl: 'https://example.invalid/v1', model: 'test' }),
+      modelAdapter: {
+        capabilities: { streaming: false, nativeToolCalling: true, jsonSchema: true, multimodal: false },
+        complete: async () => {
+          const name = ++calls % 2 ? 'plugins.inspect_capabilities' : 'plugins.inspect_standard_modules'
+          return { content: '', toolCalls: [{ name, arguments: {} }], usage: { input: calls } }
+        }
+      }
+    })
+    try {
+      const { id: sessionId } = service.createSession()
+      assert.equal((await service.sendMessage({ sessionId, text: '修改当前插件' })).status, 'failed')
+      assert.equal(calls, 5)
+      const events = service.listEvents(sessionId, 0, 100)
+      const results = events.filter(e => e.type === 'tool.result')
+      assert.equal(results.length, calls)
+      assert.match(JSON.stringify(results.at(-1)?.payload.result), /unchanged/)
+      assert.deepEqual(events.filter(e => e.type === 'step.ended').at(-1)?.payload.usage, { input: 5 })
+      const end = events.at(-1)
+      assert.ok(end?.type === 'turn.ended' && end.payload.failure === 'repeated-query')
+      assert.equal(service.getSession(sessionId)?.activeTurnId, null)
+    } finally { await service.destroy() }
+  })
+})
+
 test('assistant plugin repair loop can continue beyond the old twelve-step limit', async () => {
   await withStore(async (store) => {
     let calls = 0
@@ -370,13 +404,13 @@ test('assistant plugin repair loop can continue beyond the old twelve-step limit
         return calls <= 13
           ? {
               content: '',
-              toolCalls: [{ name: 'plugins.inspect_capabilities', arguments: {} }]
+              toolCalls: [{ name: 'plugins.preview_revision', arguments: { pluginId: 'long', revisionId: 'v1', sourceOffset: calls - 1 } }]
             }
           : { content: '修复完成。', toolCalls: [] }
       }
     }
     const platform = {
-      authoring: { inspectCapabilities: () => [] },
+      authoring: { previewRevision: () => ({ code: 'page' }) },
       getSessionScope: (sessionId: string) => ({
         kind: 'session', workspaceId: 'workspace-1', sessionId
       })
