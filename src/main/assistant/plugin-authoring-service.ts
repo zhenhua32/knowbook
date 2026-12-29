@@ -3,6 +3,7 @@ import { buildPluginRecipe } from './plugin-recipes'
 import { normalizePluginV2Manifest } from '../plugin-platform/revision-package'
 import type {
   AssistantApprovalId,
+  AssistantPluginTarget,
   AssistantEvent,
   AssistantSessionId,
   AssistantToolCallId,
@@ -261,6 +262,7 @@ export class AssistantPluginAuthoringService {
     input: StopPluginInput
   ): Promise<PluginRunRecord> {
     this.requireActiveTurn(context)
+    this.assertCustomizationWrite(context.sessionId, input.pluginId)
     const definition = this.requireVisibleDefinition(context.sessionId, input.pluginId)
     this.assertScopeAccess(context.sessionId, definition, input.scope)
     const installation = this.plugins.getInstallationForScope(definition.id, input.scope)
@@ -293,6 +295,7 @@ export class AssistantPluginAuthoringService {
     input: RollbackPluginInput
   ): PluginActivationApprovalRequest {
     this.requireActiveTurn(context)
+    this.assertCustomizationWrite(context.sessionId, input.pluginId)
     const definition = this.requireVisibleDefinition(context.sessionId, input.pluginId)
     this.assertScopeAccess(context.sessionId, definition, input.scope)
     const installation = this.plugins.getInstallationForScope(definition.id, input.scope)
@@ -323,6 +326,7 @@ export class AssistantPluginAuthoringService {
     input: InstallPluginWorkspaceInput
   ): PluginActivationApprovalRequest {
     this.requireActiveTurn(context)
+    this.assertCustomizationWrite(context.sessionId, input.pluginId)
     const definition = this.requireVisibleDefinition(context.sessionId, input.pluginId)
     return this.requestActivation(context, {
       pluginId: definition.id,
@@ -337,6 +341,7 @@ export class AssistantPluginAuthoringService {
 
   async defineRecipe(context: PluginAuthoringContext, input: Record<string, PluginJsonValue>) {
     this.requireActiveTurn(context)
+    this.assertCustomizationWrite(context.sessionId, input.pluginId)
     let previous: PluginRevisionPackage | undefined
     if (input.pluginId !== undefined) {
       if (typeof input.pluginId !== 'string') throw new Error('Expected pluginId.')
@@ -359,6 +364,10 @@ export class AssistantPluginAuthoringService {
   ): Promise<DefinePluginRevisionResult> {
     this.requireActiveTurn(context)
     const manifest = normalizePluginV2Manifest(input.manifest)
+    const bound = this.assertCustomizationWrite(context.sessionId, manifest.id)
+    if (bound && input.previousRevisionId !== undefined && input.previousRevisionId !== bound.baseRevisionId) {
+      throw new Error('定制的基准版本不匹配，请从当前生效版本继续修改。')
+    }
     let definition = this.plugins.getDefinition(manifest.id)
     if (definition && definition.source !== 'dynamic') {
       throw new Error(`Assistant cannot replace ${definition.source} plugin "${definition.id}".`)
@@ -366,10 +375,10 @@ export class AssistantPluginAuthoringService {
     const pending = definition?.pendingRevisionId ? this.plugins.getRevision(definition.pendingRevisionId) : null
     const workspaceId = this.sessions.getSession(context.sessionId)!.workspaceId
     const workspaceInstallation = () => this.plugins.getInstallationForScope(manifest.id, { kind: 'workspace', workspaceId })
-    const previousRevisionId = input.previousRevisionId === undefined
+    const previousRevisionId = bound?.baseRevisionId ?? (input.previousRevisionId === undefined
       ? (pending?.staticCheckStatus === 'failed' ? workspaceInstallation()?.currentRevisionId : pending?.id)
         ?? definition?.currentRevisionId ?? null
-      : input.previousRevisionId
+      : input.previousRevisionId)
     if (previousRevisionId && this.plugins.getRevision(previousRevisionId)?.pluginId !== manifest.id) {
       throw new Error('Previous revision does not belong to this plugin.')
     }
@@ -394,6 +403,7 @@ export class AssistantPluginAuthoringService {
     }
 
     const validation = await this.validator.validate(revisionPackage)
+    if (bound) this.assertCustomizationWrite(context.sessionId, manifest.id)
     const revision = this.plugins.createRevision({
       package: revisionPackage,
       previousRevisionId,
@@ -480,6 +490,7 @@ export class AssistantPluginAuthoringService {
     if (!definition || !revision || revision.pluginId !== definition.id) {
       throw new Error('Plugin activation target does not exist.')
     }
+    this.assertCustomizationActivation(context.sessionId, revision, operation)
     if (input.scope.kind === 'workspace' && definition.persistenceScope === 'session-preview') {
       definition = this.plugins.promoteDefinitionToWorkspace(definition.id)
     }
@@ -612,6 +623,7 @@ export class AssistantPluginAuthoringService {
     }
 
     const operation = runRequest.payload.operation ?? 'activate'
+    this.assertCustomizationActivation(sessionId, revision, operation)
     if (request.payload.scope.kind === 'workspace') {
       this.plugins.promoteDefinitionToWorkspace(revision.pluginId)
     }
@@ -762,6 +774,44 @@ export class AssistantPluginAuthoringService {
       revisionId: revision.id,
       epoch: receipt.owner.epoch
     }
+  }
+
+  validateCustomizationTarget(workspaceId: string, target: AssistantPluginTarget): AssistantPluginTarget {
+    if (!target || typeof target.pluginId !== 'string' || typeof target.baseRevisionId !== 'string') {
+      throw new Error('请选择要定制的插件和基准版本。')
+    }
+    const { pluginId, baseRevisionId } = target
+    const definition = this.plugins.getDefinition(pluginId)
+    const installation = this.plugins.getInstallationForScope(pluginId, { kind: 'workspace', workspaceId })
+    if (!installation || definition?.source !== 'dynamic' || definition.id !== pluginId ||
+        (installation.currentRevisionId ?? definition.pendingRevisionId) !== baseRevisionId) {
+      throw new Error('定制目标已变更，请在插件中心选择最新版本并新建对话。')
+    }
+    return { pluginId, baseRevisionId }
+  }
+
+  private assertCustomizationWrite(sessionId: AssistantSessionId, pluginId: unknown) {
+    const session = this.sessions.getSession(sessionId)
+    const target = session?.pluginTarget
+    if (!target || !session) return
+    if (target.pluginId !== pluginId) throw new Error('本次定制只能修改已选插件，不能新建或操作其他插件。')
+    return this.validateCustomizationTarget(session.workspaceId, target)
+  }
+
+  private assertCustomizationActivation(sessionId: AssistantSessionId, revision: PluginRevisionRecord, operation: string) {
+    const session = this.sessions.getSession(sessionId)
+    const target = session?.pluginTarget
+    if (!target || !session) return
+    if (target.pluginId !== revision.pluginId) throw new Error('本次定制只能启用已选插件的版本。')
+    const successor = revision.previousRevisionId === target.baseRevisionId && revision.generatedBySessionId === sessionId
+    if (operation !== 'rollback' && revision.id !== target.baseRevisionId && !successor) {
+      throw new Error('只能启用当前基准版本或本次定制基于它生成的版本。')
+    }
+    // For a never-activated installation the saved draft itself is the only
+    // pointer. Defining its direct successor replaces that pointer immediately.
+    const installation = this.plugins.getInstallationForScope(target.pluginId, { kind: 'workspace', workspaceId: session.workspaceId })
+    this.validateCustomizationTarget(session.workspaceId, successor && !installation?.currentRevisionId
+      ? { pluginId: target.pluginId, baseRevisionId: revision.id } : target)
   }
 
   private requireActiveTurn(context: PluginAuthoringContext): void {

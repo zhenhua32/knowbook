@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { AssistantSessionId } from '@shared/assistant-session'
+import type { AssistantPluginTarget, AssistantSessionId } from '@shared/assistant-session'
 import type {
   PluginV2Details,
   PluginV2InstallationSummary,
@@ -181,6 +181,11 @@ function pluginInitials(name: string): string {
 function compactRevision(revisionId: string | null): string {
   if (!revisionId) return '—'
   return revisionId.length > 22 ? `${revisionId.slice(0, 19)}…` : revisionId
+}
+
+function customizationTarget(plugin: PluginV2InstallationSummary): AssistantPluginTarget | undefined {
+  const baseRevisionId = plugin.currentRevisionId ?? plugin.pendingRevisionId
+  return plugin.source === 'dynamic' && baseRevisionId ? { pluginId: plugin.pluginId, baseRevisionId } : undefined
 }
 
 function errorDetail(error: unknown): string {
@@ -374,10 +379,11 @@ export function PluginsSection({
 
   const creating = customizingPluginId === CREATE_PLUGIN
   const customizingPlugin = pluginV2Installations.find(plugin => plugin.pluginId === customizingPluginId)
+  const pluginTarget = customizingPlugin && customizationTarget(customizingPlugin)
   const customizerName = customizingPlugin?.name ?? (isZh ? '创建新插件' : 'Create a plugin')
   useEffect(() => {
-    if (customizingPluginId && !creating && !customizingPlugin) setCustomizingPluginId(null)
-  }, [customizingPluginId, creating, customizingPlugin])
+    if (customizingPluginId && !creating && !pluginTarget?.pluginId) setCustomizingPluginId(null)
+  }, [customizingPluginId, creating, pluginTarget?.pluginId])
   const customizerDraft = customizingPluginId
     ? customizerDrafts[customizingPluginId] ?? (customizingPlugin ? pluginCustomizationDraft(customizingPlugin, isZh) : '') : ''
 
@@ -449,7 +455,7 @@ export function PluginsSection({
       {sharing.modal}
       {sharing.result && <div className="plugin-share-feedback" role={sharing.result.error ? 'alert' : 'status'}>
         <span>{sharing.result.message}</span>
-        {importedPlugin && <button className="secondary-button" type="button" onClick={() => openPluginCustomizer(importedPlugin)}>
+        {importedPlugin && customizationTarget(importedPlugin) && <button className="secondary-button" type="button" onClick={() => openPluginCustomizer(importedPlugin)}>
           {isZh ? '定制此副本' : 'Customize this copy'}
         </button>}
         <button type="button" className="secondary-button" onClick={sharing.dismiss} aria-label={isZh ? '关闭分享提示' : 'Dismiss transfer message'}>×</button>
@@ -517,7 +523,7 @@ export function PluginsSection({
                 const pluginId = item.plugin.pluginId
                 const detailsId = `plugin-details-${encodeURIComponent(pluginId)}`
                 const busy = pluginBusyId === pluginId || pluginInventoryBusy
-                const canCustomize = item.plugin.source !== 'builtin' && item.plugin.source !== 'system'
+                const canCustomize = !!customizationTarget(item.plugin)
                 return (
                   <div
                     className={`plugin-item plugin-inventory-item${isSelected ? ' selected' : ''}`}
@@ -901,7 +907,7 @@ export function PluginsSection({
         </ConfirmationDialog>
       ) : null}
 
-      {customizingPluginId && (customizingPlugin || creating) ? (
+      {customizingPluginId && (pluginTarget || creating) ? (
         <div className="plugin-customizer-backdrop" onMouseDown={(event) => {
           if (event.currentTarget === event.target) setCustomizingPluginId(null)
         }}>
@@ -920,9 +926,17 @@ export function PluginsSection({
               </div>
               <button aria-label={isZh ? '关闭' : 'Close'} className="plugin-customizer-close" onClick={() => setCustomizingPluginId(null)} type="button">×</button>
             </header>
-            {customizingPlugin ? <div className="plugin-customizer-context">
-              <span>{customizingPlugin.pluginId}</span>
-              <span>{isZh ? `当前 ${customizingPlugin.version}` : `Current ${customizingPlugin.version}`}</span>
+            {customizingPlugin && pluginTarget ? <div className="plugin-customizer-context">
+              <span title={pluginTarget.pluginId}>
+                {isZh ? '已锁定定制目标' : 'Customization target locked'}
+                {customizingPlugin.sharedCopy && (isZh ? ' · 导入副本' : ' · Imported copy')}
+              </span>
+              <span title={pluginTarget.baseRevisionId}>
+                {customizingPlugin.currentRevisionId
+                  ? (isZh ? `当前 ${customizingPlugin.version}` : `Current ${customizingPlugin.version}`)
+                  : (isZh ? '待修复草稿' : 'Pending draft')}
+                {' · '}{compactRevision(pluginTarget.baseRevisionId)}
+              </span>
               <span>{revisionCountLabel(customizingPlugin.revisionCount, isZh)}</span>
             </div> : <p className="plugin-customizer-intro">{isZh
               ? '用自己的话描述需要的功能，或点下方示例填入可修改的需求。生成的插件在 v2 沙箱中运行。'
@@ -935,6 +949,7 @@ export function PluginsSection({
               aiEnabled={aiEnabled}
               hasApiKey={hasApiKey}
               initialDraft={customizerDraft}
+              pluginTarget={pluginTarget}
               draftExamples={creating ? creationExamples(isZh) : undefined}
               initialSessionId={customizerSessions.current.get(customizingPluginId) ?? null}
               onSessionCreated={id => { customizerSessions.current.set(customizingPluginId, id) }}
@@ -985,7 +1000,7 @@ function V2PluginInspector({
   onRemove: () => void
   onSetEnabled: (enabled: boolean) => void
 }) {
-  const canCustomize = plugin.source !== 'builtin' && plugin.source !== 'system'
+  const canCustomize = !!customizationTarget(plugin)
   const canRemove = plugin.source !== 'builtin' && plugin.source !== 'system'
   return (
     <>

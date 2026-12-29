@@ -654,6 +654,7 @@ export interface PluginHomeData {
 export interface PluginV2InstallationSummary {
   pluginId: string
   reauthorizationPermissions?: string[]
+  pendingRevisionId?: string | null
   sharedCopy?: boolean
   name: string
   version: string

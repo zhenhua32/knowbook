@@ -6,6 +6,7 @@ import type { PluginJsonValue } from '@shared/plugin-platform'
 import type {
   AssistantApprovalId,
   AssistantEvent,
+  AssistantPluginTarget,
   AssistantSessionId,
   AssistantSessionSummary
 } from '@shared/assistant-session'
@@ -30,6 +31,7 @@ type AssistantConversationProps = {
   hasApiKey: boolean
   isZh: boolean
   initialDraft?: string
+  pluginTarget?: AssistantPluginTarget
   draftExamples?: { label: string; prompt: string }[]
   /** Omitted on the general assistant. Null opens a fresh, uncreated conversation. */
   initialSessionId?: AssistantSessionId | null
@@ -48,6 +50,7 @@ export function AssistantConversation({
   hasApiKey,
   isZh,
   initialDraft = '',
+  pluginTarget,
   draftExamples,
   initialSessionId,
   onSessionCreated,
@@ -60,7 +63,9 @@ export function AssistantConversation({
 }: AssistantConversationProps) {
   const promptHintId = useId()
   const [sessions, setSessions] = useState<AssistantSessionSummary[]>([])
-  const useRecentSession = initialSessionId === undefined
+  const useRecentSession = initialSessionId === undefined && !pluginTarget
+  const targetPluginId = pluginTarget?.pluginId
+  const [draftBase, setDraftBase] = useState(pluginTarget?.baseRevisionId)
   const [selectedId, setSelectedId] = useState<AssistantSessionId | null>(initialSessionId ?? null)
   const [events, setEvents] = useState<AssistantEvent[]>([])
   const [draft, setDraft] = useState(initialDraft)
@@ -131,8 +136,11 @@ export function AssistantConversation({
     if (!mountedRef.current) return
     const requestId = ++sessionsRequestId.current
     try {
-      const next = await window.knowbook.listAssistantSessions()
+      const all = await window.knowbook.listAssistantSessions()
       if (!mountedRef.current || sessionsRequestId.current !== requestId) return
+      // The general assistant keeps all history. A plugin dialog can only
+      // resume sessions in its scope, including unbound sessions for creation.
+      const next = useRecentSession ? all : all.filter(session => session.pluginTarget?.pluginId === targetPluginId)
       sessionsRef.current = next
       setSessions(next)
       setSelectedId((current) => current && next.some((session) => session.id === current)
@@ -141,7 +149,7 @@ export function AssistantConversation({
     } catch (reason) {
       if (mountedRef.current && sessionsRequestId.current === requestId) throw reason
     }
-  }, [useRecentSession])
+  }, [useRecentSession, targetPluginId])
 
   const refreshEvents = useCallback((sessionId: AssistantSessionId, throughSeq?: number): Promise<void> => {
     if (!mountedRef.current || selectedIdRef.current !== sessionId) return Promise.resolve()
@@ -234,7 +242,13 @@ export function AssistantConversation({
   const selected = sessions.find((session) => session.id === selectedId) ?? null
   const canUseAi = aiEnabled && hasApiKey
   const providerChanged = selected?.providerChanged === true
-  const pluginRetry = projection.pluginRetry
+  const targetChanged = pluginTarget && (selected
+    ? selected.pluginTarget?.pluginId !== pluginTarget.pluginId || selected.pluginTarget.baseRevisionId !== pluginTarget.baseRevisionId
+    : draftBase !== pluginTarget.baseRevisionId)
+  const canSubmit = canUseAi && !providerChanged && !targetChanged && (!selectedId || !!selected)
+  const boundTarget = pluginTarget ?? selected?.pluginTarget
+  const pluginRetry = !boundTarget || (projection.pluginRetry?.pluginId === boundTarget.pluginId
+    && projection.pluginRetry.revisionId === boundTarget.baseRevisionId) ? projection.pluginRetry : undefined
 
   useEffect(() => {
     if (selected) void refreshEvents(selected.id, selected.lastSeq)
@@ -357,8 +371,13 @@ export function AssistantConversation({
     sessionsRequestId.current += 1
     const created = await window.knowbook.createAssistantSession({
       activeDocumentId,
+      ...(pluginTarget ? { pluginTarget } : {}),
       ...(newSessionTitle ? { title: newSessionTitle } : {})
     })
+    if (created.pluginTarget?.pluginId !== pluginTarget?.pluginId
+      || created.pluginTarget?.baseRevisionId !== pluginTarget?.baseRevisionId) {
+      throw new Error(isZh ? '无法确认定制目标，请重新打开插件。' : 'Could not verify the customization target. Reopen the plugin.')
+    }
     sessionsRequestId.current += 1
     selectedIdRef.current = created.id
     selectionVersion.current += 1
@@ -369,12 +388,12 @@ export function AssistantConversation({
     setLoading(false)
     setEvents([])
     return created
-  }, [activeDocumentId, newSessionTitle, onSessionCreated, updateTranscriptNavigation])
+  }, [activeDocumentId, pluginTarget, isZh, newSessionTitle, onSessionCreated, updateTranscriptNavigation])
 
   async function preparePluginRetry(retry: PluginRetry) {
     const version = selectionVersion.current
     const isCurrent = () => mountedRef.current && selectionVersion.current === version && selectedIdRef.current === retry.sessionId
-    if (!isCurrent() || busy || selected?.activeTurnId || !canUseAi || providerChanged) return
+    if (!isCurrent() || busy || selected?.activeTurnId || !canSubmit) return
     setBusy(true)
     setError('')
     try {
@@ -404,7 +423,7 @@ export function AssistantConversation({
 
   const send = useCallback(async () => {
     const text = draft.trim()
-    if (!text || busy || !canUseAi || providerChanged) return
+    if (!text || busy || !canSubmit) return
     updateTranscriptNavigation(true)
     setBusy(true)
     setError('')
@@ -431,7 +450,7 @@ export function AssistantConversation({
       setError(errorMessage(reason))
       setBusy(false)
     }
-  }, [busy, canUseAi, commitDraft, createSession, draft, providerChanged, refreshEvents, refreshSessions, selected, updateTranscriptNavigation])
+  }, [busy, canSubmit, commitDraft, createSession, draft, refreshEvents, refreshSessions, selected, updateTranscriptNavigation])
 
   const resolveApproval = useCallback(async (
     approvalId: AssistantApprovalId,
@@ -482,6 +501,7 @@ export function AssistantConversation({
           onChange={(event) => {
             updateTranscriptNavigation(true)
             const next = (event.target.value || null) as AssistantSessionId | null
+            if (!next) setDraftBase(pluginTarget?.baseRevisionId)
             if (selectedIdRef.current !== next) selectionVersion.current += 1
             selectedIdRef.current = next
             setSelectedId(next)
@@ -514,6 +534,11 @@ export function AssistantConversation({
         ) : null}
       </div>
 
+      {!pluginTarget && selected?.pluginTarget && (
+        <p className="mini-hint" role="status">
+          {isZh ? '已锁定定制目标' : 'Customization target locked'} · {selected.pluginTarget.pluginId} · {shortRevision(selected.pluginTarget.baseRevisionId)}
+        </p>
+      )}
       <div className="assistant-transcript-region">
         {!transcriptNavigation.pinned ? (
           <button className="assistant-latest-button" onClick={jumpToLatest} type="button">
@@ -560,7 +585,7 @@ export function AssistantConversation({
           />}
           {pluginRetry && selected?.id === pluginRetry.sessionId && !selected.activeTurnId && (
             <div className="toolbar-inline">
-              <button type="button" className="secondary-button" disabled={busy || !canUseAi || providerChanged}
+              <button type="button" className="secondary-button" disabled={busy || !canSubmit}
                 onClick={() => void preparePluginRetry(pluginRetry)}>
                 {isZh ? '基于上次可用版本重试' : 'Retry from the last working version'}
               </button>
@@ -584,7 +609,7 @@ export function AssistantConversation({
               ) : null}
             </div>
             <div className="toolbar-inline">
-              <button className="primary-button" disabled={busy || !canUseAi || providerChanged} onClick={() => void resolveApproval(approval.payload.approvalId, 'allowed-once')} type="button">
+              <button className="primary-button" disabled={busy || !canSubmit} onClick={() => void resolveApproval(approval.payload.approvalId, 'allowed-once')} type="button">
                 {isZh ? '仅本次允许' : 'Allow once'}
               </button>
               <button className="secondary-button" disabled={busy} onClick={() => void resolveApproval(approval.payload.approvalId, 'rejected')} type="button">
@@ -635,11 +660,14 @@ export function AssistantConversation({
           rows={3}
           value={draft}
         />
-        <button className="primary-button" disabled={busy || !canUseAi || providerChanged || !draft.trim()} onClick={() => void send()} type="button" aria-keyshortcuts="Control+Enter Meta+Enter">
+        <button className="primary-button" disabled={busy || !canSubmit || !draft.trim()} onClick={() => void send()} type="button" aria-keyshortcuts="Control+Enter Meta+Enter">
           {busy ? (isZh ? '执行中' : 'Working') : (isZh ? '发送' : 'Send')}
         </button>
       </div>
-      <p className="assistant-composer-hint" id={promptHintId}>{providerChanged
+      <p className="assistant-composer-hint" id={promptHintId}>{targetChanged
+        ? (isZh ? '插件版本已变化。请点击「新对话」，基于当前版本继续定制。'
+          : 'The plugin version has changed. Start a new session to customize the current version.')
+        : providerChanged
         ? (isZh ? 'AI 服务商已切换。请点击「新对话」，或切回原服务商继续此对话。'
           : 'AI provider changed. Start a new session or switch back to the original provider to continue.')
         : (isZh ? 'Enter 换行 · Ctrl / ⌘ + Enter 发送' : 'Enter for a new line · Ctrl / ⌘ + Enter to send')}</p>

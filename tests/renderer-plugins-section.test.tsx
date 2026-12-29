@@ -5,6 +5,7 @@ import React, { act, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { JSDOM } from 'jsdom'
 import type { PluginV2InstallationSummary, SystemPluginSummary } from '../src/shared/contracts.ts'
+import type { AssistantPluginTarget, CreateAssistantSessionRequest, SendAssistantMessageRequest } from '../src/shared/assistant-session.ts'
 import { getUiText } from '../src/renderer/src/i18n.ts'
 
 // Styles remain owned by the production section; the DOM tests only need its markup.
@@ -165,10 +166,28 @@ test('workspace plugins expand one inline detail at a time and retain independen
   for (const key of globalKeys) Object.defineProperty(globalThis, key, {
     configurable: true, writable: true, value: key === 'IS_REACT_ACT_ENVIRONMENT' ? true : dom.window[key]
   })
+  const created: CreateAssistantSessionRequest[] = []
+  const sent: SendAssistantMessageRequest[] = []
+  const session = (id: string, pluginTarget?: AssistantPluginTarget) => ({
+    id, title: id, pluginTarget, activeTurnId: null, lastSeq: 0, createdAt: '2026-12-23T12:00:00Z'
+  })
+  const sessions = [
+    session('unbound'),
+    session('another-plugin', { pluginId: 'other', baseRevisionId: 'revision-1' }),
+    session('same-plugin', { pluginId: dynamicPlugin.pluginId, baseRevisionId: 'revision-1' })
+  ]
   Object.defineProperty(dom.window, 'knowbook', {
     value: {
       getPluginV2Details: async () => null,
-      listAssistantSessions: async () => [],
+      listAssistantSessions: async () => [...sessions],
+      createAssistantSession: async (request: CreateAssistantSessionRequest) => {
+        created.push(request)
+        const summary = session(`new-${created.length}`, request.pluginTarget)
+        sessions.push(summary)
+        return summary
+      },
+      sendAssistantMessage: async (request: SendAssistantMessageRequest) => { sent.push(request) },
+      getAssistantSessionEvents: async () => [],
       onAssistantSessionChanged: () => () => {}
     }, configurable: true
   })
@@ -316,28 +335,60 @@ test('workspace plugins expand one inline detail at a time and retain independen
 
     await act(async () => button('All').click())
     await act(async () => button('Create with AI').click())
+    const sessionOptions = () => [...document.querySelectorAll<HTMLOptionElement>('.plugin-customizer select option')].map(option => option.value)
+    assert.deepEqual(sessionOptions(), ['', 'unbound'], 'creation must never resume a plugin-bound session')
     const createDraft = document.querySelector<HTMLTextAreaElement>('.plugin-customizer textarea')!
     assert.equal(createDraft.value, '')
     await act(async () => button('Weekly writing').click())
     assert.match(createDraft.value, /last 7 days/)
     assert.equal(document.activeElement, createDraft)
     await act(async () => document.querySelector<HTMLButtonElement>('.plugin-customizer-close')!.click())
+    await act(async () => renderSection({ pluginV2Installations: [{ ...dynamicPlugin, sharedCopy: true, pendingRevisionId: 'failed-draft' }] }))
     await act(async () => button('Customize with AI').click())
     const context = () => document.querySelector('.plugin-customizer-context')?.textContent ?? ''
     const composer = document.querySelector<HTMLTextAreaElement>('.plugin-customizer textarea')!
     assert.ok(composer)
-    assert.match(context(), /Current 1\.0\.0.*2 revisions/)
+    assert.deepEqual(sessionOptions(), ['', 'same-plugin'])
+    assert.match(context(), /target locked.*Imported copy.*Current 1\.0\.0.*revision-1.*2 revisions/)
     assert.match(document.querySelector('.plugin-customizer-intro')!.textContent!, /immediately/)
+    const editRequest = async (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value')!.set!.call(composer, value)
+      composer.dispatchEvent(new dom.window.InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }))
+    })
+    const send = document.querySelector<HTMLButtonElement>('.plugin-customizer .assistant-composer button')!
+    assert.ok(composer.value.includes(dynamicPlugin.pluginId))
+    await editRequest('Count 30 days')
+    await act(async () => send.click())
+    assert.deepEqual(created[0].pluginTarget, { pluginId: 'dynamic-notes', baseRevisionId: 'revision-1' })
+    assert.deepEqual(sent, [{ sessionId: 'new-1', mode: 'auto', text: 'Count 30 days' }])
+    await editRequest('Change the title')
     await act(async () => renderSection({ pluginV2Installations: [
       { ...dynamicPlugin, pluginId: 'other', version: '9.0.0' },
       { ...dynamicPlugin, version: '1.1.0', currentRevisionId: 'updated', revisionCount: 3 }
     ] }))
     assert.match(context(), /Current 1\.1\.0.*3 revisions/)
     assert.equal(document.querySelector('.plugin-customizer textarea'), composer)
+    assert.equal(send.disabled, true)
+    assert.match(document.querySelector('.assistant-composer-hint')!.textContent!, /version has changed/)
+    await act(async () => {
+      composer.dispatchEvent(new dom.window.KeyboardEvent('keydown', { bubbles: true, key: 'Enter', ctrlKey: true }))
+    })
+    assert.equal(sent.length, 1)
+    await act(async () => document.querySelector<HTMLButtonElement>('.plugin-customizer .assistant-session-toolbar button')!.click())
+    assert.deepEqual(created[1].pluginTarget, { pluginId: 'dynamic-notes', baseRevisionId: 'updated' })
+    assert.equal(composer.value, 'Change the title')
+    assert.equal(send.disabled, false)
     await act(async () => renderSection({ pluginV2Installations: [] }))
     assert.equal(document.querySelector('.plugin-customizer'), null)
     await act(async () => renderSection({ pluginV2Installations: [dynamicPlugin] }))
     assert.equal(document.querySelector('.plugin-customizer'), null)
+    await act(async () => renderSection({ pluginV2Installations: [
+      { ...dynamicPlugin, pluginId: 'pending', activeRunId: null, currentRevisionId: null, pendingRevisionId: 'first-draft' }
+    ] }))
+    await act(async () => button('Customize with AI').click())
+    assert.match(context(), /Pending draft.*first-draft/)
+    await act(async () => document.querySelector<HTMLButtonElement>('.plugin-customizer .assistant-session-toolbar button')!.click())
+    assert.deepEqual(created[2].pluginTarget, { pluginId: 'pending', baseRevisionId: 'first-draft' })
   } finally {
     await act(async () => root.unmount())
     for (const key of globalKeys) {

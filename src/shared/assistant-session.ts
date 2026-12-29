@@ -13,7 +13,10 @@ export type AssistantSessionStatus = 'active' | 'cancelled' | 'error'
 export const ASSISTANT_FAILURES = ['authentication', 'rate-limit', 'network', 'timeout', 'service', 'invalid-response', 'incomplete', 'execution', 'plugin-validation', 'repeated-query'] as const
 export type AssistantFailure = typeof ASSISTANT_FAILURES[number]
 
+export type AssistantPluginTarget = { pluginId: string; baseRevisionId: string }
+
 export interface AssistantSessionSummary {
+  pluginTarget?: AssistantPluginTarget
   id: AssistantSessionId
   workspaceId: string
   title: string
@@ -29,6 +32,7 @@ export interface AssistantSessionSummary {
 }
 
 export interface CreateAssistantSessionRequest {
+  pluginTarget?: AssistantPluginTarget
   title?: string
   activeDocumentId?: string | null
 }

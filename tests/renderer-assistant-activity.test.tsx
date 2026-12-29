@@ -14,6 +14,7 @@ import {
   type AssistantEvent,
   type AssistantEventPayloadMap,
   type AssistantEventType,
+  type AssistantPluginTarget,
   type AssistantSessionChangedEvent,
   type AssistantSessionSummary
 } from '../src/shared/assistant-session'
@@ -117,6 +118,7 @@ async function withConversation(options: {
   isZh?: boolean
   verticalGeometry?: boolean
   currentRevisionId?: string
+  pluginTargets?: Record<string, AssistantPluginTarget>
 }, run: (context: {
   document: Document
   transcript: HTMLElement
@@ -181,6 +183,7 @@ async function withConversation(options: {
   }
   Object.defineProperty(dom.window, 'knowbook', { value: {
     listAssistantSessions: async (): Promise<AssistantSessionSummary[]> => [...sessions].map(([id, events]) => ({
+      pluginTarget: options.pluginTargets?.[id],
       id: assistantSessionId(id), workspaceId: 'workspace', title: id, activeDocumentId: null, modelConfig: {}, status: 'active',
       activeTurnId: null, lastSeq: events.at(-1)?.seq ?? 0, createdAt, updatedAt: createdAt
     })),
@@ -442,6 +445,20 @@ test('run histories keep one stable card per run and approval decisions cannot o
     assert.match(afterRollback[0].querySelector('.assistant-run-history')?.textContent ?? '', /rollback/i)
     assert.equal(document.querySelector<HTMLTextAreaElement>('.assistant-composer textarea')?.value, draft)
     assert.deepEqual(sent, []); assert.deepEqual(resolvedApprovals, [])
+  })
+})
+
+test('general assistant keeps plugin history and identifies its locked target outside the draft', async () => {
+  await withConversation({
+    sessions: { general: [], copy: [] },
+    pluginTargets: { copy: { pluginId: 'shared.copy', baseRevisionId: 'revision-copy' } }
+  }, async ({ document, selectSession }) => {
+    assert.doesNotMatch(document.body.textContent!, /Customization target locked/)
+    await selectSession('copy')
+    assert.match(document.body.textContent!, /Customization target locked.*shared\.copy.*revision-copy/)
+    assert.equal(document.querySelector<HTMLTextAreaElement>('.assistant-composer textarea')?.value, draft)
+    await selectSession('general')
+    assert.doesNotMatch(document.body.textContent!, /Customization target locked/)
   })
 })
 

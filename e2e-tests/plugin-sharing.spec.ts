@@ -7,6 +7,11 @@ import { hasBuiltElectronApp, uiText, withElectronApp } from './helpers/electron
 test('shared v2 plugin requires review and exports an independent editable copy @electron', async ({}, info) => {
   test.skip(!hasBuiltElectronApp(), 'Build the Electron application first.')
   await withElectronApp(async ({ page, app, tempRoot }) => {
+    await page.evaluate(() => window.knowbook.updateAiConfig({
+      enabled: true, apiKey: 'inert-test-key', baseUrl: 'https://example.invalid/v1',
+      model: 'customization-fixture', autoSummaryOnSave: false, relatedNotesEnabled: false
+    }))
+    await page.reload()
     const source = join(tempRoot, 'source.kbplugin.json')
     const exported = join(tempRoot, 'copy.kbplugin.json')
     const workerSource = `import { definePlugin } from '@knowbook/std/plugin';
@@ -58,6 +63,15 @@ test('shared v2 plugin requires review and exports an independent editable copy 
     const draft = page.locator('.plugin-customizer textarea')
     await expect(draft).toHaveValue(new RegExp(installed.pluginId))
     expect(await draft.inputValue()).not.toContain('<unsafe>')
+    await draft.fill('只修改这一份')
+    await page.locator('.plugin-customizer').getByRole('button', { name: uiText('New session', '新对话') }).click()
+    const selected = page.locator('.plugin-customizer .assistant-session-select')
+    await expect(selected).not.toHaveValue('')
+    const target = await page.evaluate(async id => (
+      (await window.knowbook.listAssistantSessions()).find(session => session.id === id)?.pluginTarget
+    ), await selected.inputValue())
+    expect(target).toEqual({ pluginId: installed.pluginId, baseRevisionId: installed.currentRevisionId })
+    await expect(draft).toHaveValue('只修改这一份')
     await page.locator('.plugin-customizer-close').click()
     await card.getByRole('button', { name: uiText('Export plugin', '导出分享包') }).click()
     await expect(dialog).toContainText(installed.currentRevisionId!)

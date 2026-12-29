@@ -215,6 +215,17 @@ export class SqliteAssistantSessionRepository {
   ): void {
     const { title, status, activeTurnId } = projectAssistantSessionState(session, type, payload)
 
+    // The creation event retains the original binding. Advance the session
+    // snapshot only on a committed activation, never on a draft or approval.
+    if (type === 'plugin.run.succeeded' && session.pluginTarget) {
+      const result = payload as AssistantEventPayloadMap['plugin.run.succeeded']
+      if (result.pluginId !== session.pluginTarget.pluginId) throw new Error('Plugin target mismatch.')
+      this.db.prepare(`
+        UPDATE assistant_sessions
+        SET model_config_json = json_set(model_config_json, '$.pluginTarget.baseRevisionId', ?)
+        WHERE id = ?
+      `).run(result.revisionId, session.id)
+    }
     this.db.prepare(`
       UPDATE assistant_sessions
       SET title = ?, status = ?, active_turn_id = ?, next_seq = ?, updated_at = ?
@@ -313,12 +324,20 @@ function mapSession(row: SessionRow): AssistantSessionRecord {
   if (!Number.isSafeInteger(row.next_seq) || row.next_seq < 2) {
     throw new Error('Assistant session sequence is corrupt.')
   }
+  const modelConfig = parseJson(row.model_config_json, 'Assistant model config')
+  const target = modelConfig && typeof modelConfig === 'object' && !Array.isArray(modelConfig)
+    ? modelConfig.pluginTarget : undefined
+  if (target !== undefined && (!target || typeof target !== 'object' || Array.isArray(target)
+    || typeof target.pluginId !== 'string' || typeof target.baseRevisionId !== 'string')) {
+    throw new Error('Assistant plugin binding is corrupt.')
+  }
   return {
     id: assistantSessionId(row.id),
     workspaceId: row.workspace_id,
     title: row.title,
     activeDocumentId: row.active_document_id,
-    modelConfig: parseJson(row.model_config_json, 'Assistant model config'),
+    modelConfig,
+    ...(target ? { pluginTarget: { pluginId: target.pluginId as string, baseRevisionId: target.baseRevisionId as string } } : {}),
     status: row.status,
     activeTurnId: row.active_turn_id ? assistantTurnId(row.active_turn_id) : null,
     lastSeq: row.next_seq - 1,

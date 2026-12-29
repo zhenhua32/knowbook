@@ -348,11 +348,14 @@ export class AssistantAgentService {
   createSession(input: CreateAssistantSessionRequest = {}): AssistantSessionSummary {
     this.assertUsable()
     const config = this.options.getAiConfig()
+    const pluginTarget = input.pluginTarget === undefined ? undefined
+      : this.platform.authoring.validateCustomizationTarget(this.options.workspaceId, input.pluginTarget)
     const session = this.sessions.createSession({
       workspaceId: this.options.workspaceId,
       title: normalizeOptionalTitle(input.title) ?? '新对话',
       activeDocumentId: normalizeOptionalId(input.activeDocumentId, 'Active document id'),
       modelConfig: {
+        ...(pluginTarget ? { pluginTarget } : {}),
         provider: 'openai-compatible',
         baseUrl: config.baseUrl,
         model: config.model
@@ -590,14 +593,18 @@ export class AssistantAgentService {
           lastChunkFlushAt = Date.now()
         }
         flushPendingChunk = flushChunk
+        const target = session.pluginTarget
+        const prompt = target
+          ? `${SYSTEM_PROMPT}\nHost-bound customization target: ${JSON.stringify(target)}. "This plugin" refers to this ID even when the draft was replaced. Only edit this plugin. Inspect this exact baseRevisionId, use it as previousRevisionId and activate only the resulting revision. If the base changed, ask the user to start a new customization session.`
+          : SYSTEM_PROMPT
         const completion = await this.modelAdapter.complete({
           apiKey: ai.apiKey,
           baseUrl: ai.baseUrl,
           model: ai.model,
           timeoutMilliseconds: aiTimeoutMilliseconds(ai.timeoutSeconds),
           systemPrompt: visibleTools.length > 0
-            ? `${SYSTEM_PROMPT}${runtimeContext.systemPromptSuffix}`
-            : `${SYSTEM_PROMPT}\nThis provider does not support native tool calling. Plugin authoring tools are disabled; answer ordinary questions only.${runtimeContext.systemPromptSuffix}`,
+            ? `${prompt}${runtimeContext.systemPromptSuffix}`
+            : `${prompt}\nThis provider does not support native tool calling. Plugin authoring tools are disabled; answer ordinary questions only.${runtimeContext.systemPromptSuffix}`,
           messages: deriveAssistantModelMessages(events),
           tools: visibleTools,
           signal,

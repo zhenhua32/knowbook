@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test, { type TestContext } from 'node:test'
+import { AssistantAgentService } from '../src/main/assistant/agent-service'
+import type { AssistantModelCompletionInput, AssistantModelToolCall } from '../src/main/assistant/model-adapter'
+import { buildPluginRecipe } from '../src/main/assistant/plugin-recipes'
+import { KnowbookStore } from '../src/main/database/store'
+import { PluginPlatformV2Service } from '../src/main/plugin-platform/platform-service'
+import { QuickJsWasiPluginRealm } from '../src/main/plugin-platform/quickjs-realm'
+import { createSharedPluginPackage } from '../src/main/plugin-platform/shared-plugin-package'
+import type { AssistantSessionId } from '../src/shared/assistant-session'
+import type { SharedPluginPreview } from '../src/shared/plugin-sharing'
+
+const recipe = { kind: 'writing-overview', name: '写作周报', days: 7 }
+
+function call(name: string, args: unknown): AssistantModelToolCall {
+  return { name, arguments: JSON.parse(JSON.stringify(args)) }
+}
+
+function edit(copy: SharedPluginPreview, workerSource = copy.workerSource) {
+  return call('plugins.define_revision', {
+    manifest: { ...copy.manifest, version: '1.2.0' }, workerSource, previousRevisionId: copy.revisionId
+  })
+}
+
+async function setup(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'kb-plugin-target-'))
+  const store = new KnowbookStore(join(root, 'workspace.sqlite'))
+  const workspaceId = 'test-workspace'
+  const platform = new PluginPlatformV2Service(store, join(root, 'revisions'), {
+    workspaceId,
+    runtimeFactory: {
+      isolation: 'no-node-isolate',
+      create: async context => QuickJsWasiPluginRealm.create({
+        ...context, callCapability: (_owner, request) => context.callCapability(request)
+      })
+    }
+  })
+  const requests: AssistantModelCompletionInput[] = []
+  const script: Array<() => AssistantModelToolCall[] | Promise<AssistantModelToolCall[]>> = []
+  const createAgent = () => new AssistantAgentService(store.assistantSessions, platform, {
+    workspaceId,
+    getAiConfig: () => ({ enabled: true, apiKey: 'test', baseUrl: 'https://example.invalid/v1', model: 'scripted' }),
+    modelAdapter: {
+      capabilities: { streaming: false, nativeToolCalling: true, jsonSchema: true, multimodal: false },
+      async complete(input) {
+        requests.push(input)
+        const next = script.shift()
+        return next ? { content: '', toolCalls: await next() } : { content: '完成', toolCalls: [] }
+      }
+    }
+  })
+  let agent = createAgent()
+  t.after(async () => {
+    await agent.destroy()
+    await platform.destroy()
+    store.destroy()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const content = createSharedPluginPackage(buildPluginRecipe(recipe))
+  const install = async () => {
+    const preview = await platform.prepareSharedPlugin(content)
+    const { requestId, revisionId } = preview
+    assert.equal(await platform.resolveSharedPlugin({ requestId, revisionId, decision: 'confirm' }), preview.manifest.id)
+    return preview
+  }
+  const other = await install()
+  const copy = await install()
+  assert.equal(copy.manifest.name, other.manifest.name)
+  assert.notEqual(copy.manifest.id, other.manifest.id)
+  const pluginTarget = { pluginId: copy.manifest.id, baseRevisionId: copy.revisionId }
+  const repo = store.pluginPlatform
+  const owner = (pluginId: string) => platform.kernel.getActiveOwner(pluginId, platform.getWorkspaceScope())
+  async function changePeriod(sessionId: AssistantSessionId, item: SharedPluginPreview) {
+    const pluginId = item.manifest.id
+    script.push(
+      () => [call('plugins.define_recipe', { ...recipe, days: 30, pluginId, previousRevisionId: item.revisionId })],
+      () => [call('plugins.activate_revision', {
+        pluginId, revisionId: repo.getDefinition(pluginId)?.pendingRevisionId, summary: '查看月报'
+      })]
+    )
+    const result = await agent.sendMessage({ sessionId, text: '统计改成 30 天，验证后启用。' })
+    assert.equal(result.status, 'completed')
+    const revisionId = owner(pluginId)?.revisionId
+    assert.ok(revisionId)
+    assert.notEqual(revisionId, item.revisionId)
+    assert.equal(repo.getRevision(revisionId)?.previousRevisionId, item.revisionId)
+    return revisionId
+  }
+  return {
+    agent, requests, script, other, copy, pluginTarget, repo, owner, changePeriod, platform,
+    async restartAgent() { await agent.destroy(); agent = createAgent(); return agent }
+  }
+}
+
+test('customization survives replacing the entire draft and restarting the agent, without changing user text', async t => {
+  const { agent, requests, pluginTarget, other, restartAgent } = await setup(t)
+  assert.throws(() => agent.createSession({ pluginTarget: { ...pluginTarget, baseRevisionId: other.revisionId } }))
+  const sessionId = agent.createSession({ pluginTarget }).id
+  const resumed = await restartAgent()
+  const text = '我正在定制哪个插件？不要修改。'
+  await resumed.sendMessage({ sessionId, text })
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].messages.find(message => message.role === 'user')?.content, text)
+  assert.ok(requests[0].systemPrompt.includes(pluginTarget.pluginId))
+  assert.ok(requests[0].systemPrompt.includes(pluginTarget.baseRevisionId))
+  assert.ok(!requests[0].systemPrompt.includes(other.manifest.id))
+})
+
+test('a customization session cannot mutate a different copy or create a new plugin', async t => {
+  const { agent, script, pluginTarget, other, repo, owner, changePeriod } = await setup(t)
+  const pluginId = other.manifest.id
+  const revisionId = await changePeriod(agent.createSession().id, other)
+  const originalOwner = owner(pluginId)
+  const sessionId = agent.createSession({ pluginTarget }).id
+  const attempts = [
+    edit({ ...other, revisionId }),
+    call('plugins.define_recipe', { ...recipe, days: 14, pluginId, previousRevisionId: revisionId }),
+    call('plugins.define_recipe', recipe),
+    call('plugins.activate_revision', { pluginId, revisionId, summary: 'activate' }),
+    call('plugins.install_workspace', { pluginId, revisionId, summary: 'install' }),
+    call('plugins.rollback', { pluginId, targetRevisionId: other.revisionId, summary: 'rollback' }),
+    call('plugins.stop', { pluginId })
+  ]
+  script.push(() => attempts)
+  await agent.sendMessage({ sessionId, text: '只改当前副本。' })
+  const events = agent.listEvents(sessionId)
+  assert.deepEqual(events.flatMap(e => e.type === 'tool.result' ? [e.payload.status] : []), attempts.map(() => 'failed'))
+  assert.ok(!events.some(e => e.type === 'plugin.run.requested' || e.type === 'plugin.revision.defined'))
+  assert.equal(repo.listDefinitions().length, 2)
+  assert.equal(repo.listRevisions(pluginId).length, 2)
+  assert.deepEqual(owner(pluginId), originalOwner)
+  assert.equal(owner(pluginTarget.pluginId)?.revisionId, pluginTarget.baseRevisionId)
+})
+
+test('a failed draft leaves the base intact and successful activation advances it for the next message', async t => {
+  const { agent, script, requests, pluginTarget, copy, repo, changePeriod } = await setup(t)
+  const sessionId = agent.createSession({ pluginTarget }).id
+  script.push(() => [edit(copy, 'export default )')])
+  await agent.sendMessage({ sessionId, text: '修改统计' })
+  assert.ok(repo.listRevisions(pluginTarget.pluginId).some(r => r.staticCheckStatus === 'failed'))
+  const next = requests.length
+  const activated = await changePeriod(sessionId, copy)
+  assert.ok(requests[next].systemPrompt.includes(pluginTarget.baseRevisionId))
+  await agent.sendMessage({ sessionId, text: '现在统计多少天？' })
+  assert.ok(requests.at(-1)!.systemPrompt.includes(activated))
+})
+
+test('a never-activated installation can activate its own replacement draft', async t => {
+  const { agent, script, platform, repo, owner } = await setup(t)
+  const draft = platform.revisions.publish(buildPluginRecipe(recipe))
+  const pluginId = draft.manifest.id
+  repo.createDefinition({ id: pluginId, name: 'Draft', source: 'dynamic', persistenceScope: 'workspace' })
+  repo.createRevision({ package: draft, staticCheckStatus: 'passed', staticCheckDiagnostics: [] })
+  repo.ensureInstallation({ id: 'empty-installation', pluginId, scope: platform.getWorkspaceScope() })
+  const sessionId = agent.createSession({ pluginTarget: { pluginId, baseRevisionId: draft.revisionId } }).id
+  script.push(
+    () => [call('plugins.define_recipe', { ...recipe, days: 14, pluginId, previousRevisionId: draft.revisionId })],
+    () => [call('plugins.activate_revision', { pluginId, revisionId: repo.getDefinition(pluginId)?.pendingRevisionId, summary: '启用修改' })]
+  )
+  await agent.sendMessage({ sessionId, text: '修改并启用' })
+  const revisionId = owner(pluginId)?.revisionId
+  assert.ok(revisionId && revisionId !== draft.revisionId)
+  assert.equal(agent.getSession(sessionId)?.pluginTarget?.baseRevisionId, revisionId)
+})
+
+test('a second session activating a revision during model inference prevents stale writes', async t => {
+  const { agent, script, pluginTarget, copy, repo, owner, changePeriod } = await setup(t)
+  const sessionId = agent.createSession({ pluginTarget }).id
+  const another = agent.createSession({ pluginTarget }).id
+  let activated: string | undefined
+  script.push(async () => {
+    activated = await changePeriod(another, copy)
+    return [edit(copy), call('plugins.stop', { pluginId: pluginTarget.pluginId })]
+  })
+  await agent.sendMessage({ sessionId, text: '修改副本。' })
+  assert.ok(activated)
+  assert.equal(owner(pluginTarget.pluginId)?.revisionId, activated)
+  assert.equal(repo.listRevisions(pluginTarget.pluginId).length, 2)
+  assert.ok(!agent.listEvents(sessionId).some(e => e.type === 'plugin.revision.defined' || e.type === 'plugin.run.stopped'))
+})

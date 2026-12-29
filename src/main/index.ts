@@ -1422,6 +1422,7 @@ function getPluginHomeData(): PluginHomeData {
           scope: 'workspace' as const,
           enabled: installation.enabled,
           currentRevisionId: installation.currentRevisionId,
+          pendingRevisionId: definition.pendingRevisionId,
           activeRunId: installation.activeRunId,
           revisionCount: store.pluginPlatform.listRevisions(installation.pluginId).length,
           updatedAt: installation.updatedAt,
