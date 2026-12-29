@@ -520,7 +520,7 @@ export class PluginPlatformV2Service {
     }
   }
 
-  async setWorkspacePluginEnabled(pluginId: string, enabled: boolean): Promise<void> {
+  async setWorkspacePluginEnabled(pluginId: string, enabled: boolean, confirmedRevisionId?: string): Promise<void> {
     this.assertUsable()
     const scope = this.getWorkspaceScope()
     const installation = this.store.pluginPlatform.getInstallationForScope(pluginId, scope)
@@ -534,10 +534,39 @@ export class PluginPlatformV2Service {
       return
     }
 
-    this.store.pluginPlatform.setInstallationEnabled(installation.id, true)
-    const result = await this.restoreWorkspaceInstallations()
-    if (result.failedInstallationIds.includes(installation.id)) {
-      throw new Error(`Plugin "${pluginId}" could not be started. Open AI customization to inspect and repair it.`)
+    const repository = this.store.pluginPlatform
+    if (installation.quarantined) throw new Error('请先解除插件隔离，再启用插件。')
+    const revisionId = installation.currentRevisionId
+    if (!revisionId || (confirmedRevisionId !== undefined && confirmedRevisionId !== revisionId)) {
+      throw new Error('插件版本已变化或不可用，请刷新插件中心后重试。')
+    }
+    if (this.kernel.getActiveOwner(pluginId, scope)) return
+    const existing = installation.currentGrantSetId && repository.getGrantSet(installation.currentGrantSetId)
+    let grantSetId = existing ? existing.id : null
+    if (!grantSetId) {
+      // An AI stop revokes the grant. Never restore a revoked grant at startup or
+      // trust a capability list supplied by the renderer.
+      const revision = repository.getRevision(revisionId)
+      if (confirmedRevisionId !== revisionId || !revision || revision.pluginId !== pluginId ||
+          repository.getDefinition(pluginId)?.source !== 'dynamic') {
+        throw new Error('插件授权已失效，请在插件中心重新确认当前版本的权限。')
+      }
+      grantSetId = randomUUID()
+      repository.createGrantSet({
+        id: grantSetId, pluginId, revisionId, installationId: installation.id, scope,
+        grants: revision.manifest.permissions.map(({ capability, version }) => ({ capability, version })),
+        createdAt: new Date().toISOString()
+      })
+    }
+    try {
+      await this.coordinator.activate({ pluginId, revisionId, grantSetId, installationId: installation.id, scope })
+      repository.setInstallationEnabled(installation.id, true)
+    } catch (error) {
+      if (!existing) {
+        repository.revokeGrantSet(grantSetId)
+        this.broker.revokeGrantSet(grantSetId)
+      }
+      throw error
     }
   }
 

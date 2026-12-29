@@ -653,6 +653,7 @@ export interface PluginHomeData {
 
 export interface PluginV2InstallationSummary {
   pluginId: string
+  reauthorizationPermissions?: string[]
   sharedCopy?: boolean
   name: string
   version: string
@@ -717,6 +718,7 @@ export interface RecoverPluginV2InstallationInput {
 export interface SetPluginV2EnabledInput {
   pluginId: string
   enabled: boolean
+  confirmedRevisionId?: string
 }
 
 export interface RemovePluginV2Input {

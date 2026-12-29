@@ -9,6 +9,7 @@ import type {
   NoNodePluginRuntimeHostContext
 } from '../src/main/plugin-platform/activation-coordinator.ts'
 import { PluginPlatformV2Service } from '../src/main/plugin-platform/platform-service.ts'
+import { assistantSessionId, assistantTurnId } from '../src/shared/assistant-session.ts'
 import type { PluginPlatformScope } from '../src/shared/plugin-platform.ts'
 
 test('post-commit iframe failure revokes the failed run and automatically restores the last successful revision', async () => {
@@ -177,6 +178,25 @@ test('workspace lifecycle controls disable, restore, and fully uninstall a dynam
     assert.ok(restored?.activeRunId)
     assert.notEqual(restored?.activeRunId, 'initial-run')
     assert.equal(restored?.currentRevisionId, revision.revisionId)
+
+    const sessionId = assistantSessionId('workspace-stop')
+    const turnId = assistantTurnId('stop-turn')
+    store.assistantSessions.createSession({ id: sessionId, workspaceId: scope.workspaceId, title: 'Stop', modelConfig: {} })
+    store.assistantSessions.append(sessionId, { type: 'turn.started', payload: { turnId } })
+    await service.authoring.stopPlugin({ sessionId, turnId }, { pluginId: 'advanced-ui', scope })
+    assert.equal(store.pluginPlatform.getGrantSet(grant.id), null)
+    assert.equal(store.pluginPlatform.getInstallation(installation.id)?.enabled, false)
+    assert.deepEqual((await service.restoreWorkspaceInstallations()).restoredInstallationIds, [])
+    await assert.rejects(service.setWorkspacePluginEnabled('advanced-ui', true), /授权/)
+    await assert.rejects(service.setWorkspacePluginEnabled('advanced-ui', true, 'stale'), /版本/)
+    assert.equal(store.pluginPlatform.getInstallation(installation.id)?.enabled, false)
+    await service.setWorkspacePluginEnabled('advanced-ui', true, revision.revisionId)
+    const resumed = store.pluginPlatform.getInstallation(installation.id)
+    assert.ok(resumed?.enabled && resumed.activeRunId && resumed.currentGrantSetId)
+    assert.notEqual(resumed.currentGrantSetId, grant.id)
+    assert.equal(store.pluginPlatform.getGrantSet(resumed.currentGrantSetId)?.revisionId, revision.revisionId)
+    await service.coordinator.stop('advanced-ui', scope)
+    assert.deepEqual((await service.restoreWorkspaceInstallations()).restoredInstallationIds, [installation.id])
 
     await service.removeWorkspacePlugin('advanced-ui')
     assert.equal(store.pluginPlatform.getDefinition('advanced-ui'), null)

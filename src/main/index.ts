@@ -1411,6 +1411,10 @@ function getPluginHomeData(): PluginHomeData {
           ...(definition.source === 'dynamic' && !definition.createdSessionId && definition.id.startsWith('shared.')
             ? { sharedCopy: true } : {}),
           name: definition.name,
+          ...(!installation.activeRunId && revision && definition.source === 'dynamic'
+            && !(installation.currentGrantSetId && store.pluginPlatform.getGrantSet(installation.currentGrantSetId))
+            ? { reauthorizationPermissions: revision.manifest.permissions.map(p => `${p.capability}@${p.version}`) }
+            : {}),
           version: revision?.manifest.version ?? '—',
           description: revision?.manifest.description ?? '',
           author: revision?.manifest.author ?? null,
@@ -2178,7 +2182,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('knowbook:set-plugin-v2-enabled', async (_event, input: SetPluginV2EnabledInput) => {
     try {
-      await pluginPlatformV2.setWorkspacePluginEnabled(input.pluginId, input.enabled)
+      await pluginPlatformV2.setWorkspacePluginEnabled(input.pluginId, input.enabled, input.confirmedRevisionId)
     } finally {
       pluginMutationNotifier.notify()
     }

@@ -79,6 +79,7 @@ export function usePluginManagement(params: UsePluginManagementParams, loadActio
     const isCurrent = () => mounted.current && lifecycle.current === generation
     const ownsDocument = () => isCurrent() && documentSession.current.revision === session && latest.current.selectedDocumentId === snapshot.selectedDocumentId
     const needsAttention = inventory || directory || restart || name === REMOVE_PLUGIN_ACTION || name === REMOVE_STARTUP_ACTION
+      || (name === 'setPluginV2Enabled' && args[1] === true && !!plugin && 'reauthorizationPermissions' in plugin)
     const cold = needsAttention ? createColdBlockPopup(document.activeElement instanceof HTMLElement ? document.activeElement : null) : null
     const guarded = <Args extends unknown[]>(callback: (...values: Args) => void, owns = isCurrent) =>
       (...values: Args): void => { if (owns()) callback(...values) }

@@ -39,9 +39,28 @@ export function createPluginManagementActions({
     return refreshed
   }
   const setPluginV2Enabled = async (plugin: PluginV2InstallationSummary, enabled: boolean) => {
+    if (enabled && plugin.reauthorizationPermissions && plugin.currentRevisionId) {
+      const zh = ui.language === 'zh-CN'
+      const revisionId = plugin.currentRevisionId
+      const permissions = plugin.reauthorizationPermissions.join(', ') || (zh ? '无' : 'None')
+      await confirmAction({
+        title: zh ? `重新授权并启用“${plugin.name}”` : `Reauthorize "${plugin.name}"`,
+        description: zh
+          ? `之前的授权已撤销。允许此版本使用以下权限吗？ ${permissions}`
+          : `Previous access was revoked. Allow these permissions for this revision? ${permissions}`,
+        note: revisionId,
+        tone: 'warning',
+        confirmLabel: zh ? '授权并启用' : 'Allow and enable',
+        onConfirm: () => applyPluginV2Enabled(plugin, true, revisionId)
+      })
+      return
+    }
+    await applyPluginV2Enabled(plugin, enabled)
+  }
+  const applyPluginV2Enabled = async (plugin: PluginV2InstallationSummary, enabled: boolean, confirmedRevisionId?: string) => {
     setPluginBusyId(plugin.pluginId)
     try {
-      await window.knowbook.setPluginV2Enabled({ pluginId: plugin.pluginId, enabled })
+      await window.knowbook.setPluginV2Enabled({ pluginId: plugin.pluginId, enabled, ...(confirmedRevisionId ? { confirmedRevisionId } : {}) })
       await refreshPluginHomeData()
       onMessage(ui.language === 'zh-CN'
         ? `插件“${plugin.name}”已${enabled ? '启用' : '停用'}。`

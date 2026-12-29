@@ -272,6 +272,9 @@ export class AssistantPluginAuthoringService {
     }
     this.plugins.revokeGrantSet(stopped.grantSetId)
     this.broker.revokeGrantSet(stopped.grantSetId)
+    if (input.scope.kind === 'workspace' && installation) {
+      this.plugins.setInstallationEnabled(installation.id, false)
+    }
     this.sessions.append(context.sessionId, {
       type: 'plugin.run.stopped',
       payload: {
@@ -676,6 +679,9 @@ export class AssistantPluginAuthoringService {
       }
     }
 
+    if (request.payload.scope.kind === 'workspace' && !installation.enabled) {
+      this.plugins.setInstallationEnabled(installation.id, true)
+    }
     // A workspace run replaces every historical session-preview run for this
     // plugin. Cleanup is deliberately best-effort and happens only after the
     // workspace activation committed, so a stale preview can never turn a
