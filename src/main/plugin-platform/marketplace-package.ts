@@ -309,7 +309,9 @@ function describeRevisionArtifacts(files: readonly { path: string; content: Uint
 
 function findModuleSpecifiers(source: string): string[] {
   const result = new Set<string>()
-  const pattern = /(?:\bimport\s*(?:\([^)]*?\)|[^'";]*?\bfrom\s*)|\bexport\s+[^'";]*?\bfrom\s*)['"]([^'"]+)['"]/g
+  // Only inspect specifier literals in code. Quoted examples and comments are
+  // common in generated workers. The QuickJS module loader is authoritative.
+  const pattern = /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:[^"\\\r\n]|\\[\s\S])*"|'(?:[^'\\\r\n]|\\[\s\S])*'|\x60(?:[^\x60\\]|\\[\s\S])*\x60|(?<![\w$.])(?:import\s*(?:\(\s*|[^'";]*?\bfrom\s*)?|export\s+[^'";]*?\bfrom\s*)['"]([^'"]+)['"]/g
   for (const match of source.matchAll(pattern)) if (match[1]) result.add(match[1])
   return [...result].sort()
 }

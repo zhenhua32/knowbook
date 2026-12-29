@@ -40,6 +40,21 @@ test('structured recipes use fresh IDs, immutable edits and reject stale intent'
   })
 })
 
+test('revision source pages preserve whole code points for long shared workers', async () => {
+  await withAuthoringPlatform(async ({ service, context }) => {
+    const source = '//' + 'a'.repeat(19997) + '🙂' + '\nconst ok = 1\n'
+    const first = await service.defineRevision(context, revisionInput('1.0.0', source, []))
+    const page = (offset = 0) => (service.previewRevision(context, first.revision.pluginId, first.revision.id, offset) as {
+      code: {next: { excerpt: string; nextOffset: number | null }}
+    }).code.next
+    const start = page()
+    assert.equal(start.nextOffset, 19999)
+    const end = page(start.nextOffset)
+    assert.equal(start.excerpt + end.excerpt, source)
+    assert.equal(end.nextOffset, null)
+  })
+})
+
 test('assistant plugin tools define a workspace plugin and atomically activate an exact revision', async () => {
   await withAuthoringPlatform(async (platform) => {
     const first = await platform.service.defineRevision(platform.context, revisionInput(

@@ -37,6 +37,14 @@ console.log(JSON.stringify(layout, null, 2))
 
 检查会复用版本构建器、QuickJS 编译器、插槽和资源校验。静态面板预览要求 `views.json` 为带 `contributions` 数组的布局，面板只接受已发布的 UI 插槽。动态生成的内容、事件回调、iframe、跨进程交互及模型调用仍需在宿主中验证。预览不会执行入口或动作，组件样式与正式版可能有差异。
 
+## 分享 v2 项目
+
+```sh
+npm run plugin:dev -- pack .tmp/focus .tmp/focus.kbplugin.json
+```
+
+目标文件不能已存在。检查通过后，工具会把清单、worker.js、视图和 assets 资源写入本地分享包。请先检查源码和资源中没有密钥或私密内容。分享包没有发布者签名，接收者需在插件中心核对来源、权限和代码后确认导入。打包不会安装、激活或发送插件。
+
 ## 创建 v3 编辑器工具
 
 ```sh

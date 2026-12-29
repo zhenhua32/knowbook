@@ -159,7 +159,12 @@ async function verifyHeader(page: Page, item: ManagementPage, testInfo: TestInfo
     }
   }
   if (item.id === 'dashboard') expect(layout.controls).toHaveLength(2)
-  if (item.id === 'plugins') expect(layout.controls).toHaveLength(1)
+  if (item.id === 'plugins') {
+    expect(layout.controls).toHaveLength(3)
+    expect(layout.controls[0].text).toMatch(uiText('Create with AI', 'AI 创建插件'))
+    expect(layout.controls[1].text).toMatch(uiText('Import plugin', '导入分享包'))
+    expect(layout.controls[2].text).toMatch(/Install Full Trust|安装 Full Trust/)
+  }
   await page.screenshot({ path: testInfo.outputPath(`${imageName}.png`) })
   return layout
 }

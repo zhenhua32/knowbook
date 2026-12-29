@@ -30,6 +30,8 @@ import type {
   TrustedMarketplacePublisher
 } from './marketplace-package'
 import { installMarketplacePluginPackage } from './marketplace-installer'
+import { SharedPluginTransfer } from './shared-plugin-transfer'
+import type { ResolveSharedPluginInput, SharedPluginPreview } from '@shared/plugin-sharing'
 import type { DocumentBlockDraft, DocumentDetail, PluginV2Details } from '@shared/contracts'
 import {
   getDeclaredPluginUiActions,
@@ -104,6 +106,7 @@ export class PluginPlatformV2Service {
   readonly broker: PluginCapabilityBroker
   readonly coordinator: PluginActivationCoordinator
   readonly authoring: AssistantPluginAuthoringService
+  private readonly sharing: SharedPluginTransfer
   private readonly validator = new QuickJsPluginRevisionValidator()
   private readonly disposeCapabilities: () => void
   private readonly eventQueues = new Map<string, PluginEventQueue>()
@@ -157,6 +160,10 @@ export class PluginPlatformV2Service {
       this.coordinator,
       this.validator
     )
+    this.sharing = new SharedPluginTransfer({
+      store, revisions: this.revisions, validator: this.validator,
+      scope: this.getWorkspaceScope(), broker: this.broker, coordinator: this.coordinator
+    })
   }
 
   /** Activates host-shipped, reviewed revisions without a conversational approval prompt. */
@@ -566,6 +573,21 @@ export class PluginPlatformV2Service {
     }
   }
 
+  exportSharedPlugin(pluginId: string) {
+    this.assertUsable()
+    return this.sharing.export(pluginId)
+  }
+
+  prepareSharedPlugin(content: string, isZh = true): Promise<SharedPluginPreview> {
+    this.assertUsable()
+    return this.sharing.prepare(content, isZh)
+  }
+
+  resolveSharedPlugin(input: ResolveSharedPluginInput): Promise<string | null> {
+    this.assertUsable()
+    return this.sharing.resolve(input)
+  }
+
   async installMarketplacePackage(input: MarketplacePluginPackage): Promise<MarketplacePluginInstallResult> {
     this.assertUsable()
     return installMarketplacePluginPackage({
@@ -694,6 +716,7 @@ export class PluginPlatformV2Service {
       return
     }
     this.destroyed = true
+    this.sharing.clear()
     for (const queue of this.eventQueues.values()) {
       for (const item of queue.items.splice(0)) item.resolve()
     }

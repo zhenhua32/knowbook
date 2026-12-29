@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { buildPluginRecipe } from './plugin-recipes'
+import { normalizePluginV2Manifest } from '../plugin-platform/revision-package'
 import type {
   AssistantApprovalId,
   AssistantEvent,
@@ -228,14 +229,15 @@ export class AssistantPluginAuthoringService {
   previewRevision(
     context: PluginAuthoringContext,
     pluginId: string,
-    revisionId: string
+    revisionId: string,
+    sourceOffset = 0
   ): PluginJsonValue {
     const revision = this.inspectRevision(context, pluginId, revisionId)
     const currentPackage = this.revisions.load(revision.id)
     const previousPackage = revision.previousRevisionId
       ? this.revisions.load(revision.previousRevisionId)
       : null
-    return buildRevisionPreview(previousPackage, currentPackage, revision)
+    return buildRevisionPreview(previousPackage, currentPackage, revision, sourceOffset)
   }
 
   readDiagnostics(
@@ -351,8 +353,25 @@ export class AssistantPluginAuthoringService {
     input: DefinePluginRevisionInput
   ): Promise<DefinePluginRevisionResult> {
     this.requireActiveTurn(context)
-    const revisionPackage = this.revisions.publish(input)
-    let definition = this.plugins.getDefinition(revisionPackage.manifest.id)
+    const manifest = normalizePluginV2Manifest(input.manifest)
+    let definition = this.plugins.getDefinition(manifest.id)
+    if (definition && definition.source !== 'dynamic') {
+      throw new Error(`Assistant cannot replace ${definition.source} plugin "${definition.id}".`)
+    }
+    const previousRevisionId = input.previousRevisionId === undefined
+      ? definition?.pendingRevisionId ?? definition?.currentRevisionId ?? null
+      : input.previousRevisionId
+    if (previousRevisionId && this.plugins.getRevision(previousRevisionId)?.pluginId !== manifest.id) {
+      throw new Error('Previous revision does not belong to this plugin.')
+    }
+    const previousPackage = previousRevisionId ? this.revisions.load(previousRevisionId) : null
+    // The AI tool edits JS and JSON. Never silently strip imported binary assets or
+    // omitted layouts and never copy another plugin's files into a new revision.
+    const revisionPackage = this.revisions.publish({
+      ...input,
+      ...(input.assets === undefined && previousPackage ? { assets: previousPackage.assets } : {}),
+      ...(input.views === undefined && previousPackage ? { views: previousPackage.views } : {})
+    })
     if (!definition) {
       definition = this.plugins.createDefinition({
         id: revisionPackage.manifest.id,
@@ -361,18 +380,10 @@ export class AssistantPluginAuthoringService {
         persistenceScope: 'workspace',
         createdSessionId: context.sessionId
       })
-    } else if (definition.source !== 'dynamic') {
-      throw new Error(`Assistant cannot replace ${definition.source} plugin "${definition.id}".`)
     } else if (definition.persistenceScope === 'session-preview') {
       definition = this.plugins.promoteDefinitionToWorkspace(definition.id)
     }
 
-    const previousRevisionId = input.previousRevisionId === undefined
-      ? definition.pendingRevisionId ?? definition.currentRevisionId
-      : input.previousRevisionId
-    const previousPackage = previousRevisionId
-      ? this.revisions.load(previousRevisionId)
-      : null
     const validation = await this.validator.validate(revisionPackage)
     const revision = this.plugins.createRevision({
       package: revisionPackage,
@@ -803,7 +814,8 @@ function diffRevisionPackages(
 function buildRevisionPreview(
   previous: PluginRevisionPackage | null,
   next: PluginRevisionPackage,
-  revision: PluginRevisionRecord
+  revision: PluginRevisionRecord,
+  sourceOffset = 0
 ): PluginJsonValue {
   return clonePluginRuntimeJson({
     pluginId: revision.pluginId,
@@ -816,8 +828,9 @@ function buildRevisionPreview(
     diff: diffRevisionPackages(previous, next),
     code: {
       previous: sourcePreview(previous?.workerSource ?? ''),
-      next: sourcePreview(next.workerSource)
+      next: sourcePreview(next.workerSource, sourceOffset)
     },
+    assetPaths: Object.keys(next.assets),
     views: {
       previous: previous?.views ?? null,
       next: next.views
@@ -825,12 +838,16 @@ function buildRevisionPreview(
   }, 'Plugin revision preview')
 }
 
-function sourcePreview(source: string): PluginJsonValue {
+function sourcePreview(source: string, offset = 0): PluginJsonValue {
   const maximum = 20_000
+  let end = Math.min(source.length, offset + maximum)
+  if (end < source.length && /[\uD800-\uDBFF]/.test(source[end - 1])) end--
   return {
     sha256: createHash('sha256').update(source).digest('hex'),
     characters: source.length,
-    excerpt: source.length <= maximum ? source : `${source.slice(0, maximum)}\n/* [TRUNCATED] */`
+    offset,
+    nextOffset: end < source.length ? end : null,
+    excerpt: source.slice(offset, end)
   }
 }
 

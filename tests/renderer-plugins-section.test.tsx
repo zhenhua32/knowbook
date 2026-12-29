@@ -80,7 +80,7 @@ test('plugin overview counts v3 installations and failures alongside dynamic plu
     const counts = [...document.querySelectorAll('.plugin-overview-card strong')].map((element) => element.textContent)
     assert.deepEqual(counts, ['3', '2', '1', '1'])
     assert.deepEqual([...document.querySelectorAll('.plugin-toolbar button')].map(button => button.textContent),
-      ['Create with AI', '⚠Install Full Trust'])
+      ['Create with AI', 'Import plugin', '⚠Install Full Trust'])
     assert.match(document.querySelector('.plugin-inventory-head')!.textContent!, /Workspace plugins/)
     assert.equal(document.querySelector('.plugin-inspector'), null)
     assert.equal(document.querySelector('.plugin-details-toggle')?.getAttribute('aria-expanded'), 'false')

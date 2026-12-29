@@ -1,4 +1,6 @@
 import { createEditorCloseBarrier } from './editor-close-barrier'
+import { readPluginShare, writePluginShare } from './plugin-platform/shared-plugin-file'
+import type { ResolveSharedPluginInput, SharedPluginPreview } from '../shared/plugin-sharing'
 import { EditorRecoveryDraftStore } from './editor-recovery/draft-store'
 import { EditorRecoveryDraftService } from './editor-recovery/draft-service'
 import { withCrossMoveDraftCheck } from './database/synced-cross-move-draft-guard'
@@ -1406,6 +1408,8 @@ function getPluginHomeData(): PluginHomeData {
           : null
         return {
           pluginId: installation.pluginId,
+          ...(definition.source === 'dynamic' && !definition.createdSessionId && definition.id.startsWith('shared.')
+            ? { sharedCopy: true } : {}),
           name: definition.name,
           version: revision?.manifest.version ?? '—',
           description: revision?.manifest.description ?? '',
@@ -2183,6 +2187,42 @@ function registerIpcHandlers(): void {
   ipcMain.handle('knowbook:remove-plugin-v2', async (_event, input: RemovePluginV2Input) => {
     await pluginPlatformV2.removeWorkspacePlugin(input.pluginId)
     pluginMutationNotifier.notify()
+  })
+
+  ipcMain.handle('knowbook:export-shared-plugin', async (event, input: { pluginId: string; revisionId: string }) => {
+    const archive = pluginPlatformV2.exportSharedPlugin(input.pluginId)
+    if (input.revisionId !== archive.revisionId) throw new Error('插件已更新，请重新查看要分享的版本。')
+    const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow
+    const zh = (store.getSettingPublic('ui.language') ?? app.getLocale()).toLowerCase().startsWith('zh')
+    const options = {
+      title: zh ? '导出 v2 插件分享包' : 'Export v2 plugin',
+      defaultPath: join(app.getPath('documents'), archive.fileName),
+      filters: [{ name: 'KnowBook v2', extensions: ['json'] }],
+      showOverwriteConfirmation: true
+    }
+    const saved = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options)
+    if (saved.canceled || !saved.filePath) return null
+    await writePluginShare(saved.filePath, archive.content)
+    return saved.filePath
+  })
+  ipcMain.handle('knowbook:prepare-shared-plugin', async (event): Promise<SharedPluginPreview | null> => {
+    const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow
+    const zh = (store.getSettingPublic('ui.language') ?? app.getLocale()).toLowerCase().startsWith('zh')
+    const options: OpenDialogOptions = {
+      title: zh ? '导入 v2 插件分享包' : 'Import shared v2 plugin',
+      buttonLabel: zh ? '检查插件' : 'Review plugin',
+      properties: ['openFile'], filters: [{ name: 'KnowBook v2 (*.kbplugin.json)', extensions: ['json'] }]
+    }
+    const choice = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
+    if (choice.canceled || !choice.filePaths[0]) return null
+    return pluginPlatformV2.prepareSharedPlugin(await readPluginShare(choice.filePaths[0]), zh)
+  })
+  ipcMain.handle('knowbook:resolve-shared-plugin', async (_event, input: ResolveSharedPluginInput) => {
+    try {
+      return await pluginPlatformV2.resolveSharedPlugin(input)
+    } finally {
+      if (input?.decision === 'confirm') pluginMutationNotifier.notify()
+    }
   })
 
   ipcMain.handle('knowbook:install-marketplace-plugin-package', async (

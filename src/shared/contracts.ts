@@ -653,6 +653,7 @@ export interface PluginHomeData {
 
 export interface PluginV2InstallationSummary {
   pluginId: string
+  sharedCopy?: boolean
   name: string
   version: string
   description: string
@@ -1086,6 +1087,9 @@ export interface ElectronApi {
   recoverPluginV2Installation: (input: RecoverPluginV2InstallationInput) => Promise<void>
   setPluginV2Enabled: (input: SetPluginV2EnabledInput) => Promise<void>
   removePluginV2: (input: RemovePluginV2Input) => Promise<void>
+  exportSharedPlugin: (input: { pluginId: string; revisionId: string }) => Promise<string | null>
+  prepareSharedPlugin: () => Promise<import('./plugin-sharing').SharedPluginPreview | null>
+  resolveSharedPlugin: (input: import('./plugin-sharing').ResolveSharedPluginInput) => Promise<string | null>
   installMarketplacePluginPackage: (input: MarketplacePluginPackage) => Promise<MarketplacePluginInstallResult>
   requestSystemPluginInstall: (input: SystemPluginInstallRequestInput) => Promise<SystemPluginInstallRequest>
   chooseAndPrepareSystemPluginInstall: () => Promise<SystemPluginInstallRequest | null>

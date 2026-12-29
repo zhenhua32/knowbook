@@ -6164,6 +6164,20 @@ select:focus-visible {
 .plugin-view-control select,
 .plugin-view-control textarea { max-width: 100%; }
 .plugin-view-action { display: inline-grid; gap: 3px; }
+.plugin-view-action button {
+  justify-self: start;
+  border: 1px solid var(--kb-line);
+  border-radius: 8px;
+  background: var(--kb-canvas);
+  color: var(--kb-text);
+  font: inherit;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+.plugin-view-action .plugin-action-primary { color: var(--kb-canvas); background: var(--kb-accent-strong); }
+.plugin-view-action .plugin-action-danger { color: var(--kb-danger, #ba3737); }
+.plugin-view-action button:hover { border-color: var(--kb-accent-strong); }
+.plugin-view-action button:disabled { opacity: .65; cursor: wait; }
 .plugin-view-action small,
 .plugin-view-control small,
 .plugin-view-error { color: var(--danger, #b42318); }

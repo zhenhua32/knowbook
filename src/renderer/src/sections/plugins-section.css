@@ -53,8 +53,62 @@
 
 .plugin-page-hero .plugin-toolbar {
   flex: 0 1 auto;
+  min-width: 0;
   flex-wrap: wrap;
   margin: 0;
+}
+
+.plugin-share-dialog {
+  width: min(660px, calc(100vw - 64px));
+  max-height: min(86vh, 880px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--kb-line);
+  border-radius: 16px;
+  background: var(--kb-canvas);
+  color: var(--kb-text);
+  box-shadow: 0 22px 90px #10193744;
+  overflow: hidden;
+}
+
+.plugin-share-dialog[open] { display: flex; flex-direction: column; }
+.plugin-share-dialog::backdrop { background: #10193766; }
+.plugin-share-dialog :is(header, footer), .plugin-share-feedback {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 22px;
+}
+.plugin-share-dialog header { justify-content: space-between; border-bottom: 1px solid var(--kb-line); }
+.plugin-share-dialog footer { justify-content: flex-end; border-top: 1px solid var(--kb-line); }
+.plugin-share-dialog h3, .plugin-share-dialog h4 { margin: 0; font-size: 18px; }
+.plugin-share-body { padding: 18px 22px; min-height: 0; line-height: 1.6; overflow: auto; overflow-wrap: anywhere; }
+.plugin-share-body h4 { font-size: 16px; margin: 6px 0; }
+.plugin-share-body p { margin: 6px 0 12px; }
+.plugin-share-body dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; }
+.plugin-share-body dd { margin: 0; }
+.plugin-share-body dt, .plugin-share-body code { font-size: 13px; color: var(--kb-text-soft); }
+.plugin-share-permission { display: grid; padding: 9px 0; border-top: 1px solid var(--kb-line); }
+.plugin-share-permission span { color: var(--kb-text-soft); font-size: 13px; }
+.plugin-share-feedback, .plugin-share-warning { background: var(--kb-accent-soft); color: var(--kb-accent-strong); border-radius: 10px; padding: 12px 16px; }
+.plugin-share-feedback span { flex: 1; overflow-wrap: anywhere; }
+.plugin-share-body details { padding-top: 10px; }
+.plugin-share-body summary { cursor: pointer; color: var(--kb-accent-strong); font-weight: 600; }
+.plugin-share-body pre {
+  max-height: 270px;
+  overflow: auto;
+  background: var(--kb-bg);
+  padding: 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1100px) {
+  .plugins-page .plugin-page-hero { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .plugins-page .plugin-toolbar { max-width: 100%; justify-content: flex-start; }
 }
 
 .plugin-recipe-examples {

@@ -163,10 +163,11 @@ const TOOL_DEFINITIONS: readonly AssistantModelToolDefinition[] = [
   {
     name: 'plugins_preview_revision',
     eventName: 'plugins.preview_revision',
-    description: 'Preview bounded code, permissions, contributions, validation, and revision diffs without executing code.',
+    description: 'Preview code, assets, permissions, validation and diffs without executing code. When code.next.nextOffset is not null, use it as sourceOffset for the next page. Keep assets and omit views to retain layout during edits.',
     parameters: closedObjectSchema({
       pluginId: { type: 'string' },
-      revisionId: { type: 'string' }
+      revisionId: { type: 'string' },
+      sourceOffset: { type: 'integer', minimum: 0, maximum: 2097152 }
     }, ['pluginId', 'revisionId'])
   },
   {
@@ -1075,7 +1076,8 @@ export class AssistantAgentService {
             value: this.platform.authoring.previewRevision(
               { sessionId, turnId },
               requiredString(input.pluginId, 'Plugin id', 100),
-              requiredString(input.revisionId, 'Plugin revision id', 200)
+              requiredString(input.revisionId, 'Plugin revision id', 200),
+              input.sourceOffset === undefined ? 0 : requiredInteger(input.sourceOffset, 'Source offset', 0, 2097152)
             )
           }
         }
