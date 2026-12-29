@@ -184,8 +184,7 @@ export class AssistantPluginAuthoringService {
   }
 
   listPlugins(context: PluginAuthoringContext): PluginListItem[] {
-    this.requireActiveTurn(context)
-    const session = this.sessions.getSession(context.sessionId)!
+    const session = this.requireActiveTurn(context)
     return this.plugins.listDefinitions()
       .map((storedDefinition) => {
         const definition = storedDefinition.persistenceScope === 'session-preview'
@@ -198,20 +197,25 @@ export class AssistantPluginAuthoringService {
           kind: 'workspace', workspaceId: session.workspaceId
         })
         const activeRunId = sessionInstallation?.activeRunId ?? workspaceInstallation?.activeRunId ?? null
+        const revisions = this.plugins.listRevisions(definition.id)
         return {
-          definition,
-          revisionCount: this.plugins.listRevisions(definition.id).length,
+          definition: withInstalledName(definition, revisions, workspaceInstallation?.currentRevisionId),
+          revisionCount: revisions.length,
           activeRun: activeRunId ? this.plugins.getRun(activeRunId) : null
         }
       })
   }
 
   inspectPlugin(context: PluginAuthoringContext, pluginId: string): PluginInspection {
-    this.requireActiveTurn(context)
+    const session = this.requireActiveTurn(context)
     const definition = this.requireVisibleDefinition(context.sessionId, pluginId)
+    const installation = this.plugins.getInstallationForScope(definition.id, {
+      kind: 'workspace', workspaceId: session.workspaceId
+    })
+    const revisions = this.plugins.listRevisions(definition.id)
     return {
-      definition,
-      revisions: this.plugins.listRevisions(definition.id),
+      definition: withInstalledName(definition, revisions, installation?.currentRevisionId),
+      revisions,
       runs: this.plugins.listPluginRuns(definition.id)
     }
   }
@@ -814,11 +818,12 @@ export class AssistantPluginAuthoringService {
       ? { pluginId: target.pluginId, baseRevisionId: revision.id } : target)
   }
 
-  private requireActiveTurn(context: PluginAuthoringContext): void {
+  private requireActiveTurn(context: PluginAuthoringContext) {
     const session = this.sessions.getSession(context.sessionId)
     if (!session || session.status !== 'active' || session.activeTurnId !== context.turnId) {
       throw new Error('Plugin authoring tool requires the matching active assistant turn.')
     }
+    return session
   }
 
   private requireVisibleDefinition(
@@ -841,6 +846,16 @@ export class AssistantPluginAuthoringService {
     // the lifecycle API stable for callers compiled against the old model.
     void definition
   }
+}
+
+// A pending draft, including a failed rename, does not change the installed name.
+function withInstalledName(
+  definition: PluginDefinitionRecord,
+  revisions: PluginRevisionRecord[],
+  revisionId: string | null | undefined
+): PluginDefinitionRecord {
+  const current = revisions.find(revision => revision.id === revisionId)
+  return current ? { ...definition, name: current.manifest.name } : definition
 }
 
 function diffRevisionPackages(

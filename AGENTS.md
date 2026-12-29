@@ -23,6 +23,7 @@
 - `npm run postinstall` — Rebuild `better-sqlite3` native module
 
 ## Test / Verification
+- 涉及 AI 创建、修改、分享后定制插件或相关助手工具链的改动，必须用真实模型复测受影响流程。默认在隔离工作区使用用户指定或本机已配置的模型，核对实际工具调用、版本变更和运行结果。记录模型名、耗时和未触发的分支，脚本模型仅作补充。不得将密钥、用户笔记或私人会话写入测试夹具和报告。
 - Unit/integration tests: `tests/` (Node-style `node:test` in main process)
 - E2E tests: `e2e-tests/` (Playwright Electron; `npm run test:e2e` builds the app first)
 - 本地迭代先用 `npm test -- tests/main-ai-service.test.ts` 这类明确的文件路径运行目标用例。一般代码改动完成后用 `npm run check`，无需再跑全量。只有说明文档变化时检查文档即可。

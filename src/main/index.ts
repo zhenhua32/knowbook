@@ -1398,41 +1398,7 @@ function getPluginHomeData(): PluginHomeData {
     pluginDashboardCards: v2DashboardCards,
     pluginDocumentActions: v2DocumentActions,
     pluginUiContributions: exposePluginUiContributions(pluginPlatformV2.listUiContributions()),
-    pluginV2Installations: store.pluginPlatform
-      .listWorkspaceInstallations(LOCAL_WORKSPACE_ID)
-      .map((installation) => {
-        const definition = store.pluginPlatform.getDefinition(installation.pluginId)
-        if (!definition) throw new Error(`Plugin definition "${installation.pluginId}" is missing.`)
-        const revision = installation.currentRevisionId
-          ? store.pluginPlatform.getRevision(installation.currentRevisionId)
-          : null
-        return {
-          pluginId: installation.pluginId,
-          ...(definition.source === 'dynamic' && !definition.createdSessionId && definition.id.startsWith('shared.')
-            ? { sharedCopy: true } : {}),
-          name: definition.name,
-          ...(!installation.activeRunId && revision && definition.source === 'dynamic'
-            && !(installation.currentGrantSetId && store.pluginPlatform.getGrantSet(installation.currentGrantSetId))
-            ? { reauthorizationPermissions: revision.manifest.permissions.map(p => `${p.capability}@${p.version}`) }
-            : {}),
-          version: revision?.manifest.version ?? '—',
-          description: revision?.manifest.description ?? '',
-          author: revision?.manifest.author ?? null,
-          source: definition.source,
-          scope: 'workspace' as const,
-          enabled: installation.enabled,
-          currentRevisionId: installation.currentRevisionId,
-          pendingRevisionId: definition.pendingRevisionId,
-          activeRunId: installation.activeRunId,
-          revisionCount: store.pluginPlatform.listRevisions(installation.pluginId).length,
-          updatedAt: installation.updatedAt,
-          lastError: installation.lastError,
-          quarantined: installation.quarantined,
-          violationCount: installation.violationCount,
-          quarantineReason: installation.quarantineReason,
-          quarantinedAt: installation.quarantinedAt
-        }
-      }),
+    pluginV2Installations: pluginPlatformV2.listWorkspacePluginSummaries(),
     systemPluginInstallRequests: store.pluginPlatform.listSystemPluginInstallRequests(),
     systemPlugins: getSystemPluginSummaries()
   }

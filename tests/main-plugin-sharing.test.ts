@@ -183,9 +183,18 @@ test('local copies keep independent grants and storage, survive restart and acce
     await assert.rejects(resumed.authoring.defineRevision(context, {
       manifest: copy.manifest, workerSource: source.workerSource, previousRevisionId: owner.revisionId
     }), /does not belong/)
+    const assertInstalledName = (name: string) => {
+      const inventory = resumed.listWorkspacePluginSummaries()
+      assert.equal(inventory.find(item => item.pluginId === id)?.name, name)
+      assert.equal(inventory.find(item => item.pluginId === pluginId)?.name, sourcePreview.manifest.name)
+      assert.equal(resumed.authoring.inspectPlugin(context, id).definition.name, name)
+      assert.equal(resumed.authoring.listPlugins(context).find(item => item.definition.id === id)?.definition.name, name)
+      assert.equal(readSharedPluginPackage(resumed.exportSharedPlugin(id).content).revision.manifest.name, name)
+    }
     const update = await resumed.authoring.defineRevision(context, {
-      workerSource: source.workerSource, manifest: { ...copy.manifest, version: '1.1.0' }
+      workerSource: source.workerSource, manifest: { ...copy.manifest, name: '月度写作回顾', version: '1.1.0' }
     })
+    assertInstalledName(copy.manifest.name)
     const edited = resumed.revisions.load(update.revision.id)
     assert.deepEqual(edited.assets['icon/color.bin'], source.assets!['icon/color.bin'])
     assert.deepEqual(edited.views, resumed.revisions.load(copy.revisionId).views)
@@ -213,7 +222,22 @@ test('local copies keep independent grants and storage, survive restart and acce
       const result = await resumed.authoring.resolveActivationApproval(sessionId, request.approvalId, 'allowed-once')
       assert.equal(result.status, 'succeeded')
       assert.equal(resumed.exportSharedPlugin(id).revisionId, targetRevisionId)
+      assertInstalledName(rollback ? copy.manifest.name : '月度写作回顾')
       assert.equal(resumed.exportSharedPlugin(pluginId).revisionId, owner.revisionId)
+      if (!rollback) {
+        const bad = await resumed.authoring.defineRevision(context, {
+          workerSource: 'export default )', manifest: { ...edited.manifest, name: '无效草稿' }
+        })
+        assert.equal(bad.revision.staticCheckStatus, 'failed')
+        assertInstalledName('月度写作回顾')
+        await resumed.authoring.stopPlugin(context, { pluginId: id, scope })
+        const stopped = resumed.listWorkspacePluginSummaries().find(item => item.pluginId === id)
+        assert.equal(stopped?.enabled, false)
+        assert.equal(stopped?.name, '月度写作回顾')
+        assert.deepEqual(stopped?.reauthorizationPermissions, ['plugin.storage.read@1'])
+        await resumed.setWorkspacePluginEnabled(id, true, targetRevisionId)
+        assertInstalledName('月度写作回顾')
+      }
     }
     repo.recordInstallationViolation(repo.getInstallationForScope(id, scope)!.id, 'quarantined', 1)
     assert.throws(() => resumed.exportSharedPlugin(id), /隔离/)

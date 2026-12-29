@@ -179,6 +179,12 @@ test('workspace plugins expand one inline detail at a time and retain independen
   Object.defineProperty(dom.window, 'knowbook', {
     value: {
       getPluginV2Details: async () => null,
+      prepareSharedPlugin: async () => ({
+        requestId: 'import', revisionId: 'revision-1', originalPluginId: 'original', originalRevisionId: 'original-v1',
+        manifest: { id: dynamicPlugin.pluginId, name: dynamicPlugin.name, version: '1.0.0', permissions: [] },
+        sizeBytes: 10, assetPaths: [], warnings: [], workerSource: 'export {}'
+      }),
+      resolveSharedPlugin: async () => dynamicPlugin.pluginId,
       listAssistantSessions: async () => [...sessions],
       createAssistantSession: async (request: CreateAssistantSessionRequest) => {
         created.push(request)
@@ -344,6 +350,10 @@ test('workspace plugins expand one inline detail at a time and retain independen
     assert.equal(document.activeElement, createDraft)
     await act(async () => document.querySelector<HTMLButtonElement>('.plugin-customizer-close')!.click())
     await act(async () => renderSection({ pluginV2Installations: [{ ...dynamicPlugin, sharedCopy: true, pendingRevisionId: 'failed-draft' }] }))
+    await act(async () => button('Import plugin').click())
+    await act(async () => button('Grant and install copy').click())
+    const feedback = () => document.querySelector('.plugin-share-feedback span')?.textContent ?? ''
+    assert.match(feedback(), /Dynamic notes/)
     await act(async () => button('Customize with AI').click())
     const context = () => document.querySelector('.plugin-customizer-context')?.textContent ?? ''
     const composer = document.querySelector<HTMLTextAreaElement>('.plugin-customizer textarea')!
@@ -364,8 +374,11 @@ test('workspace plugins expand one inline detail at a time and retain independen
     await editRequest('Change the title')
     await act(async () => renderSection({ pluginV2Installations: [
       { ...dynamicPlugin, pluginId: 'other', version: '9.0.0' },
-      { ...dynamicPlugin, version: '1.1.0', currentRevisionId: 'updated', revisionCount: 3 }
+      { ...dynamicPlugin, sharedCopy: true, name: 'Renamed copy', version: '1.1.0', currentRevisionId: 'updated', revisionCount: 3 }
     ] }))
+    assert.match(feedback(), /Renamed copy/)
+    assert.doesNotMatch(feedback(), /Dynamic notes/)
+    assert.equal(document.querySelector('.plugin-customizer h3')?.textContent, 'Renamed copy')
     assert.match(context(), /Current 1\.1\.0.*3 revisions/)
     assert.equal(document.querySelector('.plugin-customizer textarea'), composer)
     assert.equal(send.disabled, true)

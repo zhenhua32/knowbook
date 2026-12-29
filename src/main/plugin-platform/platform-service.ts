@@ -32,7 +32,7 @@ import type {
 import { installMarketplacePluginPackage } from './marketplace-installer'
 import { SharedPluginTransfer } from './shared-plugin-transfer'
 import type { ResolveSharedPluginInput, SharedPluginPreview } from '@shared/plugin-sharing'
-import type { DocumentBlockDraft, DocumentDetail, PluginV2Details } from '@shared/contracts'
+import type { DocumentBlockDraft, DocumentDetail, PluginV2Details, PluginV2InstallationSummary } from '@shared/contracts'
 import {
   getDeclaredPluginUiActions,
   materializePluginIframePreparation,
@@ -474,6 +474,46 @@ export class PluginPlatformV2Service {
       throw new Error('Workspace plugin installation is not quarantined.')
     }
     this.store.pluginPlatform.clearInstallationQuarantine(installation.id)
+  }
+
+  listWorkspacePluginSummaries(): PluginV2InstallationSummary[] {
+    this.assertUsable()
+    const repository = this.store.pluginPlatform
+    return repository
+      .listWorkspaceInstallations(this.options.workspaceId)
+      .map((installation): PluginV2InstallationSummary => {
+        const definition = repository.getDefinition(installation.pluginId)
+        if (!definition) throw new Error(`Plugin definition "${installation.pluginId}" is missing.`)
+        const revision = installation.currentRevisionId
+          ? repository.getRevision(installation.currentRevisionId)
+          : null
+        return {
+          pluginId: installation.pluginId,
+          ...(definition.source === 'dynamic' && !definition.createdSessionId && definition.id.startsWith('shared.')
+            ? { sharedCopy: true } : {}),
+          name: revision?.manifest.name ?? definition.name,
+          ...(!installation.activeRunId && revision && definition.source === 'dynamic'
+            && !(installation.currentGrantSetId && repository.getGrantSet(installation.currentGrantSetId))
+            ? { reauthorizationPermissions: revision.manifest.permissions.map(p => `${p.capability}@${p.version}`) }
+            : {}),
+          version: revision?.manifest.version ?? '—',
+          description: revision?.manifest.description ?? '',
+          author: revision?.manifest.author ?? null,
+          source: definition.source,
+          scope: 'workspace',
+          enabled: installation.enabled,
+          currentRevisionId: installation.currentRevisionId,
+          pendingRevisionId: definition.pendingRevisionId,
+          activeRunId: installation.activeRunId,
+          revisionCount: repository.listRevisions(installation.pluginId).length,
+          updatedAt: installation.updatedAt,
+          lastError: installation.lastError,
+          quarantined: installation.quarantined,
+          violationCount: installation.violationCount,
+          quarantineReason: installation.quarantineReason,
+          quarantinedAt: installation.quarantinedAt
+        }
+      })
   }
 
   getWorkspacePluginDetails(pluginId: string): PluginV2Details {

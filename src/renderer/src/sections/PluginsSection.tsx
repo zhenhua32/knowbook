@@ -454,7 +454,7 @@ export function PluginsSection({
 
       {sharing.modal}
       {sharing.result && <div className="plugin-share-feedback" role={sharing.result.error ? 'alert' : 'status'}>
-        <span>{sharing.result.message}</span>
+        <span>{sharing.result.message}{importedPlugin && (isZh ? `「${importedPlugin.name}」` : ` “${importedPlugin.name}”`)}</span>
         {importedPlugin && customizationTarget(importedPlugin) && <button className="secondary-button" type="button" onClick={() => openPluginCustomizer(importedPlugin)}>
           {isZh ? '定制此副本' : 'Customize this copy'}
         </button>}

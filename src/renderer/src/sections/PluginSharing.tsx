@@ -87,11 +87,11 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
     setBusy(true)
     try {
       if (review.kind === 'import') {
-        const { requestId, revisionId, manifest } = review.preview
+        const { requestId, revisionId } = review.preview
         const pluginId = await window.knowbook.resolveSharedPlugin({ requestId, revisionId, decision: confirm ? 'confirm' : 'cancel' })
         if (confirm && pluginId) {
           installed()
-          setResult({ pluginId, message: zh ? '已启用独立副本「' + manifest.name + '」' : 'Enabled ' + manifest.name })
+          setResult({ pluginId, message: zh ? '已导入独立副本' : 'Imported independent copy' })
         }
       } else if (confirm && review.plugin.currentRevisionId) {
         const path = await window.knowbook.exportSharedPlugin({
