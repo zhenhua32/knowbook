@@ -30,6 +30,46 @@ test('authoring recipes reject invented fields, excessive ranges, lost edits and
   assert.throws(() => buildPluginRecipe({ ...base, pluginId: first.manifest.id, previousRevisionId: first.revisionId, kind: 'reading-check' }, first))
 })
 
+test('editing a recipe preserves custom button text, language and settings across later edits', () => {
+  const first = buildPluginRevisionPackage(buildPluginRecipe({
+    kind: 'writing-overview', name: 'My report', days: 21, language: 'en-US'
+  })).package
+  const custom = 'Check "my" report 🎯'
+  const legacy = buildPluginRevisionPackage({
+    ...first, workerSource: first.workerSource.replace('"Show writing statistics"', JSON.stringify(custom))
+  }).package
+  const edit = { kind: 'writing-overview', name: 'Renamed', pluginId: first.manifest.id }
+  let previous = legacy
+  for (let i = 0; i < 10; i++) {
+    const next = buildPluginRevisionPackage(buildPluginRecipe({
+      ...edit, previousRevisionId: previous.revisionId, ...(i === 1 ? { days: 30 } : {})
+    }, previous)).package
+    assert.ok(next.workerSource.includes(JSON.stringify(custom)))
+    assert.deepEqual({ ...(next.views as object) }, {
+      recipe: edit.kind, name: edit.name, language: 'en-US', days: i === 0 ? 21 : 30, buttonLabel: custom
+    })
+    previous = next
+  }
+  const relabeled = buildPluginRecipe({ ...edit, previousRevisionId: previous.revisionId, buttonLabel: 'New' }, previous)
+  assert.ok(relabeled.workerSource.includes('"label":"New"'))
+})
+
+test('template regeneration refuses custom logic, layouts, assets and altered permissions', () => {
+  const input = { kind: 'writing-overview', name: 'Writing' }
+  const source = buildPluginRevisionPackage(buildPluginRecipe(input)).package
+  for (const modified of [
+    { workerSource: source.workerSource + '// custom behavior' },
+    { workerSource: source.workerSource.replace('查看写作统计', '日报').replace('config.days', '90') },
+    { views: { ...(source.views as object), extra: true } },
+    { assets: { 'icon.bin': new Uint8Array([1]) } },
+    { manifest: { ...source.manifest, permissions: [] } }
+  ]) {
+    const pkg = buildPluginRevisionPackage({ ...source, ...modified }).package
+    assert.throws(() => buildPluginRecipe({ ...input, pluginId: pkg.manifest.id, previousRevisionId: pkg.revisionId }, pkg),
+      /plugins.define_revision/)
+  }
+})
+
 test('all three recipes validate, activate and execute only declared capabilities in real QuickJS', async t => {
   const root = mkdtempSync(join(tmpdir(), 'kb-recipe-'))
   const store = new KnowbookStore(join(root, 'notes.db'))
@@ -48,7 +88,7 @@ test('all three recipes validate, activate and execute only declared capabilitie
   assert.ok(stats.created > 0 && stats.edited > 0 && stats.missing >= 2)
   const heading = '"; throw new Error("bad"); //'
   const examples: Record<string, PluginJsonValue>[] = [
-    { kind: 'writing-overview', name: '周报', days: 7 },
+    { kind: 'writing-overview', name: '周报', days: 7, buttonLabel: '自定义统计' },
     { kind: 'note-template', name: '复盘', headings: [heading, '行动项'] },
     { kind: 'reading-check', name: '阅读', wordsPerMinute: 2 }
   ]
@@ -69,6 +109,7 @@ test('all three recipes validate, activate and execute only declared capabilitie
     try {
       const snapshot = await realm.activate()
       assert.equal(snapshot.contributions.length, 1)
+      if (example.kind === 'writing-overview') assert.match(JSON.stringify(snapshot.contributions), /自定义统计/)
       assert.equal(calls.length, 0)
       realm.commit(owner)
       const result = await realm.invokeHandler(owner, 'recipe.run', { documentId }, new AbortController().signal)

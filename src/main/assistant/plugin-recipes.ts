@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import semver from 'semver'
 import type { PluginJsonValue, PluginRevisionPackage, PluginRevisionPackageInput } from '@shared/plugin-platform'
+import { buildPluginRevisionPackage } from '../plugin-platform/revision-package'
 
 export const RECIPE_KINDS = ['writing-overview', 'note-template', 'reading-check'] as const
-const recipeFields = ['kind', 'name', 'language', 'pluginId', 'previousRevisionId']
+const recipeFields = ['kind', 'name', 'language', 'pluginId', 'previousRevisionId', 'buttonLabel']
+const customRecipeError = 'This revision has custom code, settings or assets. Use plugins.preview_revision and make a minimal edit with plugins.define_revision, preserving unrelated changes.'
 
 function text(value: PluginJsonValue | undefined, field: string): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 80 || /[\u0000-\u001f]/.test(value)) {
@@ -24,30 +27,65 @@ export function buildPluginRecipe(
   input: Record<string, PluginJsonValue>,
   previous?: PluginRevisionPackage
 ): PluginRevisionPackageInput {
-  const { kind, language } = input
+  const { kind } = input
   if (kind !== 'writing-overview' && kind !== 'note-template' && kind !== 'reading-check') {
     throw new Error('Choose a supported kind: ' + RECIPE_KINDS.join(', '))
   }
   const option = kind === 'writing-overview' ? 'days' : kind === 'note-template' ? 'headings' : 'wordsPerMinute'
   const extra = Object.keys(input).filter(key => key !== option && !recipeFields.includes(key))
   if (extra.length) throw new Error(`Unexpected recipe fields: ${extra.join(', ')}. For custom behavior use plugins.define_revision.`)
-  if (language !== undefined && language !== 'zh-CN' && language !== 'en-US') throw new Error('Unsupported recipe language.')
-  const zh = language !== 'en-US'
-  const name = text(input.name, 'name')
+  let settings = input
   if (previous) {
     if (previous.manifest.id !== input.pluginId || previous.revisionId !== input.previousRevisionId) {
       throw new Error('Recipe revision changed. Inspect the current version again.')
     }
     const old = previous.views
     if (!old || typeof old !== 'object' || Array.isArray(old) || old.recipe !== kind || Object.keys(previous.assets).length) {
-      throw new Error('Only edit a matching recipe here. Preview this plugin before using plugins.define_revision.')
+      throw new Error(customRecipeError)
     }
+    const inherited = verifiedRecipeSettings(previous, old)
+    settings = { ...inherited, ...input }
   } else if (input.pluginId !== undefined || input.previousRevisionId !== undefined) {
     throw new Error('For a new recipe omit pluginId and previousRevisionId. For edits supply both.')
   }
   const id = previous?.manifest.id ?? 'recipe-' + randomUUID()
   const version = previous ? semver.inc(previous.manifest.version, 'patch') : '1.0.0'
   if (!version) throw new Error('Invalid previous version.')
+  return renderRecipe(settings, id, version)
+}
+
+// A recipe tag can survive an arbitrary source edit. Rebuild the previous
+// package before regenerating anything, including on an imported copy.
+function verifiedRecipeSettings(previous: PluginRevisionPackage, views: Record<string, PluginJsonValue>) {
+  const { recipe, ...fields } = views
+  const settings: Record<string, PluginJsonValue> = { ...fields, kind: recipe }
+  const { id, version, name } = previous.manifest
+  const original = buildPluginRevisionPackage(renderRecipe(settings, id, version)).package
+  // Import rewrites the copy's manifest name without touching the worker.
+  const manifest = id.startsWith('shared.') ? { ...original.manifest, name } : original.manifest
+  if (!isDeepStrictEqual(manifest, previous.manifest) || !isDeepStrictEqual(original.views, views)) {
+    throw new Error(customRecipeError)
+  }
+  if (original.workerSource === previous.workerSource) return settings
+
+  // Older customizations changed just the serialized button label. Accept
+  // that single literal only if the entire regenerated worker then matches.
+  if (recipe !== 'reading-check' && fields.buttonLabel === undefined) {
+    const literal = /"type":"button","label":("(?:[^"\\]|\\.)*")/.exec(previous.workerSource)?.[1]
+    if (literal) {
+      const withLabel = { ...settings, buttonLabel: JSON.parse(literal) as PluginJsonValue }
+      const rebuilt = buildPluginRevisionPackage(renderRecipe(withLabel, id, version)).package
+      if (rebuilt.workerSource === previous.workerSource) return withLabel
+    }
+  }
+  throw new Error(customRecipeError)
+}
+
+function renderRecipe(input: Record<string, PluginJsonValue>, id: string, version: string): PluginRevisionPackageInput {
+  const { kind, language } = input
+  if (language !== undefined && language !== 'zh-CN' && language !== 'en-US') throw new Error('Unsupported recipe language.')
+  const zh = language !== 'en-US'
+  const name = text(input.name, 'name')
   const permissions = []
   const data: Record<string, PluginJsonValue> = { recipe: kind, name, language: zh ? 'zh-CN' : 'en-US' }
   let description: string, label: string, action: string
@@ -93,6 +131,10 @@ export function buildPluginRecipe(
       const message = config.language === 'zh-CN' ? '约 ' + minutes + ' 分钟 · ' + tasks + ' 项待办未完成' : 'About ' + minutes + ' min · ' + tasks + ' open tasks';`
   }
   const documentAction = kind === 'reading-check'
+  if (input.buttonLabel !== undefined) {
+    if (documentAction) throw new Error('Reading checks use the plugin name as their action label.')
+    label = text(input.buttonLabel, 'buttonLabel')
+  }
   if (!documentAction) permissions.push({ capability: 'ui.notify', version: 1, reason: zh ? '在应用内展示操作结果。' : 'Show results in the app.' })
   const handler = 'recipe.run'
   const contribution = documentAction
@@ -106,7 +148,7 @@ export function buildPluginRecipe(
   return {
     manifest: { schemaVersion: 2, apiVersion: '2', worker: 'worker.js', version, id, name, description,
       permissions, standardModules: [{ id: '@knowbook/std/plugin', version: '1.0.0' }] },
-    views: data,
+    views: input.buttonLabel === undefined ? data : { ...data, buttonLabel: label },
     workerSource: `import { definePlugin, callCapability } from '@knowbook/std/plugin';
 const config = ${JSON.stringify(data)};
 export default definePlugin({
