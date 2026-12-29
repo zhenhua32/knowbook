@@ -314,6 +314,47 @@ test('assistant buffers whitespace-only streaming deltas without persisting blan
   })
 })
 
+test('an invalid plugin draft ends the turn before another model request or activation', async () => {
+  await withStore(async store => {
+    let calls = 0
+    const platform = {
+      authoring: {
+        defineRevision: () => ({
+          revision: { id: 'bad', pluginId: 'weekly', staticCheckStatus: 'failed', staticCheckDiagnostics: [{ message: 'Unexpected token' }] },
+          lastGoodRevisionId: 'good', lastGoodRunning: true
+        })
+      },
+      getSessionScope: (sessionId: string) => ({ kind: 'session', workspaceId: 'workspace-1', sessionId })
+    } as unknown as PluginPlatformV2Service
+    const service = new AssistantAgentService(store.assistantSessions, platform, {
+      workspaceId: 'workspace-1',
+      getAiConfig: () => ({ enabled: true, apiKey: 'test', baseUrl: 'https://example.invalid/v1', model: 'test' }),
+      modelAdapter: {
+        capabilities: { streaming: false, nativeToolCalling: true, jsonSchema: true, multimodal: false },
+        complete: async (): ReturnType<AssistantModelAdapter['complete']> => {
+          calls++
+          return { content: '', toolCalls: [
+            { name: 'plugins.define_revision', arguments: { manifest: { id: 'weekly' }, workerSource: 'bad)' } },
+            { name: 'plugins.activate_revision', arguments: { pluginId: 'weekly', revisionId: 'bad' } }
+          ] }
+        }
+      }
+    })
+    try {
+      const { id: sessionId } = service.createSession()
+      assert.equal((await service.sendMessage({ sessionId, text: '修改周报' })).status, 'failed')
+      assert.equal(calls, 1)
+      const events = service.listEvents(sessionId, 0, 100)
+      const results = events.filter(event => event.type === 'tool.result')
+      assert.equal(results.length, 1)
+      assert.equal(results[0]?.payload.status, 'failed')
+      assert.match(JSON.stringify(results[0]?.payload.result), /Unexpected token.*lastGoodRevisionId.*good/)
+      const end = events.at(-1)
+      assert.ok(end?.type === 'turn.ended' && end.payload.failure === 'plugin-validation')
+    } finally { await service.destroy() }
+  })
+})
+
 test('assistant plugin repair loop can continue beyond the old twelve-step limit', async () => {
   await withStore(async (store) => {
     let calls = 0

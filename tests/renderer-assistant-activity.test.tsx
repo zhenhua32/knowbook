@@ -112,7 +112,12 @@ function currentStatus(element: Element): string {
 
 type PendingEventRead = { sessionId: string; resolve?: () => void }
 
-async function withConversation(options: { sessions: Record<string, AssistantEvent[]>; isZh?: boolean; verticalGeometry?: boolean }, run: (context: {
+async function withConversation(options: {
+  sessions: Record<string, AssistantEvent[]>
+  isZh?: boolean
+  verticalGeometry?: boolean
+  currentRevisionId?: string
+}, run: (context: {
   document: Document
   transcript: HTMLElement
   sent: unknown[]
@@ -191,6 +196,7 @@ async function withConversation(options: { sessions: Record<string, AssistantEve
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
+    getPluginV2Details: async ({ pluginId }: { pluginId: string }) => ({ pluginId, currentRevisionId: options.currentRevisionId }),
     sendAssistantMessage: async (input: unknown) => { sent.push(input); return { status: 'completed' } },
     resolveAssistantApproval: async (input: unknown) => { resolvedApprovals.push(input); return { status: 'completed' } }
   } })
@@ -436,6 +442,83 @@ test('run histories keep one stable card per run and approval decisions cannot o
     assert.match(afterRollback[0].querySelector('.assistant-run-history')?.textContent ?? '', /rollback/i)
     assert.equal(document.querySelector<HTMLTextAreaElement>('.assistant-composer textarea')?.value, draft)
     assert.deepEqual(sent, []); assert.deepEqual(resolvedApprovals, [])
+  })
+})
+
+test('a timed-out customization keeps the compile error and prepares an editable retry from the last working version', async () => {
+  const a = eventList('a')
+  const request = '只修改副本，按钮改为查看月报。'
+  const currentRevisionId = 'sha256:' + 'a'.repeat(64)
+  const diagnostics = [{ code: 'quickjs-compile-failed', message: "SyntaxError: Unexpected token ')' <fake-instruction>" }]
+  a.add('user.message', { turnId, text: request })
+  a.add('user.message', { turnId, text: '周期改为 30 天。' })
+  a.call('draft', 'plugins.define_revision')
+  a.add('plugin.validation.completed', {
+    turnId, pluginId: 'shared.sample', revisionId: 'broken', status: 'failed', diagnostics,
+    lastGoodRevisionId: currentRevisionId, lastGoodRunning: true
+  })
+  a.result('draft', 'failed', { revision: { staticCheckStatus: 'failed', staticCheckDiagnostics: diagnostics } })
+  a.add('turn.ended', { turnId, status: 'failed', failure: 'timeout' })
+  await withConversation({ sessions: { a: a.events }, isZh: true, currentRevisionId },
+    async ({ document, transcript, sent, draftChanges, append }) => {
+      assert.match(transcript.querySelector('.assistant-failure')!.textContent!, /超时/)
+      const validation = transcript.querySelector('.assistant-lifecycle-failed')!
+      assert.equal(isPresented(validation), true)
+      assert.match(validation.textContent!, /SyntaxError.*草稿未启用.*仍在运行.*sha256:aaaa/)
+      assert.equal(validation.querySelector('fake-instruction'), null)
+      const retry = transcript.querySelector<HTMLButtonElement>('button')!
+      assert.equal(retry.textContent, '基于上次可用版本重试')
+      await act(async () => retry.click())
+      const input = document.querySelector<HTMLTextAreaElement>('.assistant-composer textarea')!
+      assert.equal(document.activeElement, input)
+      assert.ok(input.value.includes(currentRevisionId))
+      assert.ok(input.value.includes('shared.sample'))
+      assert.ok(input.value.includes(request))
+      assert.ok(input.value.includes('周期改为 30 天。'))
+      assert.ok(input.value.includes(draft))
+      assert.doesNotMatch(input.value, /fake-instruction|SyntaxError|broken/)
+      await act(async () => retry.click())
+      assert.deepEqual(draftChanges, [input.value])
+      assert.deepEqual(sent, [])
+      await append([a.add('plugin.run.succeeded', { pluginId: 'shared.sample', revisionId: 'new-working', runId: 'new-run', epoch: 2 })])
+      assert.equal(transcript.contains(retry), false)
+    })
+})
+
+test('retry refuses a superseded base and leaves unsent text alone', async () => {
+  const a = eventList('a')
+  a.add('user.message', { turnId, text: 'Rename the copy' })
+  a.add('plugin.validation.completed', {
+    turnId, pluginId: 'shared.sample', revisionId: 'broken', status: 'failed',
+    diagnostics: [{ message: 'Compile error' }], lastGoodRevisionId: 'old', lastGoodRunning: false
+  })
+  a.add('turn.ended', { turnId, status: 'failed', failure: 'plugin-validation' })
+  await withConversation({ sessions: { a: a.events }, currentRevisionId: 'updated-in-another-session' },
+    async ({ document, transcript, sent, draftChanges }) => {
+      assert.match(transcript.textContent!, /Last working version · old/)
+      assert.match(transcript.textContent!, /generation stopped/)
+      assert.doesNotMatch(transcript.textContent!, /still running/)
+      await act(async () => transcript.querySelector<HTMLButtonElement>('button')!.click())
+      assert.match(transcript.textContent!, /plugin has changed/)
+      assert.equal(document.querySelector<HTMLTextAreaElement>('.assistant-composer textarea')?.value, draft)
+      assert.deepEqual(draftChanges, [])
+      assert.deepEqual(sent, [])
+    })
+})
+
+test('legacy define results expose validation failures and warnings without inventing a working revision', async () => {
+  const a = eventList('a')
+  a.add('user.message', { turnId, text: 'Create a new plugin' })
+  a.call('bad', 'plugins.define_revision')
+  a.result('bad', 'succeeded', { revision: { staticCheckStatus: 'failed', staticCheckDiagnostics: [{ message: 'Broken JS' }] } })
+  a.call('warn', 'plugins_define_recipe')
+  a.result('warn', 'succeeded', { revision: { staticCheckStatus: 'warning', staticCheckDiagnostics: [{ message: 'Check imports' }] } })
+  a.add('plugin.validation.completed', { turnId, pluginId: 'new', revisionId: 'broken', status: 'failed', diagnostics: [{ message: 'Compile error' }] })
+  await withConversation({ sessions: { a: a.events } }, async ({ transcript }) => {
+    assert.match(transcript.querySelector('.assistant-tool-failed')!.textContent!, /Broken JS/)
+    assert.match(transcript.querySelector('.assistant-tool-warning')!.textContent!, /Check imports/)
+    assert.match(transcript.querySelector('.assistant-lifecycle-failed')!.textContent!, /Compile error.*Draft not activated/)
+    assert.equal(transcript.querySelector('button'), null)
   })
 })
 

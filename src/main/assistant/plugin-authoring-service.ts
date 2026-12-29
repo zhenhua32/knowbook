@@ -75,6 +75,8 @@ export interface PluginRevisionDiff {
 export interface DefinePluginRevisionResult {
   revision: PluginRevisionRecord
   diff: PluginRevisionDiff
+  lastGoodRevisionId?: string
+  lastGoodRunning?: boolean
 }
 
 export interface RequestPluginActivationInput {
@@ -361,8 +363,12 @@ export class AssistantPluginAuthoringService {
     if (definition && definition.source !== 'dynamic') {
       throw new Error(`Assistant cannot replace ${definition.source} plugin "${definition.id}".`)
     }
+    const pending = definition?.pendingRevisionId ? this.plugins.getRevision(definition.pendingRevisionId) : null
+    const workspaceId = this.sessions.getSession(context.sessionId)!.workspaceId
+    const workspaceInstallation = () => this.plugins.getInstallationForScope(manifest.id, { kind: 'workspace', workspaceId })
     const previousRevisionId = input.previousRevisionId === undefined
-      ? definition?.pendingRevisionId ?? definition?.currentRevisionId ?? null
+      ? (pending?.staticCheckStatus === 'failed' ? workspaceInstallation()?.currentRevisionId : pending?.id)
+        ?? definition?.currentRevisionId ?? null
       : input.previousRevisionId
     if (previousRevisionId && this.plugins.getRevision(previousRevisionId)?.pluginId !== manifest.id) {
       throw new Error('Previous revision does not belong to this plugin.')
@@ -405,9 +411,15 @@ export class AssistantPluginAuthoringService {
         previousRevisionId: revision.previousRevisionId
       }
     })
+    const installation = validation.status === 'failed' ? workspaceInstallation() : null
+    const recovery = installation?.currentRevisionId ? {
+      lastGoodRevisionId: installation.currentRevisionId,
+      lastGoodRunning: Boolean(installation.activeRunId)
+    } : {}
     this.sessions.append(context.sessionId, {
       type: 'plugin.validation.completed',
       payload: {
+        ...recovery,
         turnId: context.turnId,
         pluginId: definition.id,
         revisionId: revision.id,
@@ -416,6 +428,7 @@ export class AssistantPluginAuthoringService {
       }
     })
     return {
+      ...recovery,
       revision,
       diff: diffRevisionPackages(previousPackage, revisionPackage)
     }

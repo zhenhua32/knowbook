@@ -74,6 +74,7 @@ export function AssistantConversation({
   const eventSnapshotRef = useRef<AssistantEventSnapshot | null>(null)
   const eventReadRef = useRef<AssistantEventRead | null>(null)
   const transcriptRef = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
   const keepTranscriptPinnedRef = useRef(true)
   const transcriptScrollTopRef = useRef(0)
   const transcriptWasVisibleRef = useRef(isVisible)
@@ -233,6 +234,7 @@ export function AssistantConversation({
   const selected = sessions.find((session) => session.id === selectedId) ?? null
   const canUseAi = aiEnabled && hasApiKey
   const providerChanged = selected?.providerChanged === true
+  const pluginRetry = projection.pluginRetry
 
   useEffect(() => {
     if (selected) void refreshEvents(selected.id, selected.lastSeq)
@@ -368,6 +370,37 @@ export function AssistantConversation({
     setEvents([])
     return created
   }, [activeDocumentId, newSessionTitle, onSessionCreated, updateTranscriptNavigation])
+
+  async function preparePluginRetry(retry: PluginRetry) {
+    const version = selectionVersion.current
+    const isCurrent = () => mountedRef.current && selectionVersion.current === version && selectedIdRef.current === retry.sessionId
+    if (!isCurrent() || busy || selected?.activeTurnId || !canUseAi || providerChanged) return
+    setBusy(true)
+    setError('')
+    try {
+      // A historical failure can outlive the installation, or a different
+      // conversation may already have activated a newer revision.
+      const details = await window.knowbook.getPluginV2Details({ pluginId: retry.pluginId })
+      if (!isCurrent()) return
+      if (details.pluginId !== retry.pluginId || details.currentRevisionId !== retry.revisionId) {
+        setError(isZh ? '插件版本已变化，请从插件中心选择最新版本继续定制。'
+          : 'This plugin has changed. Select the latest version in the plugin center to continue.')
+        return
+      }
+      const instruction = isZh
+        ? `只修改插件 ${retry.pluginId}。基于上次可用版本 ${retry.revisionId} 做最小修改，忽略校验失败的草稿。保留其他行为和权限，校验通过后再启用新版本。\n原始需求\n`
+        : `Edit only plugin ${retry.pluginId}. Make minimal changes to the last working revision ${retry.revisionId}, ignoring the invalid draft. Preserve other behavior and permissions. Activate the new revision only after validation passes.\nOriginal request\n`
+      const prompt = retry.request.startsWith(instruction) ? retry.request : instruction + retry.request
+      const existing = draftRef.current
+      if (!existing.includes(prompt)) commitDraft(existing ? `${prompt}\n\n${existing}` : prompt)
+      composerRef.current?.focus()
+    } catch {
+      if (isCurrent()) setError(isZh ? '无法确认插件版本，请在插件中心检查安装状态。'
+        : 'Could not verify the plugin version. Check its installation in the plugin center.')
+    } finally {
+      if (mountedRef.current) setBusy(false)
+    }
+  }
 
   const send = useCallback(async () => {
     const text = draft.trim()
@@ -525,6 +558,16 @@ export function AssistantConversation({
             onActivityToggle={onActivityToggle}
             restoreReadingPosition={restoreReadingPosition}
           />}
+          {pluginRetry && selected?.id === pluginRetry.sessionId && !selected.activeTurnId && (
+            <div className="toolbar-inline">
+              <button type="button" className="secondary-button" disabled={busy || !canUseAi || providerChanged}
+                onClick={() => void preparePluginRetry(pluginRetry)}>
+                {isZh ? '基于上次可用版本重试' : 'Retry from the last working version'}
+              </button>
+              <small className="mini-hint">{isZh ? '将准备可编辑的重试草稿，确认后再发送。'
+                : 'Review the retry draft before sending.'}</small>
+            </div>
+          )}
           {selected?.activeTurnId ? <p className="mini-hint">{isZh ? '助手任务进行中；继续发送会转向当前任务，审批等待时会排入下一轮。' : 'The turn is active. New messages steer it, or queue behind an approval.'}</p> : null}
         {projection.approvals.map((approval) => (
           <div className={`assistant-approval assistant-approval-${approval.payload.risk}`} key={approval.payload.approvalId}>
@@ -573,6 +616,7 @@ export function AssistantConversation({
       )}
       <div className="assistant-composer">
         <textarea
+          ref={composerRef}
           aria-label={isZh ? '扩展需求' : 'Extension request'}
           aria-describedby={promptHintId}
           className="editor-textarea"
@@ -635,12 +679,14 @@ export function assistantSessionLabel(session: Pick<AssistantSessionSummary, 'cr
 
 type LifecycleRecord = { eventType: AssistantEvent['type']; status: string; detail: string }
 type RevisionChange = { summary: string; diff: Record<string, PluginJsonValue> }
+type PluginRetry = { sessionId: AssistantSessionId; pluginId: string; revisionId: string; request: string }
+type FailedDraft = { lastGoodRevisionId?: string; lastGoodRunning?: boolean }
 
 type ProjectionItem =
   | { kind: 'failure'; key: string; failure: AssistantFailure }
   | { kind: 'message'; key: string; role: 'user' | 'assistant'; text: string; streaming?: boolean; incomplete?: boolean }
   | { kind: 'tool'; key: string; toolCallId: string; tool: string; status: string; detail?: string }
-  | ({ kind: 'lifecycle'; key: string; runId?: string; history?: LifecycleRecord[]; change?: RevisionChange } & LifecycleRecord)
+  | ({ kind: 'lifecycle'; key: string; runId?: string; history?: LifecycleRecord[]; change?: RevisionChange; failedDraft?: FailedDraft } & LifecycleRecord)
 
 type ReadingPosition = {
   selectionVersion: number
@@ -731,6 +777,7 @@ class AssistantTranscriptItems extends Component<TranscriptItemsProps, ActivityG
 }
 
 const assistantFailures: Record<AssistantFailure, [string, string]> = {
+  'plugin-validation': ['插件草稿未通过校验，本次生成已停止。请根据上方错误调整后重试。', 'Plugin generation stopped because the draft failed validation. Review the error above before retrying.'],
   incomplete: ['回复不完整，未执行本次回复中的工具调用。请重试或缩短请求。', 'Incomplete response. No tool calls from this response ran. Retry or shorten the request.'],
   authentication: ['服务商拒绝了请求，请检查 API Key 和模型权限。', 'The provider denied access. Check the API key and model permissions.'],
   'rate-limit': ['请求受限，请稍后重试或检查服务额度。', 'Request limit reached. Try again later or check the quota.'],
@@ -767,6 +814,19 @@ function renderTranscriptItem(item: ProjectionItem, isZh: boolean): ReactNode {
       <strong>{assistantEventTitle(item.eventType, isZh)}</strong>
       {item.detail ? <code>{item.detail}</code> : null}
       <span>{toolStatusText(item.status, isZh)}</span>
+      {item.failedDraft && (
+        <div className="assistant-run-history">
+          {isZh ? '草稿未启用。' : 'Draft not activated. '}
+          {item.failedDraft.lastGoodRevisionId && (
+            <>
+              {item.failedDraft.lastGoodRunning
+                ? (isZh ? '校验失败时仍在运行的版本' : 'Version still running at validation failure')
+                : (isZh ? '上次可用版本' : 'Last working version')}
+              {' · '}{shortRevision(item.failedDraft.lastGoodRevisionId)}
+            </>
+          )}
+        </div>
+      )}
       {item.change && <PluginChangeSummary change={item.change} isZh={isZh} />}
       {item.history && item.history.length > 1 ? (
         <div className="assistant-run-history">
@@ -810,7 +870,10 @@ function PluginChangeSummary({ change, isZh }: { change: RevisionChange; isZh: b
 export function projectEvents(events: readonly AssistantEvent[]): {
   items: ProjectionItem[]
   approvals: Array<Extract<AssistantEvent, { type: 'approval.requested' }>>
+  pluginRetry?: PluginRetry
 } {
+  let pluginRetry: PluginRetry | undefined
+  let request: AssistantEvent<'user.message'>['payload'] | undefined
   const items: ProjectionItem[] = []
   const toolNames = new Map<string, string>()
   const toolIndexes = new Map<string, number>()
@@ -835,6 +898,12 @@ export function projectEvents(events: readonly AssistantEvent[]): {
     if (event.type === 'turn.ended' && event.payload.status === 'failed') {
       items.push({ kind: 'failure', key: event.id, failure: event.payload.failure ?? 'execution' })
     } else if (event.type === 'user.message') {
+      pluginRetry = undefined
+      // Steering appends user messages to the same turn. Keep the initial
+      // requirements along with any corrections when preparing a retry.
+      request = request?.turnId === event.payload.turnId
+        ? { ...event.payload, text: `${request.text}\n\n${event.payload.text}` }
+        : event.payload
       items.push({
         kind: 'message',
         key: event.id,
@@ -914,6 +983,15 @@ export function projectEvents(events: readonly AssistantEvent[]): {
     } else {
       const lifecycle = lifecycleProjection(event)
       if (!lifecycle) continue
+      if (event.type === 'plugin.validation.completed') {
+        const { status, pluginId, lastGoodRevisionId, turnId } = event.payload
+        pluginRetry = status === 'failed' && lastGoodRevisionId && request?.turnId === turnId
+          ? { sessionId: event.sessionId, pluginId, revisionId: lastGoodRevisionId, request: request.text }
+          : undefined
+      } else if ((event.type === 'plugin.run.succeeded' || event.type === 'plugin.run.stopped'
+        || event.type === 'plugin.rollback.completed') && event.payload.pluginId === pluginRetry?.pluginId) {
+        pluginRetry = undefined
+      }
       if (event.type === 'plugin.run.requested') runRequests.set(event.payload.toolCallId, event.payload)
       if (event.type === 'plugin.run.requested' || event.type === 'plugin.run.started'
         || event.type === 'plugin.run.succeeded' || event.type === 'plugin.run.failed'
@@ -935,18 +1013,25 @@ export function projectEvents(events: readonly AssistantEvent[]): {
       } else items.push(lifecycle)
     }
   }
-  return { items, approvals: [...pending.values()] }
+  return { items, approvals: [...pending.values()], pluginRetry }
 }
 
 function toolResultStatus(tool: string, event: Extract<AssistantEvent, { type: 'tool.result' }>): { status: string; detail?: string } {
   let status: string = event.payload.status
   const result = event.payload.result
   let diagnostics = result
-  if (status === 'succeeded' && (tool === 'plugins.validate_revision' || tool === 'plugins_validate_revision')
-    && result && typeof result === 'object' && !Array.isArray(result)
-    && (result.status === 'warning' || result.status === 'failed')) {
-    status = result.status
-    diagnostics = result.diagnostics ?? result
+  if (result && typeof result === 'object' && !Array.isArray(result)) {
+    // Older sessions recorded successful transport even for invalid drafts.
+    const revision = result.revision
+    if (/^plugins[._]define_(recipe|revision)$/.test(tool) && revision && typeof revision === 'object' && !Array.isArray(revision)
+      && (revision.staticCheckStatus === 'warning' || revision.staticCheckStatus === 'failed')) {
+      if (status === 'succeeded') status = revision.staticCheckStatus
+      diagnostics = revision.staticCheckDiagnostics ?? result
+    } else if ((tool === 'plugins.validate_revision' || tool === 'plugins_validate_revision')
+      && (result.status === 'warning' || result.status === 'failed')) {
+      if (status === 'succeeded') status = result.status
+      diagnostics = result.diagnostics ?? result
+    }
   }
   const detail = status === 'failed' || status === 'warning' ? safeErrorDetail(diagnostics) : undefined
   return { status, detail: detail === 'error' && status === 'warning' ? undefined : detail }
@@ -959,8 +1044,15 @@ function lifecycleProjection(event: AssistantEvent): Extract<ProjectionItem, { k
       return { ...base, status: event.payload.mode === 'next-turn' ? 'queued' : 'running', detail: event.payload.text.slice(0, 160) }
     case 'plugin.revision.defined':
       return { ...base, status: 'succeeded', detail: `${event.payload.pluginId} · ${shortRevision(event.payload.revisionId)}` }
-    case 'plugin.validation.completed':
-      return { ...base, status: event.payload.status, detail: `${event.payload.pluginId} · ${shortRevision(event.payload.revisionId)}` }
+    case 'plugin.validation.completed': {
+      const { status, pluginId, revisionId, diagnostics, lastGoodRevisionId, lastGoodRunning } = event.payload
+      const reason = status === 'passed' ? '' : safeErrorDetail(diagnostics)
+      return {
+        ...base, status,
+        detail: `${pluginId} · ${shortRevision(revisionId)}${reason && reason !== 'error' ? ` · ${reason}` : ''}`,
+        ...(status === 'failed' ? { failedDraft: { lastGoodRevisionId, lastGoodRunning } } : {})
+      }
+    }
     case 'plugin.run.requested':
     case 'plugin.run.started':
     case 'plugin.run.succeeded':

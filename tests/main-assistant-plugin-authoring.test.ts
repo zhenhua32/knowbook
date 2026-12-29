@@ -481,6 +481,32 @@ test('a committed kernel activation is not revoked when its success projection c
   })
 })
 
+test('a failed draft retains the running workspace version and never becomes the default edit base', async () => {
+  await withAuthoringPlatform(async platform => {
+    const first = await platform.service.defineRevision(platform.context, revisionInput('1.0.0', 'export const v = 1', []))
+    const scope = { kind: 'workspace' as const, workspaceId: 'workspace-1' }
+    const toolCallId = assistantToolCallId('install')
+    appendActivationToolCall(platform, toolCallId, first.revision.id, scope, 'install')
+    const approval = platform.service.requestActivation({ ...platform.context, toolCallId }, {
+      pluginId: 'daily-review', revisionId: first.revision.id, scope, summary: 'install'
+    })
+    await platform.service.resolveActivationApproval(platform.sessionId, approval.approvalId, 'allowed-once')
+    const bad = await platform.service.defineRevision(platform.context, revisionInput('1.0.1', 'bad)', []))
+    assert.equal(bad.lastGoodRevisionId, first.revision.id)
+    const validation = platform.store.assistantSessions.listEvents(platform.sessionId, 0, 100).at(-1)
+    assert.ok(validation?.type === 'plugin.validation.completed')
+    assert.equal(validation.payload.lastGoodRevisionId, first.revision.id)
+    assert.equal(validation.payload.lastGoodRunning, true)
+    const retry = await platform.service.defineRevision(platform.context, revisionInput('1.0.2', 'export const v = 2', []))
+    assert.equal(retry.revision.previousRevisionId, first.revision.id)
+    assert.equal(platform.kernel.getActiveOwner('daily-review', scope)?.revisionId, first.revision.id)
+  }, undefined, {
+    validate: revision => revision.workerSource.trim() === 'bad)'
+      ? { status: 'failed', diagnostics: [{ message: 'Unexpected token' }] }
+      : { status: 'passed', diagnostics: [] }
+  })
+})
+
 test('failed validation remains inspectable but cannot request activation', async () => {
   const validator: PluginRevisionValidator = {
     validate: () => ({

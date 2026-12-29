@@ -636,6 +636,7 @@ export class AssistantAgentService {
         }
 
         let awaitingApproval = false
+        let invalidDraft = false
         for (const modelCall of completion.toolCalls) {
           throwIfAborted(signal)
           this.resolveSessionAiConfig(session)
@@ -686,17 +687,27 @@ export class AssistantAgentService {
             awaitingApproval = true
             break
           }
+          if (result.status === 'failed' && (modelCall.name === 'plugins.define_revision' || modelCall.name === 'plugins.define_recipe')
+            && result.value && typeof result.value === 'object' && !Array.isArray(result.value)
+            && result.value.validationFailed === true) {
+            invalidDraft = true
+            break
+          }
         }
         this.append(sessionId, {
           type: 'step.ended',
           payload: {
             turnId,
             stepId,
-            status: awaitingApproval ? 'awaiting-approval' : 'completed',
+            status: invalidDraft ? 'failed' : awaitingApproval ? 'awaiting-approval' : 'completed',
             ...(completion.usage === undefined ? {} : { usage: completion.usage })
           }
         })
         stepId = null
+        if (invalidDraft) {
+          this.append(sessionId, { type: 'turn.ended', payload: { turnId, status: 'failed', failure: 'plugin-validation' } })
+          return { sessionId, turnId, status: 'failed' }
+        }
         if (awaitingApproval) {
           return { sessionId, turnId, status: 'awaiting-approval' }
         }
@@ -1043,14 +1054,14 @@ export class AssistantAgentService {
         }
         case 'plugins.define_recipe': {
           const result = await this.platform.authoring.defineRecipe({ sessionId, turnId }, objectValue(args, tool))
-          return { status: 'succeeded', value: json(result, tool) }
+          return pluginDefinitionResult(result, tool)
         }
         case 'plugins.define_revision': {
           const result = await this.platform.authoring.defineRevision(
             { sessionId, turnId },
             parseDefineRevisionInput(args)
           )
-          return { status: 'succeeded', value: json(result, tool) }
+          return pluginDefinitionResult(result, tool)
         }
         case 'plugins.validate_revision': {
           const input = objectValue(args, tool)
@@ -1060,7 +1071,7 @@ export class AssistantAgentService {
             requiredString(input.revisionId, 'Plugin revision id', 200)
           )
           return {
-            status: 'succeeded',
+            status: revision.staticCheckStatus === 'failed' ? 'failed' : 'succeeded',
             value: json({
               pluginId: revision.pluginId,
               revisionId: revision.id,
@@ -1301,6 +1312,23 @@ function matchesProvider(session: AssistantSessionSummary, baseUrl: string): boo
   const snapshot = session.modelConfig
   return !!snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
     && sameAiEndpoint(snapshot.baseUrl, baseUrl)
+}
+
+function pluginDefinitionResult(result: import('./plugin-authoring-service').DefinePluginRevisionResult, tool: string) {
+  if (result.revision.staticCheckStatus !== 'failed') {
+    return { status: 'succeeded' as const, value: json(result, tool) }
+  }
+  const { id, pluginId, staticCheckDiagnostics } = result.revision
+  return {
+    status: 'failed' as const,
+    value: json({
+      pluginId, failedRevisionId: id, validationFailed: true,
+      error: { message: 'Draft failed validation and cannot be activated.', diagnostics: staticCheckDiagnostics },
+      ...(result.lastGoodRevisionId ? {
+        lastGoodRevisionId: result.lastGoodRevisionId, lastGoodRunning: result.lastGoodRunning
+      } : {})
+    }, tool)
+  }
 }
 
 function parseDefineRevisionInput(value: PluginJsonValue): DefinePluginRevisionInput {
