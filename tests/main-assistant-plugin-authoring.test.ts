@@ -40,6 +40,28 @@ test('structured recipes use fresh IDs, immutable edits and reject stale intent'
   })
 })
 
+test('assistant normalizes encoded recipe settings on write and inheritance but preserves unrelated text', async () => {
+  await withAuthoringPlatform(async ({ service, context, revisions, store }) => {
+    const base = revisionInput('1.0.0', 'export const v = 1', [])
+    const settings = { recipe: 'writing-overview', name: 'Week', language: 'en-US', days: 14 }
+    const encoded = JSON.stringify(settings)
+    const initial = await service.defineRevision(context, { ...base, views: encoded })
+    assert.deepEqual({ ...(revisions.load(initial.revision.id).views as object) }, settings)
+    const old = revisions.publish({ ...base, views: encoded })
+    store.pluginPlatform.createRevision({ package: old, staticCheckStatus: 'passed' })
+    const next = await service.defineRevision(context, {
+      ...base, workerSource: 'export const v = 2', views: undefined, previousRevisionId: old.revisionId
+    })
+    assert.equal(revisions.load(old.revisionId).views, encoded)
+    assert.deepEqual({ ...(revisions.load(next.revision.id).views as object) }, settings)
+    for (const views of ['plain text', '{"theme":"dark"}', '{"recipe":"other"}', '{literal', null]) {
+      const result = await service.defineRevision(context, { ...base, views })
+      assert.equal(revisions.load(result.revision.id).views, views)
+    }
+    await assert.rejects(service.defineRevision(context, { ...base, views: JSON.stringify({ ...settings, days: 500 }) }), /days/)
+  })
+})
+
 test('revision source pages preserve whole code points for long shared workers', async () => {
   await withAuthoringPlatform(async ({ service, context }) => {
     const source = '//' + 'a'.repeat(19997) + '🙂' + '\nconst ok = 1\n'

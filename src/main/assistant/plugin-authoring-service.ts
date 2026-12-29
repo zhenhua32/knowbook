@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { buildPluginRecipe } from './plugin-recipes'
+import { buildPluginRecipe, decodeRecipeViews } from './plugin-recipes'
 import { normalizePluginV2Manifest } from '../plugin-platform/revision-package'
 import type {
   AssistantApprovalId,
@@ -387,12 +387,13 @@ export class AssistantPluginAuthoringService {
       throw new Error('Previous revision does not belong to this plugin.')
     }
     const previousPackage = previousRevisionId ? this.revisions.load(previousRevisionId) : null
+    const views = input.views === undefined ? previousPackage?.views : input.views
     // The AI tool edits JS and JSON. Never silently strip imported binary assets or
     // omitted layouts and never copy another plugin's files into a new revision.
     const revisionPackage = this.revisions.publish({
       ...input,
       ...(input.assets === undefined && previousPackage ? { assets: previousPackage.assets } : {}),
-      ...(input.views === undefined && previousPackage ? { views: previousPackage.views } : {})
+      views: decodeRecipeViews(views) ?? views
     })
     if (!definition) {
       definition = this.plugins.createDefinition({

@@ -129,18 +129,18 @@ const TOOL_DEFINITIONS: readonly AssistantModelToolDefinition[] = [
   {
     name: 'plugins_define_recipe',
     eventName: 'plugins.define_recipe',
-    description: 'Build and validate a v2 revision from one recipe without writing JavaScript. For new plugins omit both IDs. To edit an existing matching recipe include both IDs and all settings. Returns pluginId and revisionId for preview and activation.',
+    description: 'Build and validate a v2 recipe without writing JavaScript. For creation supply a name and omit both IDs. To edit a matching recipe include both IDs and only changed settings. Legacy JSON-string recipe views are supported. Returns pluginId and revisionId for preview and activation.',
     parameters: closedObjectSchema({
       kind: { type: 'string', enum: [...RECIPE_KINDS] },
       buttonLabel: { type: 'string', maxLength: 80, description: 'Custom dashboard button text for writing-overview or note-template. Omit to preserve the current label.' },
-      name: { type: 'string', maxLength: 80 },
+      name: { type: 'string', maxLength: 80, description: 'Required on creation. When editing omit unless explicitly renaming. An imported copy may have a different manifest name than its old settings.' },
       language: { type: 'string', enum: ['zh-CN', 'en-US'] },
       days: { type: 'integer', minimum: 1, maximum: 365, description: 'writing-overview only. Local calendar days, default 7. Counts new and edited notes plus missing summaries.' },
       headings: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string', maxLength: 80 }, description: 'Required for note-template. A button creates a new note with these headings.' },
       wordsPerMinute: { type: 'integer', minimum: 1, maximum: 2000, description: 'reading-check only. Current note reading time and open task count, default 300.' },
       pluginId: { type: 'string' },
       previousRevisionId: { type: 'string' }
-    }, ['kind', 'name'])
+    }, ['kind'])
   },
   {
     name: 'plugins_define_revision',
@@ -149,7 +149,7 @@ const TOOL_DEFINITIONS: readonly AssistantModelToolDefinition[] = [
     parameters: closedObjectSchema({
       manifest: { type: 'object', description: 'Complete Plugin v2 manifest.' },
       workerSource: { type: 'string', description: 'Complete worker.js ES module source.' },
-      views: { description: 'Optional JSON declarative view data.' },
+      views: { description: 'Optional JSON declarative view data. Pass recipe settings as an object, never a JSON-encoded string. Omit to preserve the existing views.' },
       previousRevisionId: { type: ['string', 'null'], description: 'Revision this edit replaces, or null.' }
     }, ['manifest', 'workerSource'])
   },

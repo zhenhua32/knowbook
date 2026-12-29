@@ -54,6 +54,24 @@ test('editing a recipe preserves custom button text, language and settings acros
   assert.ok(relabeled.workerSource.includes('"label":"New"'))
 })
 
+test('an imported legacy recipe can be edited without rewriting history or dropping the copy name', () => {
+  const base = { kind: 'writing-overview', name: 'Weekly', days: 7 }
+  const source = buildPluginRevisionPackage(buildPluginRecipe(base)).package
+  const legacy = buildPluginRevisionPackage({
+    ...source, manifest: { ...source.manifest, id: 'shared.weekly', name: 'Weekly · Copy' },
+    views: JSON.stringify(source.views)
+  }).package
+  const edit = { kind: base.kind, pluginId: legacy.manifest.id, previousRevisionId: legacy.revisionId, days: 30 }
+  const result = buildPluginRevisionPackage(buildPluginRecipe(edit, legacy)).package
+  assert.equal(result.manifest.name, legacy.manifest.name)
+  assert.deepEqual({ ...(result.views as object) }, { recipe: base.kind, days: 30, language: 'zh-CN', name: legacy.manifest.name })
+  assert.equal(legacy.views, JSON.stringify(source.views))
+  assert.notEqual(result.revisionId, legacy.revisionId)
+  const custom = buildPluginRevisionPackage({ ...legacy, workerSource: legacy.workerSource + '// keep me' }).package
+  assert.throws(() => buildPluginRecipe({ ...edit, previousRevisionId: custom.revisionId }, custom), /custom code/)
+  assert.throws(() => buildPluginRecipe({ kind: base.kind }), /name/)
+})
+
 test('template regeneration refuses custom logic, layouts, assets and altered permissions', () => {
   const input = { kind: 'writing-overview', name: 'Writing' }
   const source = buildPluginRevisionPackage(buildPluginRecipe(input)).package

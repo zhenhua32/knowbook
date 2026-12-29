@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import semver from 'semver'
 import type { PluginJsonValue, PluginRevisionPackage, PluginRevisionPackageInput } from '@shared/plugin-platform'
-import { buildPluginRevisionPackage } from '../plugin-platform/revision-package'
+import { buildPluginRevisionPackage, canonicalJson } from '../plugin-platform/revision-package'
+import { parsePluginRuntimeJson } from '../plugin-platform/runtime-json'
 
 export const RECIPE_KINDS = ['writing-overview', 'note-template', 'reading-check'] as const
 const recipeFields = ['kind', 'name', 'language', 'pluginId', 'previousRevisionId', 'buttonLabel']
@@ -22,6 +23,25 @@ function number(value: PluginJsonValue, max: number, field: string): number {
   return value
 }
 
+/** Read a single legacy JSON wrapper only for known recipe configurations.
+ * Other plugins may intentionally use text views. Never rewrite stored packages. */
+export function decodeRecipeViews(raw: unknown): Record<string, PluginJsonValue> | undefined {
+  if (typeof raw !== 'string' || !raw.trimStart().startsWith('{')) return
+  let parsed: PluginJsonValue
+  try {
+    parsed = parsePluginRuntimeJson(raw, 'Recipe settings')
+  } catch {
+    return
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+      !RECIPE_KINDS.some(kind => kind === parsed.recipe)) return
+  const { recipe, ...fields } = parsed
+  // Use the same field and range checks as normal recipe creation. Keep
+  // extra layout fields so a custom revision cannot become a plain recipe.
+  renderRecipe({ ...fields, kind: recipe }, 'validation', '1.0.0')
+  return parsed
+}
+
 /** Only host-owned code is emitted. All model-controlled labels are data, never expressions. */
 export function buildPluginRecipe(
   input: Record<string, PluginJsonValue>,
@@ -39,12 +59,12 @@ export function buildPluginRecipe(
     if (previous.manifest.id !== input.pluginId || previous.revisionId !== input.previousRevisionId) {
       throw new Error('Recipe revision changed. Inspect the current version again.')
     }
-    const old = previous.views
+    const old = decodeRecipeViews(previous.views) ?? previous.views
     if (!old || typeof old !== 'object' || Array.isArray(old) || old.recipe !== kind || Object.keys(previous.assets).length) {
       throw new Error(customRecipeError)
     }
     const inherited = verifiedRecipeSettings(previous, old)
-    settings = { ...inherited, ...input }
+    settings = { ...inherited, name: previous.manifest.name, ...input }
   } else if (input.pluginId !== undefined || input.previousRevisionId !== undefined) {
     throw new Error('For a new recipe omit pluginId and previousRevisionId. For edits supply both.')
   }
@@ -63,7 +83,7 @@ function verifiedRecipeSettings(previous: PluginRevisionPackage, views: Record<s
   const original = buildPluginRevisionPackage(renderRecipe(settings, id, version)).package
   // Import rewrites the copy's manifest name without touching the worker.
   const manifest = id.startsWith('shared.') ? { ...original.manifest, name } : original.manifest
-  if (!isDeepStrictEqual(manifest, previous.manifest) || !isDeepStrictEqual(original.views, views)) {
+  if (!isDeepStrictEqual(manifest, previous.manifest) || canonicalJson(original.views) !== canonicalJson(views)) {
     throw new Error(customRecipeError)
   }
   if (original.workerSource === previous.workerSource) return settings
