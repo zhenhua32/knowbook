@@ -80,6 +80,8 @@ export interface NoNodePluginRuntimeFactory {
 }
 
 export interface ActivatePluginRevisionInput {
+  /** Check the reviewed source again after async preparation, just before the atomic swap. */
+  rollbackGuard?: () => void
   pluginId: string
   revisionId: string
   grantSetId: string
@@ -183,6 +185,7 @@ export class PluginActivationCoordinator {
       scope: input.scope
     }
     const run = this.repository.createRun({
+      preservePending: Boolean(input.rollbackGuard),
       id: identity.runId,
       pluginId: identity.pluginId,
       revisionId: identity.revisionId,
@@ -231,6 +234,7 @@ export class PluginActivationCoordinator {
         stage.contribute(contribution.descriptor, contribution.value)
       }
 
+      input.rollbackGuard?.()
       const receipt = await stage.commit(input.drainTimeoutMs, (owner, previousOwner) => {
         runtime.commit(owner)
         committedOwner = owner

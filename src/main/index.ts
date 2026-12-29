@@ -72,6 +72,8 @@ import type {
   InvokeSystemPluginMainInput,
   PluginHomeData,
   PluginV2Details,
+  PreparePluginV2RollbackInput,
+  ResolvePluginV2RollbackInput,
   MarketplacePluginInstallResult,
   MarketplacePluginPackage,
   MoveDocumentDatabaseColumnInput,
@@ -2132,6 +2134,17 @@ function registerIpcHandlers(): void {
     _event,
     input: GetPluginV2DetailsInput
   ): PluginV2Details => pluginPlatformV2.getWorkspacePluginDetails(input.pluginId))
+
+  ipcMain.handle('knowbook:prepare-plugin-v2-rollback', (_event, input: PreparePluginV2RollbackInput) =>
+    pluginPlatformV2.prepareWorkspaceRollback(input))
+
+  ipcMain.handle('knowbook:resolve-plugin-v2-rollback', async (_event, input: ResolvePluginV2RollbackInput) => {
+    try {
+      await pluginPlatformV2.resolveWorkspaceRollback(input)
+    } finally {
+      if (input?.decision === 'confirm') pluginMutationNotifier.notify()
+    }
+  })
 
   ipcMain.handle('knowbook:report-plugin-ui-preparation', (_event, result: PluginUiPreparationResult) => {
     completePluginUiPreparation(result)

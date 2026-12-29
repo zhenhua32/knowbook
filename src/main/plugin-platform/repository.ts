@@ -142,6 +142,8 @@ export interface PluginRunRecord {
 }
 
 export interface CreatePluginRunInput {
+  /** An explicit rollback must leave any draft untouched while its runtime is being prepared. */
+  preservePending?: boolean
   id: string
   pluginId: string
   revisionId: string
@@ -1016,6 +1018,7 @@ export class SqlitePluginPlatformRepository {
         now,
         now
       )
+      if (input.preservePending) return this.requireRun(id)
       this.db.prepare(`
         UPDATE plugin_definitions SET pending_revision_id = ?, updated_at = ? WHERE id = ?
       `).run(revisionId, now, pluginId)
@@ -1109,6 +1112,11 @@ export class SqlitePluginPlatformRepository {
         SET status = 'failed', error_json = ?, stopped_at = ?, updated_at = ?
         WHERE id = ?
       `).run(errorJson, now, now, id)
+      // A rollback or superseded stage does not own the pending pointers.
+      if (run.status === 'staging' && run.installationId &&
+          this.getInstallation(run.installationId)?.pendingGrantSetId !== run.grantSetId) {
+        return this.requireRun(id)
+      }
       this.db.prepare(`
         UPDATE plugin_definitions
         SET active_run_id = CASE WHEN active_run_id = ? THEN NULL ELSE active_run_id END,
@@ -1202,6 +1210,14 @@ export class SqlitePluginPlatformRepository {
     return Boolean(row)
   }
 
+  listActivatedRevisionIds(installationId: string): Set<string> {
+    const rows = this.db.prepare(`
+      SELECT DISTINCT revision_id FROM plugin_runs
+      WHERE installation_id = ? AND ready_at IS NOT NULL AND status != 'failed'
+    `).all(normalizeId(installationId, 'Plugin installation id')) as Array<{ revision_id: string }>
+    return new Set(rows.map(row => row.revision_id))
+  }
+
   /** Marks process-owned runs terminal before a new host instance starts. */
   recoverInterruptedRuns(): PluginRunRecoveryResult {
     const interrupted = this.listRunsByStatus(['staging', 'active', 'draining'])
@@ -1248,7 +1264,7 @@ export class SqlitePluginPlatformRepository {
         SET active_run_id = CASE WHEN active_run_id = ? THEN NULL ELSE active_run_id END,
             pending_revision_id = ?, pending_grant_set_id = ?,
             last_error_json = ?, updated_at = ?
-        WHERE id = ?
+        WHERE id = ? AND pending_grant_set_id = ?
       `)
       const clearStoppedInstallation = this.db.prepare(`
         UPDATE plugin_installations
@@ -1267,7 +1283,8 @@ export class SqlitePluginPlatformRepository {
             run.grantSetId,
             failure,
             now,
-            run.installationId
+            run.installationId,
+            run.grantSetId
           )
         } else {
           clearStoppedInstallation.run(run.id, now, run.installationId)

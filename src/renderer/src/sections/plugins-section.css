@@ -985,8 +985,20 @@
 }
 
 .plugin-revision-list > div > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--kb-text-muted);
   font-size: var(--kb-type-caption);
+}
+
+.plugin-rollback-review p {
+  margin-top: 8px;
+}
+
+.plugin-rollback-review code {
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .plugin-runtime-log-list > div {

@@ -1,10 +1,14 @@
-import type { PluginV2Details } from '@shared/contracts'
+import { useState } from 'react'
+import type { PluginV2Details, PluginV2RollbackPreview } from '@shared/contracts'
+import { notify } from '../notify'
+import { ConfirmationDialog } from './ConfirmationDialog'
 
 type PluginV2TechnicalDetailsProps = {
   details: PluginV2Details | null
   error: string | null
   isZh: boolean
   loading: boolean
+  allowRollback?: boolean
   onReload: () => void
 }
 
@@ -28,8 +32,44 @@ export function PluginV2TechnicalDetails({
   error,
   isZh,
   loading,
+  allowRollback = false,
   onReload
 }: PluginV2TechnicalDetailsProps) {
+  const [preparing, setPreparing] = useState(false)
+  const [review, setReview] = useState<PluginV2RollbackPreview | null>(null)
+  const failed = (reason: unknown) => {
+    notify(reason instanceof Error ? reason.message : (isZh ? '回滚失败，请刷新后重试。' : 'Rollback failed. Refresh and try again.'), 'error')
+    onReload()
+  }
+  const prepare = async (targetRevisionId: string) => {
+    if (!allowRollback || !details?.currentRevisionId || preparing || review) return
+    setPreparing(true)
+    try {
+      setReview(await window.knowbook.preparePluginV2Rollback({
+        pluginId: details.pluginId, fromRevisionId: details.currentRevisionId, targetRevisionId
+      }))
+    } catch (error) {
+      failed(error)
+    } finally {
+      setPreparing(false)
+    }
+  }
+  const resolve = async (decision: 'confirm' | 'cancel') => {
+    if (!review) return
+    const { requestId, pluginId, fromRevisionId, targetRevisionId } = review
+    try {
+      await window.knowbook.resolvePluginV2Rollback({ requestId, pluginId, fromRevisionId, targetRevisionId, decision })
+      if (decision === 'confirm') {
+        const target = `${review.targetName} ${review.targetVersion} · ${compactRevision(targetRevisionId)}`
+        notify(isZh ? `已回滚并启用「${target}」。` : `Rolled back to ${target}.`)
+        onReload()
+      }
+    } catch (error) {
+      if (decision === 'confirm') failed(error)
+    } finally {
+      setReview(null)
+    }
+  }
   if (loading && !details) {
     return <p aria-live="polite" className="plugin-technical-loading">{isZh ? '正在读取权限、版本与运行日志…' : 'Loading permissions, revisions, and runtime logs…'}</p>
   }
@@ -71,11 +111,23 @@ export function PluginV2TechnicalDetails({
                 <strong>{revision.version}</strong>
                 <code title={revision.id}>{compactRevision(revision.id)}</code>
               </div>
-              <span>{revision.current
-                ? (isZh ? '当前' : 'Current')
-                : revision.activated
-                  ? (isZh ? '已运行' : 'Activated')
-                  : revision.staticCheckStatus}</span>
+              <span>
+                {revision.current
+                  ? (isZh ? '当前' : 'Current')
+                  : revision.activated
+                    ? (isZh ? '已运行' : 'Activated')
+                    : revision.staticCheckStatus}
+                {allowRollback && details.currentRevisionId && !revision.current && revision.activated &&
+                  revision.staticCheckStatus !== 'failed' && (
+                    <button
+                      className="plugin-text-action"
+                      type="button"
+                      disabled={loading || preparing || !!review}
+                      aria-label={`${isZh ? '回滚到' : 'Roll back to'} ${revision.version} · ${compactRevision(revision.id)}`}
+                      onClick={() => void prepare(revision.id)}
+                    >{isZh ? '回滚' : 'Roll back'}</button>
+                  )}
+              </span>
             </div>
           ))}
         </div>
@@ -97,6 +149,31 @@ export function PluginV2TechnicalDetails({
           </div>
         ) : <p>{isZh ? '暂无运行日志。' : 'No runtime logs yet.'}</p>}
       </details>
+      {review && (
+        <ConfirmationDialog
+          title={isZh ? '回滚插件版本' : 'Roll back plugin'}
+          description={isZh ? '确认后将按下列权限立即运行目标版本，文档内容不会随之回退。'
+            : 'The selected revision will run immediately with the permissions below. Document edits will be kept.'}
+          note={review.stateSchemaChanged ? (isZh ? '这两个版本的数据结构不同，插件私有数据可能恢复为历史快照或需要迁移。'
+            : 'Plugin data formats differ. Private data may be restored from a snapshot or migrated.') : undefined}
+          tone="warning"
+          confirmLabel={isZh ? '确认回滚' : 'Confirm rollback'}
+          onCancel={() => void resolve('cancel')}
+          onConfirm={() => resolve('confirm')}
+          onComplete={() => setReview(null)}
+        >
+          <div className="plugin-rollback-review">
+            <code>{review.pluginId}</code>
+            <p>{isZh ? '当前版本' : 'Current'} · {review.fromName} {review.fromVersion}</p>
+            <code>{review.fromRevisionId}</code>
+            <p>{isZh ? '目标版本' : 'Target'} · <strong>{review.targetName} {review.targetVersion}</strong></p>
+            <code>{review.targetRevisionId}</code>
+            <p><strong>{isZh ? '新增权限' : 'New access'}</strong> · {review.added.join(', ') || (isZh ? '无' : 'None')}</p>
+            <p>{isZh ? '移除权限' : 'Removed'} · {review.removed.join(', ') || (isZh ? '无' : 'None')}</p>
+            <p>{isZh ? '保留权限' : 'Retained'} · {review.retained.join(', ') || (isZh ? '无' : 'None')}</p>
+          </div>
+        </ConfirmationDialog>
+      )}
     </div>
   )
 }

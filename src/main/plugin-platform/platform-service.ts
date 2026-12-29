@@ -31,8 +31,12 @@ import type {
 } from './marketplace-package'
 import { installMarketplacePluginPackage } from './marketplace-installer'
 import { SharedPluginTransfer } from './shared-plugin-transfer'
+import { ManualPluginRollback } from './manual-rollback'
 import type { ResolveSharedPluginInput, SharedPluginPreview } from '@shared/plugin-sharing'
-import type { DocumentBlockDraft, DocumentDetail, PluginV2Details, PluginV2InstallationSummary } from '@shared/contracts'
+import type {
+  DocumentBlockDraft, DocumentDetail, PluginV2Details, PluginV2InstallationSummary,
+  PreparePluginV2RollbackInput, ResolvePluginV2RollbackInput
+} from '@shared/contracts'
 import {
   getDeclaredPluginUiActions,
   materializePluginIframePreparation,
@@ -107,6 +111,7 @@ export class PluginPlatformV2Service {
   readonly coordinator: PluginActivationCoordinator
   readonly authoring: AssistantPluginAuthoringService
   private readonly sharing: SharedPluginTransfer
+  private readonly rollback: ManualPluginRollback
   private readonly validator = new QuickJsPluginRevisionValidator()
   private readonly disposeCapabilities: () => void
   private readonly eventQueues = new Map<string, PluginEventQueue>()
@@ -164,6 +169,9 @@ export class PluginPlatformV2Service {
       store, revisions: this.revisions, validator: this.validator,
       scope: this.getWorkspaceScope(), broker: this.broker, coordinator: this.coordinator
     })
+    this.rollback = new ManualPluginRollback(
+      store.pluginPlatform, this.revisions, this.getWorkspaceScope(), this.broker, this.coordinator
+    )
   }
 
   /** Activates host-shipped, reviewed revisions without a conversational approval prompt. */
@@ -526,7 +534,10 @@ export class PluginPlatformV2Service {
       throw new Error(`Workspace plugin "${pluginId}" is not installed.`)
     }
 
-    const revisions = this.store.pluginPlatform.listRevisions(pluginId).slice(0, 20)
+    // Keep every retained rollback target visible even after many failed drafts.
+    const activated = this.store.pluginPlatform.listActivatedRevisionIds(installation.id)
+    const revisions = this.store.pluginPlatform.listRevisions(pluginId)
+      .filter((revision, index) => index < 20 || activated.has(revision.id) || revision.id === installation.currentRevisionId)
     const currentRevision = installation.currentRevisionId
       ? revisions.find((revision) => revision.id === installation.currentRevisionId)
         ?? this.store.pluginPlatform.getRevision(installation.currentRevisionId)
@@ -545,7 +556,7 @@ export class PluginPlatformV2Service {
         createdAt: revision.createdAt,
         staticCheckStatus: revision.staticCheckStatus,
         permissionCount: revision.requestedPermissions.length,
-        activated: this.store.pluginPlatform.wasRevisionActivated(pluginId, revision.id),
+        activated: activated.has(revision.id),
         current: revision.id === installation.currentRevisionId
       })),
       recentLogs: this.store.pluginPlatform.listPluginLogs(pluginId, 20).map((entry) => ({
@@ -558,6 +569,16 @@ export class PluginPlatformV2Service {
         createdAt: entry.createdAt
       }))
     }
+  }
+
+  prepareWorkspaceRollback(input: PreparePluginV2RollbackInput) {
+    this.assertUsable()
+    return this.rollback.prepare(input)
+  }
+
+  async resolveWorkspaceRollback(input: ResolvePluginV2RollbackInput): Promise<void> {
+    this.assertUsable()
+    await this.rollback.resolve(input)
   }
 
   async setWorkspacePluginEnabled(pluginId: string, enabled: boolean, confirmedRevisionId?: string): Promise<void> {
@@ -786,6 +807,7 @@ export class PluginPlatformV2Service {
     }
     this.destroyed = true
     this.sharing.clear()
+    this.rollback.destroy()
     for (const queue of this.eventQueues.values()) {
       for (const item of queue.items.splice(0)) item.resolve()
     }

@@ -1033,6 +1033,8 @@ function V2PluginInspector({
         error={detailsError}
         isZh={isZh}
         loading={detailsLoading}
+        allowRollback={plugin.source === 'dynamic' && plugin.enabled && !plugin.quarantined && !busy
+          && plugin.currentRevisionId === details?.currentRevisionId}
         onReload={onReloadDetails}
       />
       {plugin.quarantined || plugin.lastError ? <p className="plugin-inspector-error">{errorDetail(plugin.quarantineReason ?? plugin.lastError)}</p> : null}

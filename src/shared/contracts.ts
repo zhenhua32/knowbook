@@ -712,6 +712,29 @@ export interface GetPluginV2DetailsInput {
   pluginId: string
 }
 
+export interface PreparePluginV2RollbackInput {
+  pluginId: string
+  fromRevisionId: string
+  targetRevisionId: string
+}
+
+export interface PluginV2RollbackPreview extends PreparePluginV2RollbackInput {
+  requestId: string
+  fromName: string
+  fromVersion: string
+  targetName: string
+  targetVersion: string
+  added: string[]
+  removed: string[]
+  retained: string[]
+  stateSchemaChanged: boolean
+}
+
+export interface ResolvePluginV2RollbackInput extends PreparePluginV2RollbackInput {
+  requestId: string
+  decision: 'confirm' | 'cancel'
+}
+
 export interface RecoverPluginV2InstallationInput {
   pluginId: string
 }
@@ -1087,6 +1110,8 @@ export interface ElectronApi {
   runPluginDocumentAction: (input: RunPluginDocumentActionInput) => Promise<RunPluginDocumentActionResult>
   runPluginUiAction: (input: RunPluginUiActionInput) => Promise<RunPluginUiActionResult>
   getPluginV2Details: (input: GetPluginV2DetailsInput) => Promise<PluginV2Details>
+  preparePluginV2Rollback: (input: PreparePluginV2RollbackInput) => Promise<PluginV2RollbackPreview>
+  resolvePluginV2Rollback: (input: ResolvePluginV2RollbackInput) => Promise<void>
   recoverPluginV2Installation: (input: RecoverPluginV2InstallationInput) => Promise<void>
   setPluginV2Enabled: (input: SetPluginV2EnabledInput) => Promise<void>
   removePluginV2: (input: RemovePluginV2Input) => Promise<void>
