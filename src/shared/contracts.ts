@@ -708,10 +708,28 @@ export interface PluginV2Details {
   permissions: PluginV2PermissionSummary[]
   revisions: PluginV2RevisionSummary[]
   recentLogs: PluginV2LogSummary[]
+  /** Only available for an enabled, verified host template on its installed revision. */
+  recipeSettings?: PluginRecipeSettings
 }
 
 export interface GetPluginV2DetailsInput {
   pluginId: string
+}
+
+export type PluginRecipeBadgeTone = 'default' | 'info' | 'success' | 'warning'
+export type PluginRecipeSettings = {
+  name: string
+  language: 'zh-CN' | 'en-US'
+} & (
+  | { kind: 'writing-overview'; days: number; buttonLabel?: string; badgeTone?: PluginRecipeBadgeTone }
+  | { kind: 'note-template'; headings: string[]; buttonLabel?: string; badgeTone?: PluginRecipeBadgeTone }
+  | { kind: 'reading-check'; wordsPerMinute: number }
+)
+
+export interface UpdatePluginV2RecipeInput {
+  pluginId: string
+  fromRevisionId: string
+  settings: PluginRecipeSettings
 }
 
 export interface PreparePluginV2RollbackInput {
@@ -1112,6 +1130,7 @@ export interface ElectronApi {
   runPluginDocumentAction: (input: RunPluginDocumentActionInput) => Promise<RunPluginDocumentActionResult>
   runPluginUiAction: (input: RunPluginUiActionInput) => Promise<RunPluginUiActionResult>
   getPluginV2Details: (input: GetPluginV2DetailsInput) => Promise<PluginV2Details>
+  updatePluginV2Recipe: (input: UpdatePluginV2RecipeInput) => Promise<void>
   preparePluginV2Rollback: (input: PreparePluginV2RollbackInput) => Promise<PluginV2RollbackPreview>
   resolvePluginV2Rollback: (input: ResolvePluginV2RollbackInput) => Promise<void>
   recoverPluginV2Installation: (input: RecoverPluginV2InstallationInput) => Promise<void>

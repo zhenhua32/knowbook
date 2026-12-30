@@ -6146,6 +6146,12 @@ select:focus-visible {
 .plugin-view-markdown { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .plugin-view-markdown { font: inherit; }
 .plugin-view-badge { background: var(--muted-surface, #eef2f5); border-radius: 999px; display: inline-flex; padding: 2px 8px; }
+.plugin-view-badge.tone-info { background: #e1edff; color: #134e9b; }
+.plugin-view-badge.tone-success { background: #ddf5e9; color: #126040; }
+.plugin-view-badge.tone-warning { background: #fff0c8; color: #844700; }
+:root[data-theme='dark'] .plugin-view-badge.tone-info { background: #21385c; color: #bed8ff; }
+:root[data-theme='dark'] .plugin-view-badge.tone-success { background: #143d34; color: #99e9c1; }
+:root[data-theme='dark'] .plugin-view-badge.tone-warning { background: #513b1c; color: #ffda84; }
 .plugin-view-image { display: block; height: auto; max-width: 100%; object-fit: contain; }
 .plugin-view-list { margin: 0; padding-left: 20px; }
 .plugin-view-table-wrap { max-width: 100%; overflow: auto; }

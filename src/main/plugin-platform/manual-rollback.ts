@@ -62,7 +62,7 @@ export class ManualPluginRollback {
       ...activation, id: grantSetId, grants: state.grants, createdAt: new Date().toISOString()
     })
     try {
-      await this.coordinator.activate({ ...activation, grantSetId, rollbackGuard })
+      await this.coordinator.activate({ ...activation, grantSetId, beforeCommit: rollbackGuard })
     } catch (error) {
       this.repository.revokeGrantSet(grantSetId)
       this.broker.revokeGrantSet(grantSetId)

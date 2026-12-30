@@ -92,6 +92,8 @@ export interface PluginRevisionRecord {
 }
 
 export interface CreatePluginRevisionInput {
+  /** Interactive edits must not replace the pending assistant draft while staging. */
+  preservePending?: boolean
   package: PluginRevisionPackage
   previousRevisionId?: string | null
   staticCheckStatus: PluginStaticCheckStatus
@@ -598,11 +600,13 @@ export class SqlitePluginPlatformRepository {
         )
       }
 
-      this.db.prepare(`
-        UPDATE plugin_definitions
-        SET pending_revision_id = ?, updated_at = ?
-        WHERE id = ?
-      `).run(revisionPackage.revisionId, now, definition.id)
+      if (!input.preservePending) {
+        this.db.prepare(`
+          UPDATE plugin_definitions
+          SET pending_revision_id = ?, updated_at = ?
+          WHERE id = ?
+        `).run(revisionPackage.revisionId, now, definition.id)
+      }
       return this.requireRevision(revisionPackage.revisionId)
     })
 

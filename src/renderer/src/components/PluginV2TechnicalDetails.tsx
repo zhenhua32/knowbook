@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { PluginV2Details, PluginV2RollbackPreview } from '@shared/contracts'
 import { notify } from '../notify'
 import { ConfirmationDialog } from './ConfirmationDialog'
+import { PluginRecipeSettingsForm } from './PluginRecipeSettingsForm'
 
 type PluginV2TechnicalDetailsProps = {
   details: PluginV2Details | null
@@ -85,6 +86,11 @@ export function PluginV2TechnicalDetails({
 
   return (
     <div className="plugin-technical-details">
+      {details.recipeSettings && details.currentRevisionId && (
+        <PluginRecipeSettingsForm key={details.pluginId} pluginId={details.pluginId}
+          revisionId={details.currentRevisionId} settings={details.recipeSettings}
+          disabled={loading || preparing || !!review || !allowRollback} isZh={isZh} onReload={onReload} />
+      )}
       <details open>
         <summary>
           <span>{isZh ? '当前权限' : 'Current permissions'}</span>

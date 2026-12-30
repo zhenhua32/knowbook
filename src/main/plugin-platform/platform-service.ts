@@ -34,6 +34,8 @@ import type {
 import { installMarketplacePluginPackage } from './marketplace-installer'
 import { SharedPluginTransfer } from './shared-plugin-transfer'
 import { ManualPluginRollback } from './manual-rollback'
+import { editableSettings, updateRecipe } from './recipe-configuration'
+import type { UpdatePluginV2RecipeInput } from '@shared/contracts'
 import type { ResolveSharedPluginInput, SharedPluginPreview } from '@shared/plugin-sharing'
 import type {
   DocumentBlockDraft, DocumentDetail, PluginV2Details, PluginV2InstallationSummary,
@@ -573,7 +575,11 @@ export class PluginPlatformV2Service {
       ? revisions.find((revision) => revision.id === installation.currentRevisionId)
         ?? this.store.pluginPlatform.getRevision(installation.currentRevisionId)
       : null
+    const recipeSettings = currentRevision && installation.enabled && !installation.quarantined && installation.activeRunId
+      && this.store.pluginPlatform.getDefinition(pluginId)?.source === 'dynamic'
+      ? editableSettings(this.revisions, currentRevision.id) : null
     return {
+      ...(recipeSettings ? { recipeSettings } : {}),
       pluginId,
       currentRevisionId: installation.currentRevisionId,
       pendingRevisionId: this.store.pluginPlatform.getDefinition(pluginId)?.pendingRevisionId,
@@ -606,6 +612,16 @@ export class PluginPlatformV2Service {
   prepareWorkspaceRollback(input: PreparePluginV2RollbackInput) {
     this.assertUsable()
     return this.rollback.prepare(input)
+  }
+
+  async updateWorkspaceRecipe(input: UpdatePluginV2RecipeInput): Promise<void> {
+    this.assertUsable()
+    return updateRecipe(input, {
+      repository: this.store.pluginPlatform, revisions: this.revisions, scope: this.getWorkspaceScope(),
+      coordinator: this.coordinator, broker: this.broker,
+      validate: candidate => this.assessRevision(candidate, true),
+      assertUsable: () => this.assertUsable()
+    })
   }
 
   async resolveWorkspaceRollback(input: ResolvePluginV2RollbackInput): Promise<void> {

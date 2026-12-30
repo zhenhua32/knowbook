@@ -6,7 +6,7 @@ import { buildPluginRevisionPackage, canonicalJson } from '../plugin-platform/re
 import { parsePluginRuntimeJson } from '../plugin-platform/runtime-json'
 
 export const RECIPE_KINDS = ['writing-overview', 'note-template', 'reading-check'] as const
-const recipeFields = ['kind', 'name', 'language', 'pluginId', 'previousRevisionId', 'buttonLabel']
+const recipeFields = ['kind', 'name', 'language', 'pluginId', 'previousRevisionId', 'buttonLabel', 'badgeTone']
 const customRecipeError = 'This revision has custom code, settings or assets. Use plugins.preview_revision and make a minimal edit with plugins.define_revision, preserving unrelated changes.'
 
 function text(value: PluginJsonValue | undefined, field: string): string {
@@ -161,6 +161,12 @@ function renderRecipe(input: Record<string, PluginJsonValue>, id: string, versio
       const message = config.language === 'zh-CN' ? '约 ' + minutes + ' 分钟 · ' + tasks + ' 项待办未完成' : 'About ' + minutes + ' min · ' + tasks + ' open tasks';`
   }
   const documentAction = kind === 'reading-check'
+  const { badgeTone } = input
+  if (badgeTone !== undefined && (documentAction ||
+    (badgeTone !== 'default' && badgeTone !== 'info' && badgeTone !== 'success' && badgeTone !== 'warning'))) {
+    throw new Error('Unsupported dashboard badge color.')
+  }
+  const badge = badgeTone && badgeTone !== 'default' ? { tone: badgeTone } : {}
   if (input.buttonLabel !== undefined) {
     if (documentAction) throw new Error('Reading checks use the plugin name as their action label.')
     label = text(input.buttonLabel, 'buttonLabel')
@@ -171,14 +177,18 @@ function renderRecipe(input: Record<string, PluginJsonValue>, id: string, versio
     ? { descriptor: { slot: 'document.action', id: 'check' }, value: { label, description, handlerId: handler } }
     : { descriptor: { slot: 'workspace.dashboard', id: 'card' }, value: { kind: 'view', view: { version: 1, root: {
       type: 'stack', gap: 8, children: [
-        { type: 'badge', label: name }, { type: 'text', text: description, tone: 'muted' },
+        { type: 'badge', label: name, ...badge }, { type: 'text', text: description, tone: 'muted' },
         { type: 'button', label, variant: 'primary', action: { handler } }
       ]
     } } } }
   return {
     manifest: { schemaVersion: 2, apiVersion: '2', worker: 'worker.js', version, id, name, description,
       permissions, standardModules: [{ id: '@knowbook/std/plugin', version: '1.0.0' }] },
-    views: input.buttonLabel === undefined ? data : { ...data, buttonLabel: label },
+    views: {
+      ...data,
+      ...(input.buttonLabel === undefined ? {} : { buttonLabel: label }),
+      ...(badge.tone ? { badgeTone: badge.tone } : {})
+    },
     workerSource: `import { definePlugin, callCapability } from '@knowbook/std/plugin';
 const config = ${JSON.stringify(data)};
 export default definePlugin({

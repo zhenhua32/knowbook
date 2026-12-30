@@ -67,6 +67,7 @@ import type {
   SavedWorkspaceSearch,
   SaveWorkspaceSearchInput,
   GetPluginV2DetailsInput,
+  UpdatePluginV2RecipeInput,
   HomeData,
   HomeDataIpcPayload,
   InvokeSystemPluginMainInput,
@@ -2134,6 +2135,14 @@ function registerIpcHandlers(): void {
     _event,
     input: GetPluginV2DetailsInput
   ): PluginV2Details => pluginPlatformV2.getWorkspacePluginDetails(input.pluginId))
+
+  ipcMain.handle('knowbook:update-plugin-v2-recipe', async (_event, input: UpdatePluginV2RecipeInput) => {
+    try {
+      await pluginPlatformV2.updateWorkspaceRecipe(input)
+    } finally {
+      pluginMutationNotifier.notify()
+    }
+  })
 
   ipcMain.handle('knowbook:prepare-plugin-v2-rollback', (_event, input: PreparePluginV2RollbackInput) =>
     pluginPlatformV2.prepareWorkspaceRollback(input))
