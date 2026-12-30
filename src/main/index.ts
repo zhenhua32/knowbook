@@ -734,6 +734,7 @@ function initializeServices(emptyReceiver: boolean): void {
     store,
     join(userDataRoot, 'storage', 'plugin-revisions-v2'),
     {
+      shareKeyRoot: join(userDataRoot, 'private', 'plugin-share-keys'),
       workspaceId: LOCAL_WORKSPACE_ID,
       runtimeFactory: new QuickJsWasiPluginRuntimeFactory(),
       preparePluginUi,
@@ -2218,6 +2219,8 @@ function registerIpcHandlers(): void {
     if (choice.canceled || !choice.filePaths[0]) return null
     return pluginPlatformV2.prepareSharedPlugin(await readPluginShare(choice.filePaths[0]), zh)
   })
+  ipcMain.handle('knowbook:preview-shared-plugin-upgrade', (_event, input: import('../shared/plugin-sharing').PreviewSharedPluginUpgradeInput) =>
+    pluginPlatformV2.previewSharedPluginUpgrade(input))
   ipcMain.handle('knowbook:resolve-shared-plugin', async (_event, input: ResolveSharedPluginInput) => {
     try {
       return await pluginPlatformV2.resolveSharedPlugin(input)

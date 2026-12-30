@@ -54,6 +54,13 @@ export type PluginRunStatus =
   | 'stopped'
   | 'failed'
 
+export interface PluginShareOrigin {
+  sourceKey: string
+  sourcePluginId: string
+  sourceRevisionId: string
+  baselineJson: string
+}
+
 export interface PluginDefinitionRecord {
   id: string
   name: string
@@ -501,6 +508,22 @@ export class SqlitePluginPlatformRepository {
     const id = normalizeId(pluginId, 'Plugin id')
     const row = this.db.prepare('SELECT * FROM plugin_definitions WHERE id = ?').get(id) as DefinitionRow | undefined
     return row ? mapDefinition(row) : null
+  }
+
+  listSharedCopies(sourceKey: string, sourcePluginId: string): { pluginId: string; baseRevisionId: string }[] {
+    return this.db.prepare(`
+      SELECT plugin_id AS pluginId, source_revision_id AS baseRevisionId FROM plugin_share_origins
+      WHERE source_key = ? AND source_plugin_id = ? ORDER BY plugin_id
+    `).all(sourceKey, sourcePluginId) as { pluginId: string; baseRevisionId: string }[]
+  }
+
+  getShareOrigin(pluginId: string): PluginShareOrigin | null {
+    const row = this.db.prepare(`
+      SELECT source_key AS sourceKey, source_plugin_id AS sourcePluginId,
+             source_revision_id AS sourceRevisionId, baseline_json AS baselineJson
+      FROM plugin_share_origins WHERE plugin_id = ?
+    `).get(pluginId) as PluginShareOrigin | undefined
+    return row ?? null
   }
 
   listDefinitions(): PluginDefinitionRecord[] {
@@ -1053,7 +1076,8 @@ export class SqlitePluginPlatformRepository {
     runId: string,
     epoch: number,
     expectedPreviousRunId?: string | null,
-    stateMigration?: PluginStateMigrationInput
+    stateMigration?: PluginStateMigrationInput,
+    shareOrigin?: PluginShareOrigin
   ): PluginRunCommitResult {
     const id = normalizeId(runId, 'Plugin run id', 500)
     if (!Number.isSafeInteger(epoch) || epoch < 1) {
@@ -1106,6 +1130,15 @@ export class SqlitePluginPlatformRepository {
               updated_at = ?
           WHERE id = ?
         `).run(run.revisionId, id, run.grantSetId, now, installation.id)
+      }
+      if (shareOrigin) {
+        // Advance the three-way merge base atomically with the installed revision.
+        this.db.prepare(`
+          INSERT INTO plugin_share_origins (plugin_id, source_key, source_plugin_id, source_revision_id, baseline_json)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(plugin_id) DO UPDATE SET
+            source_revision_id = excluded.source_revision_id, baseline_json = excluded.baseline_json
+        `).run(run.pluginId, shareOrigin.sourceKey, shareOrigin.sourcePluginId, shareOrigin.sourceRevisionId, shareOrigin.baselineJson)
       }
       return { run: this.requireRun(id), previousRunId }
     })

@@ -265,10 +265,19 @@ test('workspace plugins expand one inline detail at a time and retain independen
       getPluginV2Details: async () => null,
       prepareSharedPlugin: async () => ({
         requestId: 'import', revisionId: 'revision-1', originalPluginId: 'original', originalRevisionId: 'original-v1',
+        sourceKey: 'source', upgrades: [{ pluginId: 'shared.copy', name: 'My copy', fromRevisionId: 'old', baseRevisionId: 'base' }],
         manifest: { id: dynamicPlugin.pluginId, name: dynamicPlugin.name, version: '1.0.0', permissions: [] },
         sizeBytes: 10, assetPaths: [], warnings: [], workerSource: 'export {}'
       }),
-      resolveSharedPlugin: async () => dynamicPlugin.pluginId,
+      previewSharedPluginUpgrade: async (input: { choices: Record<string, string> }) => ({
+        retained: ['recipe/buttonLabel'], incoming: [], addedPermissions: ['documents.read@1'], removedPermissions: [],
+        conflicts: [{ path: 'recipe/days', base: '7', local: '14', incoming: '30' }],
+        ...(input.choices['recipe/days'] === 'incoming' ? { candidate: {
+          revisionId: 'merged', manifest: { id: 'shared.copy', name: 'Merged', permissions: [] },
+          sizeBytes: 10, assetPaths: [], warnings: [], workerSource: 'export {}'
+        } } : {})
+      }),
+      resolveSharedPlugin: async (input: unknown) => { transfers.push(input); return dynamicPlugin.pluginId },
       listAssistantSessions: async () => [...sessions],
       createAssistantSession: async (request: CreateAssistantSessionRequest) => {
         created.push(request)
@@ -281,6 +290,7 @@ test('workspace plugins expand one inline detail at a time and retain independen
       onAssistantSessionChanged: () => () => {}
     }, configurable: true
   })
+  const transfers: unknown[] = []
   const calls: unknown[] = []
   const { createRoot } = await import('react-dom/client')
   const root = createRoot(dom.window.document.getElementById('root')!)
@@ -436,6 +446,22 @@ test('workspace plugins expand one inline detail at a time and retain independen
     await act(async () => renderSection({ pluginV2Installations: [{ ...dynamicPlugin, sharedCopy: true, pendingRevisionId: 'failed-draft' }] }))
     await act(async () => button('Import plugin').click())
     await act(async () => button('Grant and install copy').click())
+    assert.deepEqual(transfers, [{ requestId: 'import', revisionId: 'revision-1', decision: 'confirm' }])
+    await act(async () => button('Import plugin').click())
+    const target = document.querySelector<HTMLSelectElement>('select[name=upgradeTarget]')!
+    assert.equal(target.value, '')
+    await act(async () => {
+      target.value = 'shared.copy'
+      target.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+    })
+    const upgrade = () => button('Grant and update copy')
+    assert.ok(upgrade().disabled)
+    await act(async () => document.querySelector<HTMLInputElement>('.plugin-share-upgrade input[value=incoming]')!.click())
+    assert.ok(upgrade().disabled)
+    await act(async () => document.querySelector<HTMLInputElement>('.plugin-share-accept input')!.click())
+    await act(async () => upgrade().click())
+    assert.deepEqual(transfers[1], { requestId: 'import', revisionId: 'merged', decision: 'confirm',
+      upgrade: { pluginId: 'shared.copy', fromRevisionId: 'old', addedPermissions: ['documents.read@1'] } })
     const feedback = () => document.querySelector('.plugin-share-feedback span')?.textContent ?? ''
     assert.match(feedback(), /Dynamic notes/)
     await act(async () => button('Customize with AI').click())

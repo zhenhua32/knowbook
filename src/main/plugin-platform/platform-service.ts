@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { readEditableRecipe } from '../assistant/plugin-recipes'
 import type { AssistantSessionId } from '@shared/assistant-session'
 import type {
   PluginActiveOwner,
@@ -85,6 +87,7 @@ type PluginEventQueue = {
 }
 
 export interface PluginPlatformV2ServiceOptions extends CorePluginCapabilityHooks {
+  shareKeyRoot?: string
   workspaceId: string
   runtimeFactory: NoNodePluginRuntimeFactory
   marketplacePublishers?: readonly TrustedMarketplacePublisher[]
@@ -175,6 +178,8 @@ export class PluginPlatformV2Service {
       { assessRevision: (revision, recipe) => this.assessRevision(revision, recipe) }
     )
     this.sharing = new SharedPluginTransfer({
+      keyRoot: options.shareKeyRoot ?? join(revisionRoot, 'private-share-keys'),
+      assess: revision => this.assessRevision(revision, !!readEditableRecipe(revision)),
       store, revisions: this.revisions, validator: this.validator,
       scope: this.getWorkspaceScope(), broker: this.broker, coordinator: this.coordinator
     })
@@ -756,6 +761,11 @@ export class PluginPlatformV2Service {
   prepareSharedPlugin(content: string, isZh = true): Promise<SharedPluginPreview> {
     this.assertUsable()
     return this.sharing.prepare(content, isZh)
+  }
+
+  previewSharedPluginUpgrade(input: import('@shared/plugin-sharing').PreviewSharedPluginUpgradeInput) {
+    this.assertUsable()
+    return this.sharing.previewUpgrade(input)
   }
 
   resolveSharedPlugin(input: ResolveSharedPluginInput): Promise<string | null> {

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PluginV2InstallationSummary } from '@shared/contracts'
-import type { SharedPluginPreview } from '@shared/plugin-sharing'
+import type { SharedPluginContent, SharedPluginPreview, SharedPluginTarget, SharedPluginUpgradePreview } from '@shared/plugin-sharing'
 
 type Review = { kind: 'import'; preview: SharedPluginPreview } | { kind: 'export'; plugin: PluginV2InstallationSummary }
 type Result = { message: string; pluginId?: string; error?: boolean }
+type Choices = Record<string, 'local' | 'incoming'>
+type Upgrade = { target: SharedPluginTarget; choices: Choices; report?: SharedPluginUpgradePreview; error?: string }
 
 const effects: Record<string, [string, string]> = {
   'documents.statistics': ['读取文档统计', 'Read document counts'],
@@ -18,17 +20,12 @@ const effects: Record<string, [string, string]> = {
   'ai.automation.summarize-document': ['将文档交给已配置的 AI 服务生成摘要', 'Send notes to the configured AI service for summaries']
 }
 
-function ImportReview({ preview, zh }: { preview: SharedPluginPreview; zh: boolean }) {
+function ImportReview({ preview, zh }: { preview: SharedPluginContent; zh: boolean }) {
   const { manifest } = preview
   return <>
-    <p className="plugin-share-warning">{zh
-      ? '这是一份未签名的 v2 分享包。核对来源和权限后再安装。确认后立即在沙箱中启用独立副本，原插件和数据不受影响。'
-      : 'This v2 file is unsigned. Check its origin and permissions. Confirmation immediately enables a separate sandboxed copy without replacing an existing plugin.'}</p>
     <h4>{manifest.name} · {manifest.version}</h4>
     <p>{manifest.description}</p>
     <dl>
-      <dt>{zh ? '原插件 ID' : 'Original ID'}</dt><dd><code>{preview.originalPluginId}</code></dd>
-      <dt>{zh ? '原版本' : 'Original revision'}</dt><dd><code>{preview.originalRevisionId}</code></dd>
       <dt>{zh ? '本地副本 ID' : 'Local copy ID'}</dt><dd><code>{manifest.id}</code></dd>
       <dt>{zh ? '待启用版本' : 'Revision to activate'}</dt><dd><code>{preview.revisionId}</code></dd>
     </dl>
@@ -48,11 +45,48 @@ function ImportReview({ preview, zh }: { preview: SharedPluginPreview; zh: boole
   </>
 }
 
+function UpgradeReview({ upgrade, zh, busy, choose }: {
+  upgrade: Upgrade; zh: boolean; busy: boolean; choose: (choices: Choices) => void
+}) {
+  const { target, choices, report } = upgrade
+  return <div className="plugin-share-upgrade">
+    <p>{zh ? '合并到所选副本并沿用它的数据。请核对本地改动、源码和权限。' :
+      'Merge into this copy and keep its storage. Check local changes, code and permissions.'}</p>
+    <dl>
+      <dt>{zh ? '上次导入' : 'Previous import'}</dt><dd><code>{target.baseRevisionId}</code></dd>
+      <dt>{zh ? '当前副本' : 'Current revision'}</dt><dd><code>{target.fromRevisionId}</code></dd>
+      {!!report?.retained.length && <><dt>{zh ? '保留本地' : 'Keep local'}</dt><dd>{report.retained.join(' · ')}</dd></>}
+      {!!report?.incoming.length && <><dt>{zh ? '接收更新' : 'Apply updates'}</dt><dd>{report.incoming.join(' · ')}</dd></>}
+      {!!report?.removedPermissions.length && <><dt>{zh ? '移除权限' : 'Remove permissions'}</dt>
+        <dd>{report.removedPermissions.join(' · ')}</dd></>}
+    </dl>
+    {report?.workerConflict && <details>
+      <summary>{zh ? '对比脚本冲突' : 'Review worker conflict'}</summary>
+      <p>{zh ? '本地脚本' : 'Local worker'}</p><pre dir="ltr">{report.workerConflict.local}</pre>
+      <p>{zh ? '分享包脚本' : 'Incoming worker'}</p><pre dir="ltr">{report.workerConflict.incoming}</pre>
+    </details>}
+    {report?.conflicts.map(conflict => <fieldset disabled={busy} key={conflict.path}>
+      <legend>{zh ? '冲突' : 'Conflict'} · {conflict.path}</legend>
+      <small>{zh ? '上次导入' : 'Previous import'} · {conflict.base}</small>
+      {(['local', 'incoming'] as const).map(side => <label key={side}>
+        <input type="radio" name={conflict.path} value={side} checked={choices[conflict.path] === side}
+          onChange={() => choose({ ...choices, [conflict.path]: side })} />
+        <span>{side === 'local' ? (zh ? '保留本地' : 'Keep local') : (zh ? '接收更新' : 'Take incoming')}
+          {' · '}{conflict[side]}</span>
+      </label>)}
+    </fieldset>)}
+    {upgrade.error && <p className="plugin-share-warning" role="alert">{upgrade.error}</p>}
+    {busy && <p role="status">{zh ? '正在校验合并结果…' : 'Checking merge…'}</p>}
+  </div>
+}
+
 export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed: () => void) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [review, setReview] = useState<Review | null>(null)
   const [result, setResult] = useState<Result | null>(null)
   const [busy, setBusy] = useState(false)
+  const [upgrade, setUpgrade] = useState<Upgrade | null>(null)
+  const [accepted, setAccepted] = useState(false)
   const active = useRef(false)
   const sequence = useRef(0)
   useEffect(() => {
@@ -71,6 +105,8 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
     const seq = sequence.current
     setBusy(true)
     setResult(null)
+    setUpgrade(null)
+    setAccepted(false)
     try {
       const preview = await window.knowbook.prepareSharedPlugin()
       if (preview && sequence.current === seq) setReview({ kind: 'import', preview })
@@ -81,17 +117,47 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
     } catch (reason) { failure(reason) }
     finally { active.current = false; setBusy(false) }
   }
+  async function selectTarget(target?: SharedPluginTarget, choices: Choices = {}) {
+    if (active.current || review?.kind !== 'import') return
+    setAccepted(false)
+    if (!target) { setUpgrade(null); return }
+    const draft = { target, choices }
+    const report = upgrade?.target.pluginId === target.pluginId && upgrade.report
+      ? { ...upgrade.report, candidate: undefined } : undefined
+    active.current = true
+    setBusy(true)
+    setUpgrade({ ...draft, report })
+    try {
+      const next = await window.knowbook.previewSharedPluginUpgrade({
+        requestId: review.preview.requestId, pluginId: target.pluginId, fromRevisionId: target.fromRevisionId, choices
+      })
+      setUpgrade({ ...draft, report: next })
+    } catch (error) {
+      setUpgrade({ ...draft, report, error: error instanceof Error ? error.message : String(error) })
+    } finally { active.current = false; setBusy(false) }
+  }
+  const merging = review?.kind === 'import' && !!upgrade
+  const canMerge = !!upgrade?.report?.candidate && (!upgrade.report.addedPermissions.length || accepted)
   async function finish(confirm: boolean) {
     if (!review || active.current || (inventoryBusy && confirm)) return
+    if (confirm && merging && !canMerge) return
     active.current = true
     setBusy(true)
     try {
       if (review.kind === 'import') {
         const { requestId, revisionId } = review.preview
-        const pluginId = await window.knowbook.resolveSharedPlugin({ requestId, revisionId, decision: confirm ? 'confirm' : 'cancel' })
+        const update = confirm && upgrade?.report?.candidate ? upgrade : null
+        const pluginId = await window.knowbook.resolveSharedPlugin({
+          requestId, revisionId: update?.report?.candidate?.revisionId ?? revisionId, decision: confirm ? 'confirm' : 'cancel',
+          ...(update && { upgrade: {
+            pluginId: update.target.pluginId, fromRevisionId: update.target.fromRevisionId,
+            addedPermissions: update.report?.addedPermissions
+          } })
+        })
         if (confirm && pluginId) {
           installed()
-          setResult({ pluginId, message: zh ? '已导入独立副本' : 'Imported independent copy' })
+          setResult({ pluginId, message: update ? (zh ? '已合并并升级副本' : 'Merged and updated copy') :
+            (zh ? '已导入独立副本' : 'Imported independent copy') })
         }
       } else if (confirm && review.plugin.currentRevisionId) {
         const path = await window.knowbook.exportSharedPlugin({
@@ -120,18 +186,54 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
       <header><h3 id="plugin-transfer-title">{importing ? (zh ? '检查分享包' : 'Review shared plugin') : (zh ? '导出分享包' : 'Export plugin')}</h3>
         <button aria-label={zh ? '关闭' : 'Close'} type="button" className="secondary-button" disabled={busy} onClick={close}>×</button></header>
       <div className="plugin-share-body">
-        {review.kind === 'import' ? <ImportReview preview={review.preview} zh={zh} /> : <>
+        {review.kind === 'import' ? <>
+          <p className="plugin-share-warning">{review.preview.sourceKey
+            ? (zh ? '已核对分享密钥，仅用于识别同一来源。请自行确认作者和代码是否可信。'
+              : 'The sharing key verifies continuity only. Check that you trust the sender and the code.')
+            : (zh ? '这是一份未签名的 v2 分享包，仅可安装独立副本。请先核对来源和权限。'
+              : 'This unsigned v2 file can only be installed as a separate copy. Check the sender and permissions.')}</p>
+          <dl>
+            <dt>{zh ? '原插件 ID' : 'Original ID'}</dt><dd><code>{review.preview.originalPluginId}</code></dd>
+            <dt>{zh ? '原版本' : 'Original revision'}</dt><dd><code>{review.preview.originalRevisionId}</code></dd>
+            {review.preview.sourceKey && <><dt>{zh ? '来源指纹' : 'Source fingerprint'}</dt>
+              <dd><code>{review.preview.sourceKey}</code></dd></>}
+          </dl>
+          {!!review.preview.upgrades?.length && <label className="plugin-share-target">
+            {zh ? '导入方式' : 'Import as'}
+            <select disabled={busy} value={upgrade?.target.pluginId ?? ''} name="upgradeTarget"
+              onChange={e => void selectTarget(review.preview.upgrades?.find(item => item.pluginId === e.target.value))}>
+              <option value="">{zh ? '安装独立副本' : 'Install a separate copy'}</option>
+              {review.preview.upgrades.map(item => <option key={item.pluginId} value={item.pluginId}>
+                {zh ? '升级' : 'Update'} · {item.name} · {item.pluginId}
+              </option>)}
+            </select>
+          </label>}
+          {!upgrade && <p>{zh ? '独立副本使用新的 ID 和存储，现有插件保持不变。'
+            : 'A separate copy gets its own ID and storage. Existing plugins stay unchanged.'}</p>}
+          {upgrade ? <>
+            <UpgradeReview upgrade={upgrade} zh={zh} busy={busy} choose={choices => void selectTarget(upgrade.target, choices)} />
+            {upgrade.report?.candidate && <ImportReview preview={upgrade.report.candidate} zh={zh} />}
+            {!!upgrade.report?.candidate && !!upgrade.report.addedPermissions.length &&
+              <label className="plugin-share-warning plugin-share-accept">
+                <input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} />
+                {zh ? '我同意授予新增权限' : 'Allow additional permissions'} · {upgrade.report.addedPermissions.join(' · ')}
+              </label>}
+          </> : <ImportReview preview={review.preview} zh={zh} />}
+        </> : <>
           <h4>{review.plugin.name} · {review.plugin.version}</h4>
           <code>{review.plugin.currentRevisionId}</code>
           <p>{zh ? '导出当前版本的源码、视图、权限声明和资源，不包含运行数据、日志、会话或授权记录。请检查代码中是否写入密钥或私人信息。'
             : 'Export code, views, permission declarations and assets. Storage, logs, chats and grants are excluded. Check the source for embedded secrets and private data.'}</p>
           <p>{zh ? '只会保存本地 .kbplugin.json 文件，不会自动上传。' : 'Saves a local .kbplugin.json file. No upload is performed.'}</p>
+          <p>{zh ? '本机再次导出此插件时，接收方可选择升级先前导入的副本。请保留本机的分享密钥。'
+            : 'Export this plugin on this device again to offer updates. Keep the local sharing key.'}</p>
         </>}
       </div>
       <footer>
         <button className="secondary-button" type="button" disabled={busy} onClick={close}>{zh ? '取消' : 'Cancel'}</button>
-        <button type="button" className="primary-button" disabled={disabled} onClick={() => void finish(true)}>
-          {importing ? zh ? '授权并安装副本' : 'Grant and install copy' : zh ? '保存到本机' : 'Save to computer'}
+        <button type="button" className="primary-button" disabled={disabled || (merging && !canMerge)} onClick={() => void finish(true)}>
+          {merging ? (zh ? '授权并升级副本' : 'Grant and update copy') :
+            importing ? zh ? '授权并安装副本' : 'Grant and install copy' : zh ? '保存到本机' : 'Save to computer'}
         </button>
       </footer>
     </dialog>

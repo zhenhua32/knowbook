@@ -11,6 +11,10 @@ import { readPluginShare, writePluginShare } from '../src/main/plugin-platform/s
 import { assistantSessionId, assistantStepId, assistantToolCallId, assistantTurnId } from '../src/shared/assistant-session'
 import type { PluginRevisionPackageInput, PluginV2Manifest } from '../src/shared/plugin-platform'
 import type { SharedPluginPreview } from '../src/shared/plugin-sharing'
+import { buildPluginRecipe, readEditableRecipe } from '../src/main/assistant/plugin-recipes'
+import { buildPluginRevisionPackage } from '../src/main/plugin-platform/revision-package'
+import { mergeSharedPlugin, shareOrigin } from '../src/main/plugin-platform/shared-plugin-merge'
+import { signSharedRevision } from '../src/main/plugin-platform/share-identity'
 
 const manifest: PluginV2Manifest = {
   schemaVersion: 2, id: 'demo', name: '阅读摘录', version: '1.0.0', apiVersion: '2', worker: 'worker.js',
@@ -79,6 +83,138 @@ async function withWorkspace(run: (fixture: {
 function confirm({ requestId, revisionId }: SharedPluginPreview) {
   return { requestId, revisionId, decision: 'confirm' as const }
 }
+
+test('signed re-export targets only actual copies and merges local button with source period across restart', async () => {
+  await withWorkspace(async ({ service, reopen, store }) => {
+    const recipe = { kind: 'writing-overview', days: 7, language: 'zh-CN', name: '周报' } as const
+    const original = await service.prepareSharedPlugin(createSharedPluginPackage(buildPluginRecipe(recipe)))
+    const sourceId = (await service.resolveSharedPlugin(confirm(original)))!
+    const oldExport = service.exportSharedPlugin(sourceId).content
+    const imported = await service.prepareSharedPlugin(oldExport)
+    assert.ok(imported.sourceKey)
+    assert.deepEqual(imported.upgrades, [])
+    const copyId = (await service.resolveSharedPlugin(confirm(imported)))!
+    assert.notEqual(readSharedPluginPackage(service.exportSharedPlugin(copyId).content).sourceKey, imported.sourceKey)
+    const resumed = await reopen()
+    await resumed.restoreWorkspaceInstallations()
+    assert.equal(resumed.exportSharedPlugin(sourceId).content, oldExport)
+    await resumed.updateWorkspaceRecipe({
+      pluginId: copyId, fromRevisionId: imported.revisionId,
+      settings: { ...recipe, name: imported.manifest.name, buttonLabel: '本机统计', badgeTone: 'success' }
+    })
+    await resumed.updateWorkspaceRecipe({
+      pluginId: sourceId, fromRevisionId: original.revisionId,
+      settings: { ...recipe, name: original.manifest.name, days: 30 }
+    })
+    const upstream = resumed.exportSharedPlugin(sourceId)
+    const newFile = JSON.parse(upstream.content)
+    assert.throws(() => readSharedPluginPackage(JSON.stringify({ ...newFile, proof: JSON.parse(oldExport).proof })), /来源校验/)
+    delete newFile.proof
+    assert.equal((await resumed.prepareSharedPlugin(JSON.stringify(newFile))).upgrades, undefined)
+    const preview = await resumed.prepareSharedPlugin(upstream.content)
+    assert.equal(preview.sourceKey, imported.sourceKey)
+    assert.deepEqual(preview.upgrades!.map(t => t.pluginId), [copyId])
+    const { pluginId, fromRevisionId } = preview.upgrades![0]
+    const request = { requestId: preview.requestId, pluginId, fromRevisionId }
+    await assert.rejects(resumed.previewSharedPluginUpgrade({ ...request, pluginId: sourceId }), /不匹配/)
+    const report = await resumed.previewSharedPluginUpgrade(request)
+    assert.ok(report.retained.includes('recipe/buttonLabel'))
+    assert.ok(report.incoming.includes('recipe/days'))
+    assert.deepEqual(report.conflicts, [])
+    assert.equal(store.pluginPlatform.getDefinition(copyId)?.currentRevisionId, fromRevisionId)
+    assert.ok(report.candidate?.workerSource.includes('本机统计'))
+    const resolution = {
+      ...confirm(preview), revisionId: report.candidate!.revisionId, upgrade: { pluginId, fromRevisionId }
+    }
+    await assert.rejects(resumed.resolveSharedPlugin({ ...resolution, revisionId: preview.revisionId }), /不匹配/)
+    assert.equal(await resumed.resolveSharedPlugin(resolution), copyId)
+    const merged = readEditableRecipe(resumed.revisions.load(resolution.revisionId))!
+    assert.equal(merged.days, 30)
+    assert.equal(merged.buttonLabel, '本机统计')
+    assert.equal(merged.badgeTone, 'success')
+    assert.equal(resumed.exportSharedPlugin(sourceId).revisionId, upstream.revisionId)
+    assert.deepEqual((await resumed.prepareSharedPlugin(upstream.content)).upgrades, [])
+
+    // The next source button edit conflicts with the preserved local customization.
+    await resumed.updateWorkspaceRecipe({
+      pluginId: sourceId, fromRevisionId: upstream.revisionId,
+      settings: { ...recipe, name: original.manifest.name, days: 60, buttonLabel: '上游统计' }
+    })
+    const latest = await resumed.prepareSharedPlugin(resumed.exportSharedPlugin(sourceId).content)
+    const retry = { requestId: latest.requestId, pluginId, fromRevisionId: resolution.revisionId }
+    const conflict = await resumed.previewSharedPluginUpgrade(retry)
+    assert.deepEqual(conflict.conflicts.map(item => item.path), ['recipe/buttonLabel'])
+    assert.equal(conflict.candidate, undefined)
+    const keep = await resumed.previewSharedPluginUpgrade({ ...retry, choices: { 'recipe/buttonLabel': 'local' } })
+    const take = await resumed.previewSharedPluginUpgrade({ ...retry, choices: { 'recipe/buttonLabel': 'incoming' } })
+    assert.ok(keep.candidate!.workerSource.includes('本机统计'))
+    assert.ok(take.candidate!.workerSource.includes('上游统计'))
+    const upgrade = { pluginId, fromRevisionId: resolution.revisionId }
+    await assert.rejects(resumed.resolveSharedPlugin({ ...confirm(latest), revisionId: keep.candidate!.revisionId, upgrade }), /不匹配/)
+    const separate = await resumed.resolveSharedPlugin(confirm(latest))
+    assert.notEqual(separate, copyId)
+    assert.equal(resumed.exportSharedPlugin(copyId).revisionId, resolution.revisionId)
+  })
+})
+
+test('custom merges preserve unrelated edits and require conflict decisions for competing worker changes', () => {
+  const build = (input: Partial<PluginRevisionPackageInput> = {}) => buildPluginRevisionPackage({ ...source, ...input }).package
+  const initial = build({ views: { nested: { color: 'blue', days: 7 } } })
+  const origin = shareOrigin('key', initial, initial)
+  const local = build({ views: { nested: { color: 'green', days: 7 } }, workerSource: source.workerSource + '\n// local' })
+  const incoming = build({ views: { nested: { color: 'blue', days: 30 } }, assets: { 'new.bin': Uint8Array.of(5) } })
+  const { revision } = mergeSharedPlugin(origin, local, incoming)
+  assert.equal(revision!.workerSource, local.workerSource)
+  assert.deepEqual(JSON.parse(JSON.stringify(revision!.views)), { nested: { color: 'green', days: 30 } })
+  assert.deepEqual(Object.keys(revision!.assets), ['new.bin'])
+  const both = build({ ...incoming, workerSource: source.workerSource + '\n// upstream' })
+  assert.equal(mergeSharedPlugin(origin, local, both).revision, undefined)
+  const selected = mergeSharedPlugin(origin, local, both, { 'worker.js': 'incoming' })
+  assert.equal(selected.revision!.workerSource, both.workerSource)
+})
+
+test('same-source updates require explicit extra access and cannot replace a changed installation', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-identity-'))
+  try {
+    const make = (version: string, extra: boolean) => {
+      const permissions = extra ? [...manifest.permissions, { capability: 'documents.read', version: 1 }] : manifest.permissions
+      const pkg = buildPluginRevisionPackage({ ...source, manifest: { ...manifest, version, permissions } }).package
+      return createSharedPluginPackage(pkg, signSharedRevision(root, { id: manifest.id, createdAt: 'test' }, pkg.revisionId))
+    }
+    await withWorkspace(async ({ service, store }) => {
+      const first = await service.prepareSharedPlugin(make('1.0.0', false))
+      const pluginId = (await service.resolveSharedPlugin(confirm(first)))!
+      const newer = make('2.0.0', true)
+      const lookalike = readSharedPluginPackage(newer).revision
+      const untrusted = createSharedPluginPackage(lookalike,
+        signSharedRevision(root, { id: manifest.id, createdAt: 'another identity' }, lookalike.revisionId))
+      assert.deepEqual((await service.prepareSharedPlugin(untrusted)).upgrades, [])
+      const preview = await service.prepareSharedPlugin(newer)
+      const upgrade = { pluginId, fromRevisionId: first.revisionId }
+      const report = await service.previewSharedPluginUpgrade({ requestId: preview.requestId, ...upgrade })
+      assert.deepEqual(report.addedPermissions, ['documents.read@1'])
+      const input = { ...confirm(preview), revisionId: report.candidate!.revisionId, upgrade }
+      await assert.rejects(service.resolveSharedPlugin(input), /新增/)
+      await service.setWorkspacePluginEnabled(pluginId, false)
+      await assert.rejects(service.resolveSharedPlugin({
+        ...input, upgrade: { ...upgrade, addedPermissions: report.addedPermissions }
+      }), /变化/)
+      assert.equal(store.pluginPlatform.getShareOrigin(pluginId)!.sourceRevisionId, first.originalRevisionId)
+      assert.equal(store.pluginPlatform.getDefinition(pluginId)?.currentRevisionId, first.revisionId)
+      await service.setWorkspacePluginEnabled(pluginId, true)
+      const retry = await service.prepareSharedPlugin(newer)
+      const approved = await service.previewSharedPluginUpgrade({ requestId: retry.requestId, ...upgrade })
+      await service.resolveSharedPlugin({
+        ...confirm(retry), revisionId: approved.candidate!.revisionId, upgrade: {
+          ...upgrade, addedPermissions: approved.addedPermissions
+        }
+      })
+      assert.equal(store.pluginPlatform.getShareOrigin(pluginId)!.sourceRevisionId, retry.originalRevisionId)
+      assert.equal(store.pluginPlatform.getDefinition(pluginId)?.currentRevisionId, approved.candidate!.revisionId)
+      assert.ok(service.getWorkspacePluginDetails(pluginId).permissions.some(item => item.capability === 'documents.read'))
+    })
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
 
 test('local share packages preserve immutable v2 code and assets but reject altered contents and metadata', () => {
   const { revision } = readSharedPluginPackage(content)

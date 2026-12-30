@@ -323,6 +323,7 @@ const api: ElectronApi = {
   removePluginV2: (input: RemovePluginV2Input) => ipcRenderer.invoke('knowbook:remove-plugin-v2', input) as Promise<void>,
   exportSharedPlugin: input => ipcRenderer.invoke('knowbook:export-shared-plugin', input) as Promise<string | null>,
   prepareSharedPlugin: () => ipcRenderer.invoke('knowbook:prepare-shared-plugin') as Promise<import('../shared/plugin-sharing').SharedPluginPreview | null>,
+  previewSharedPluginUpgrade: input => ipcRenderer.invoke('knowbook:preview-shared-plugin-upgrade', input) as Promise<import('../shared/plugin-sharing').SharedPluginUpgradePreview>,
   resolveSharedPlugin: input => ipcRenderer.invoke('knowbook:resolve-shared-plugin', input) as Promise<string | null>,
   installMarketplacePluginPackage: (input: MarketplacePluginPackage) => ipcRenderer.invoke('knowbook:install-marketplace-plugin-package', input) as Promise<MarketplacePluginInstallResult>,
   requestSystemPluginInstall: (input: SystemPluginInstallRequestInput) => ipcRenderer.invoke('knowbook:request-system-plugin-install', input) as Promise<SystemPluginInstallRequest>,

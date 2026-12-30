@@ -1,15 +1,26 @@
 import { randomUUID } from 'node:crypto'
-import type { PluginPlatformScope, PluginRevisionPackage } from '@shared/plugin-platform'
-import type { ResolveSharedPluginInput, SharedPluginPreview } from '@shared/plugin-sharing'
+import { isDeepStrictEqual } from 'node:util'
+import type { PluginGrantSet, PluginPlatformScope, PluginRevisionPackage } from '@shared/plugin-platform'
+import type {
+  PreviewSharedPluginUpgradeInput, ResolveSharedPluginInput, SharedPluginContent, SharedPluginPreview,
+  SharedPluginTarget, SharedPluginUpgradePreview
+} from '@shared/plugin-sharing'
 import type { PluginRevisionValidationResult, PluginRevisionValidator } from '../assistant/plugin-authoring-service'
 import type { KnowbookStore } from '../database/store'
 import type { PluginActivationCoordinator } from './activation-coordinator'
 import type { PluginCapabilityBroker } from './capability-broker'
 import { buildPluginRevisionPackage } from './revision-package'
 import type { PluginRevisionStore } from './revision-store'
-import { createSharedPluginPackage, readSharedPluginPackage } from './shared-plugin-package'
+import { checkSharedRevision, createSharedPluginPackage, readSharedPluginPackage } from './shared-plugin-package'
+import { signSharedRevision } from './share-identity'
+import { mergeSharedPlugin, shareOrigin } from './shared-plugin-merge'
+import { readEditableRecipe } from '../assistant/plugin-recipes'
+import type { PluginShareOrigin } from './repository'
+import { getPluginPlatformScopeKey } from './scope'
 
 interface TransferDependencies {
+  keyRoot: string
+  assess: (revision: PluginRevisionPackage) => Promise<PluginRevisionValidationResult>
   store: KnowbookStore
   scope: Extract<PluginPlatformScope, { kind: 'workspace' }>
   revisions: PluginRevisionStore
@@ -19,11 +30,37 @@ interface TransferDependencies {
 }
 
 interface PendingImport {
+  origin?: PluginShareOrigin
+  targets: SharedPluginTarget[]
+  upgrade?: PendingUpgrade
+  attempt: number
   requestId: string
   revision: PluginRevisionPackage
   validation: PluginRevisionValidationResult
   expiresAt: number
   timeout: NodeJS.Timeout
+}
+
+interface PendingUpgrade {
+  addedPermissions: string[]
+  target: SharedPluginTarget
+  installationId: string
+  grant: PluginGrantSet
+  revision: PluginRevisionPackage
+  validation: PluginRevisionValidationResult
+  beforeCommit: () => void
+}
+
+function contentPreview(revision: PluginRevisionPackage, warnings: string[]): SharedPluginContent {
+  return {
+    revisionId: revision.revisionId,
+    manifest: structuredClone(revision.manifest),
+    sizeBytes: revision.sizeBytes,
+    assetPaths: Object.keys(revision.assets),
+    workerSource: revision.workerSource,
+    views: structuredClone(revision.views),
+    warnings
+  }
 }
 
 const PREVIEW_LIFETIME = 10 * 60_000
@@ -52,7 +89,7 @@ export class SharedPluginTransfer {
     if (revision.manifest.id !== definition.id) throw new Error('插件版本与当前安装不匹配。')
     return {
       fileName: `knowbook-${revision.manifest.id}.kbplugin.json`,
-      content: createSharedPluginPackage(revision),
+      content: createSharedPluginPackage(revision, signSharedRevision(this.deps.keyRoot, definition, revision.revisionId)),
       revisionId: revision.revisionId
     }
   }
@@ -60,12 +97,13 @@ export class SharedPluginTransfer {
   async prepare(content: string, isZh = true): Promise<SharedPluginPreview> {
     this.clear()
     const generation = this.generation
-    const { revision: source, warnings } = readSharedPluginPackage(content)
+    const { revision: source, warnings, sourceKey } = readSharedPluginPackage(content)
     // Untrusted shares never supply an installation identity, even when the
     // original ID does not yet exist in this workspace.
     const suffix = isZh ? ' · 副本' : ' · Copy'
     const baseName = source.manifest.name.replace(/ · (?:副本|Copy)$/, '')
-    const name = baseName.slice(0, 200 - suffix.length).replace(/[\uD800-\uDBFF]$/, '') + suffix
+    const limit = readEditableRecipe(source) ? 80 : 200
+    const name = baseName.slice(0, limit - suffix.length).replace(/[\uD800-\uDBFF]$/, '') + suffix
     const revision = buildPluginRevisionPackage({
       ...source, manifest: { ...source.manifest, id: `shared.${randomUUID()}`, name }
     }).package
@@ -79,29 +117,112 @@ export class SharedPluginTransfer {
     const requestId = randomUUID()
     const timeout = setTimeout(() => this.clear(), PREVIEW_LIFETIME)
     timeout.unref()
-    this.pending = { requestId, revision, validation, expiresAt: Date.now() + PREVIEW_LIFETIME, timeout }
+    const origin = sourceKey ? shareOrigin(sourceKey, source, revision) : undefined
+    const targets: SharedPluginTarget[] = []
+    if (origin) {
+      const repo = this.deps.store.pluginPlatform
+      for (const item of repo.listSharedCopies(origin.sourceKey, origin.sourcePluginId)) {
+        const installation = repo.getInstallationForScope(item.pluginId, this.deps.scope)
+        if (item.baseRevisionId === source.revisionId || !installation?.enabled || !installation.activeRunId ||
+            !installation.currentRevisionId || installation.quarantined) continue
+        const local = repo.getRevision(installation.currentRevisionId)
+        if (local) targets.push({ ...item, fromRevisionId: local.id, name: local.manifest.name })
+      }
+    }
+    this.pending = {
+      requestId, revision, validation, origin, targets, attempt: 0, expiresAt: Date.now() + PREVIEW_LIFETIME, timeout
+    }
     return {
       requestId,
       originalPluginId: source.manifest.id,
       originalRevisionId: source.revisionId,
-      revisionId: revision.revisionId,
-      manifest: structuredClone(revision.manifest),
-      sizeBytes: revision.sizeBytes,
-      assetPaths: Object.keys(revision.assets),
-      workerSource: revision.workerSource,
-      views: structuredClone(revision.views),
-      warnings
+      ...(sourceKey && { sourceKey, upgrades: structuredClone(targets) }),
+      ...contentPreview(revision, warnings)
     }
+  }
+
+  async previewUpgrade(input: PreviewSharedPluginUpgradeInput): Promise<SharedPluginUpgradePreview> {
+    const pending = this.pending
+    const target = pending?.targets.find(t => t.pluginId === input?.pluginId && t.fromRevisionId === input.fromRevisionId)
+    if (!pending?.origin || !target || input.requestId !== pending.requestId || Date.now() >= pending.expiresAt) {
+      throw new Error('升级目标与分享包不匹配，请重新预览。')
+    }
+    const attempt = ++pending.attempt
+    pending.upgrade = undefined
+    const { store, scope, revisions } = this.deps
+    const repo = store.pluginPlatform
+    const { pluginId, fromRevisionId } = target
+    const base = repo.getShareOrigin(pluginId)
+    const installation = repo.getInstallationForScope(pluginId, scope)
+    const definition = repo.getDefinition(pluginId)
+    const grant = installation?.currentGrantSetId && repo.getGrantSet(installation.currentGrantSetId)
+    if (!pluginId.startsWith('shared.') || definition?.source !== 'dynamic' || definition.createdSessionId ||
+        !base || base.sourceKey !== pending.origin.sourceKey || base.sourcePluginId !== pending.origin.sourcePluginId ||
+        base.sourceRevisionId !== target.baseRevisionId || !installation?.enabled || !installation.activeRunId ||
+        installation.quarantined || installation.currentRevisionId !== fromRevisionId ||
+        !grant || grant.pluginId !== pluginId || grant.revisionId !== fromRevisionId ||
+        (grant.installationId && grant.installationId !== installation.id) ||
+        getPluginPlatformScopeKey(grant.scope) !== getPluginPlatformScopeKey(scope)) {
+      throw new Error('副本或授权已变化，请重新预览。')
+    }
+    if (definition.pendingRevisionId || installation.pendingRevisionId) {
+      throw new Error('此副本有尚未应用的草稿，请先处理草稿或另存独立副本。')
+    }
+    const beforeCommit = () => {
+      if (!isDeepStrictEqual(installation, repo.getInstallationForScope(pluginId, scope)) ||
+          !isDeepStrictEqual(definition, repo.getDefinition(pluginId)) ||
+          !isDeepStrictEqual(base, repo.getShareOrigin(pluginId)) ||
+          !isDeepStrictEqual(grant, repo.getGrantSet(grant.id)) ||
+          (grant.expiresAt && Date.parse(grant.expiresAt) <= Date.now())) {
+        throw new Error('副本、来源或授权已变化，请重新预览。')
+      }
+    }
+    const { report, revision } = mergeSharedPlugin(base, revisions.load(fromRevisionId), pending.revision, input.choices)
+    if (!revision) return report
+    this.checkPermissions(revision)
+    // The merged combination has never been vetted as a package.
+    const warnings = checkSharedRevision(revision)
+    const validation = await this.deps.assess(revision)
+    if (this.pending !== pending || attempt !== pending.attempt || Date.now() >= pending.expiresAt) {
+      throw new Error('合并预览已失效，请重试。')
+    }
+    beforeCommit()
+    if (validation.status === 'failed') throw new Error('合并后的插件未通过校验，请调整冲突选择或另存独立副本。')
+    const trial = Array.isArray(validation.diagnostics) ? validation.diagnostics[0] : null
+    if (trial && typeof trial === 'object' && !Array.isArray(trial) && trial.code === 'acceptance-partial') {
+      warnings.push('隔离试运行仅覆盖部分动作，请核对未测试的行为。')
+    }
+    if (validation.status === 'warning') warnings.push(JSON.stringify(validation.diagnostics).slice(0, 500))
+    const permission = (item: { capability: string; version: number }) => item.capability + '@' + item.version
+    const previous = grant.grants.map(permission)
+    const next = revision.manifest.permissions.map(permission)
+    report.addedPermissions = next.filter(item => !previous.includes(item))
+    report.removedPermissions = previous.filter(item => !next.includes(item))
+    report.candidate = contentPreview(revision, warnings)
+    pending.upgrade = {
+      target, installationId: installation.id, grant, revision, validation, beforeCommit,
+      addedPermissions: [...report.addedPermissions]
+    }
+    return report
   }
 
   async resolve(input: ResolveSharedPluginInput): Promise<string | null> {
     const pending = this.pending
-    if (!pending || input?.requestId !== pending.requestId || input.revisionId !== pending.revision.revisionId ||
+    const update = input?.upgrade ? pending?.upgrade : undefined
+    if (!pending || input?.requestId !== pending.requestId ||
+      (input.upgrade ? !update || input.upgrade.pluginId !== update.target.pluginId ||
+        input.upgrade.fromRevisionId !== update.target.fromRevisionId || input.revisionId !== update.revision.revisionId
+        : input.revisionId !== pending.revision.revisionId) ||
       Date.now() >= pending.expiresAt || (input.decision !== 'confirm' && input.decision !== 'cancel')) {
       throw new Error('分享包预览已过期或与确认的版本不匹配，请重新预览。')
     }
+    if (update && input.decision === 'confirm' &&
+        !isDeepStrictEqual(update.addedPermissions, input.upgrade?.addedPermissions ?? [])) {
+      throw new Error('请先核对并同意本次升级新增的全部权限。')
+    }
     this.clear()
     if (input.decision === 'cancel') return null
+    if (update) return this.installUpgrade(update, pending.origin!)
 
     const { store, scope, revisions, broker, coordinator } = this.deps
     const repository = store.pluginPlatform
@@ -127,7 +248,9 @@ export class SharedPluginTransfer {
           createdAt: new Date().toISOString()
         })
       })
-      await coordinator.activate({ pluginId, revisionId: published.revisionId, installationId, scope, grantSetId })
+      await coordinator.activate({
+        pluginId, revisionId: published.revisionId, installationId, scope, grantSetId, shareOrigin: pending.origin
+      })
       return pluginId
     } catch (error) {
       broker.revokeGrantSet(grantSetId)
@@ -138,6 +261,38 @@ export class SharedPluginTransfer {
         repository.deleteDefinition(pluginId)
       }
       if (!repository.getRevision(published.revisionId)) revisions.remove(published.revisionId)
+      throw error
+    }
+  }
+
+  private async installUpgrade(update: PendingUpgrade, origin: PluginShareOrigin): Promise<string> {
+    const { store, scope, revisions, broker, coordinator } = this.deps
+    const repo = store.pluginPlatform
+    const { revision, installationId, grant, validation, beforeCommit } = update
+    const { pluginId, fromRevisionId } = update.target
+    beforeCommit()
+    this.checkPermissions(revision)
+    const published = revisions.publish(revision)
+    if (published.revisionId !== revision.revisionId) throw new Error('合并版本与预览不一致。')
+    const grantSetId = randomUUID()
+    const activation = { pluginId, revisionId: published.revisionId, installationId, scope }
+    store.runInTransaction(() => {
+      repo.createRevision({
+        package: published, previousRevisionId: fromRevisionId, preservePending: true,
+        staticCheckStatus: validation.status, staticCheckDiagnostics: validation.diagnostics
+      })
+      repo.createGrantSet({
+        ...activation, id: grantSetId, createdAt: new Date().toISOString(), expiresAt: grant.expiresAt,
+        grants: revision.manifest.permissions.map(({ capability, version }) =>
+          grant.grants.find(item => item.capability === capability && item.version === version) ?? { capability, version })
+      })
+    })
+    try {
+      await coordinator.activate({ ...activation, grantSetId, beforeCommit, shareOrigin: origin })
+      return pluginId
+    } catch (error) {
+      broker.revokeGrantSet(grantSetId)
+      repo.revokeGrantSet(grantSetId)
       throw error
     }
   }

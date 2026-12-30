@@ -87,6 +87,7 @@ export interface ActivatePluginRevisionInput {
   grantSetId: string
   scope: PluginPlatformScope
   installationId?: string
+  shareOrigin?: import('./repository').PluginShareOrigin
   runId?: string
   drainTimeoutMs?: number
 }
@@ -243,7 +244,8 @@ export class PluginActivationCoordinator {
           run.id,
           owner.epoch,
           previousOwner?.runId ?? null,
-          stateMigration ?? undefined
+          stateMigration ?? undefined,
+          input.shareOrigin
         )
       })
 

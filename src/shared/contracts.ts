@@ -1203,6 +1203,9 @@ export interface ElectronApi {
   removePluginV2: (input: RemovePluginV2Input) => Promise<void>
   exportSharedPlugin: (input: { pluginId: string; revisionId: string }) => Promise<string | null>
   prepareSharedPlugin: () => Promise<import('./plugin-sharing').SharedPluginPreview | null>
+  previewSharedPluginUpgrade: (
+    input: import('./plugin-sharing').PreviewSharedPluginUpgradeInput
+  ) => Promise<import('./plugin-sharing').SharedPluginUpgradePreview>
   resolveSharedPlugin: (input: import('./plugin-sharing').ResolveSharedPluginInput) => Promise<string | null>
   installMarketplacePluginPackage: (input: MarketplacePluginPackage) => Promise<MarketplacePluginInstallResult>
   requestSystemPluginInstall: (input: SystemPluginInstallRequestInput) => Promise<SystemPluginInstallRequest>
