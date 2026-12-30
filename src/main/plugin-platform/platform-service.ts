@@ -177,6 +177,16 @@ export class PluginPlatformV2Service {
   /** Activates host-shipped, reviewed revisions without a conversational approval prompt. */
   async activateBuiltinPlugins(): Promise<void> {
     this.assertUsable()
+    // Discover older failed first attempts without ever running them.
+    const repo = this.store.pluginPlatform
+    for (const definition of repo.listDefinitions()) {
+      if (definition.source !== 'dynamic' || definition.persistenceScope !== 'workspace' ||
+          definition.currentRevisionId || !definition.pendingRevisionId) continue
+      const pending = repo.getRevision(definition.pendingRevisionId)
+      if (pending?.staticCheckStatus !== 'failed' || !pending.generatedBySessionId ||
+          this.store.assistantSessions.getSession(pending.generatedBySessionId)?.workspaceId !== this.options.workspaceId) continue
+      repo.ensureInstallation({ id: randomUUID(), pluginId: definition.id, scope: this.getWorkspaceScope(), enabled: false })
+    }
     await this.activateBuiltin(ACTIVITY_PULSE_V2_PACKAGE)
     await this.restoreWorkspaceInstallations()
     runPluginRevisionMaintenance(this.store.pluginPlatform, this.revisions)
@@ -495,11 +505,18 @@ export class PluginPlatformV2Service {
         const revision = installation.currentRevisionId
           ? repository.getRevision(installation.currentRevisionId)
           : null
+        const draft = !revision && definition.pendingRevisionId ? repository.getRevision(definition.pendingRevisionId) : null
+        const diagnostic = Array.isArray(draft?.staticCheckDiagnostics) ? draft.staticCheckDiagnostics[0] : null
         return {
+          ...(draft?.staticCheckStatus === 'failed' ? { failedDraft: {
+            revisionId: draft.id,
+            message: diagnostic && typeof diagnostic === 'object' && !Array.isArray(diagnostic)
+              && typeof diagnostic.message === 'string' ? diagnostic.message.slice(0, 300) : ''
+          } } : {}),
           pluginId: installation.pluginId,
           ...(definition.source === 'dynamic' && !definition.createdSessionId && definition.id.startsWith('shared.')
             ? { sharedCopy: true } : {}),
-          name: revision?.manifest.name ?? definition.name,
+          name: revision?.manifest.name ?? draft?.manifest.name ?? definition.name,
           ...(!installation.activeRunId && revision && definition.source === 'dynamic'
             && !(installation.currentGrantSetId && repository.getGrantSet(installation.currentGrantSetId))
             ? { reauthorizationPermissions: revision.manifest.permissions.map(p => `${p.capability}@${p.version}`) }
@@ -545,6 +562,7 @@ export class PluginPlatformV2Service {
     return {
       pluginId,
       currentRevisionId: installation.currentRevisionId,
+      pendingRevisionId: this.store.pluginPlatform.getDefinition(pluginId)?.pendingRevisionId,
       permissions: (currentRevision?.requestedPermissions ?? []).map((permission) => ({
         capability: permission.capability,
         version: permission.version

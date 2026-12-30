@@ -383,7 +383,7 @@ export class AssistantPluginAuthoringService {
     const workspaceId = this.sessions.getSession(context.sessionId)!.workspaceId
     const workspaceInstallation = () => this.plugins.getInstallationForScope(manifest.id, { kind: 'workspace', workspaceId })
     const previousRevisionId = bound?.baseRevisionId ?? (input.previousRevisionId === undefined
-      ? (pending?.staticCheckStatus === 'failed' ? workspaceInstallation()?.currentRevisionId : pending?.id)
+      ? (pending?.staticCheckStatus === 'failed' ? workspaceInstallation()?.currentRevisionId ?? pending.id : pending?.id)
         ?? definition?.currentRevisionId ?? null
       : input.previousRevisionId)
     if (previousRevisionId && this.plugins.getRevision(previousRevisionId)?.pluginId !== manifest.id) {
@@ -420,23 +420,31 @@ export class AssistantPluginAuthoringService {
       generatedBySessionId: context.sessionId
     })
 
+    const installation = workspaceInstallation()
+    const firstDraft = validation.status === 'failed' && !installation?.currentRevisionId
+    if (firstDraft && !installation) {
+      this.plugins.ensureInstallation({
+        id: randomUUID(), pluginId: definition.id, scope: { kind: 'workspace', workspaceId }, enabled: false
+      })
+    }
     this.sessions.append(context.sessionId, {
       type: 'plugin.revision.defined',
       payload: {
+        ...(bound && !installation?.currentRevisionId ? { replacesDraft: true } : {}),
         turnId: context.turnId,
         pluginId: definition.id,
         revisionId: revision.id,
         previousRevisionId: revision.previousRevisionId
       }
     })
-    const installation = validation.status === 'failed' ? workspaceInstallation() : null
-    const recovery = installation?.currentRevisionId ? {
+    const recovery = validation.status === 'failed' && installation?.currentRevisionId ? {
       lastGoodRevisionId: installation.currentRevisionId,
       lastGoodRunning: Boolean(installation.activeRunId)
     } : {}
     this.sessions.append(context.sessionId, {
       type: 'plugin.validation.completed',
       payload: {
+        ...(firstDraft ? { firstDraft: true } : {}),
         ...recovery,
         turnId: context.turnId,
         pluginId: definition.id,

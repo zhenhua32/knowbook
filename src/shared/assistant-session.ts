@@ -163,12 +163,14 @@ export interface AssistantEventPayloadMap {
     grantSetId?: string
   }
   'plugin.revision.defined': {
+    replacesDraft?: boolean
     turnId: AssistantTurnId
     pluginId: string
     revisionId: string
     previousRevisionId: string | null
   }
   'plugin.validation.completed': {
+    firstDraft?: boolean
     turnId: AssistantTurnId
     pluginId: string
     revisionId: string

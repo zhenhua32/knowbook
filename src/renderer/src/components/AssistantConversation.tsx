@@ -402,12 +402,17 @@ export function AssistantConversation({
       // conversation may already have activated a newer revision.
       const details = await window.knowbook.getPluginV2Details({ pluginId: retry.pluginId })
       if (!isCurrent()) return
-      if (details.pluginId !== retry.pluginId || details.currentRevisionId !== retry.revisionId) {
+      if (details.pluginId !== retry.pluginId || (retry.firstDraft
+        ? details.currentRevisionId || details.pendingRevisionId !== retry.revisionId
+        : details.currentRevisionId !== retry.revisionId)) {
         setError(isZh ? '插件版本已变化，请从插件中心选择最新版本继续定制。'
           : 'This plugin has changed. Select the latest version in the plugin center to continue.')
         return
       }
-      const instruction = isZh
+      const instruction = retry.firstDraft
+        ? isZh ? `修复插件 ${retry.pluginId} 的首次生成草稿 ${retry.revisionId}，预览并修正失败代码，不新建插件。验证后启用。\n原始需求\n`
+          : `Repair draft ${retry.revisionId} of plugin ${retry.pluginId}. Fix this plugin in place and activate after validation.\nOriginal request\n`
+        : isZh
         ? `只修改插件 ${retry.pluginId}。基于上次可用版本 ${retry.revisionId} 做最小修改，忽略校验失败的草稿。保留其他行为和权限，校验通过后再启用新版本。\n原始需求\n`
         : `Edit only plugin ${retry.pluginId}. Make minimal changes to the last working revision ${retry.revisionId}, ignoring the invalid draft. Preserve other behavior and permissions. Activate the new revision only after validation passes.\nOriginal request\n`
       const prompt = retry.request.startsWith(instruction) ? retry.request : instruction + retry.request
@@ -588,7 +593,7 @@ export function AssistantConversation({
             <div className="toolbar-inline">
               <button type="button" className="secondary-button" disabled={busy || !canSubmit}
                 onClick={() => void preparePluginRetry(pluginRetry)}>
-                {isZh ? '基于上次可用版本重试' : 'Retry from the last working version'}
+                {pluginRetry.firstDraft ? (isZh ? '修复首次草稿' : 'Repair first draft') : isZh ? '基于上次可用版本重试' : 'Retry from the last working version'}
               </button>
               <small className="mini-hint">{isZh ? '将准备可编辑的重试草稿，确认后再发送。'
                 : 'Review the retry draft before sending.'}</small>
@@ -736,7 +741,7 @@ function PluginPermissionChanges({ review, isZh }: { review: AssistantPermission
 
 type LifecycleRecord = { eventType: AssistantEvent['type']; status: string; detail: string }
 type RevisionChange = { summary: string; diff: Record<string, PluginJsonValue> }
-type PluginRetry = { sessionId: AssistantSessionId; pluginId: string; revisionId: string; request: string }
+type PluginRetry = { firstDraft?: boolean; sessionId: AssistantSessionId; pluginId: string; revisionId: string; request: string }
 type FailedDraft = { lastGoodRevisionId?: string; lastGoodRunning?: boolean }
 
 type ProjectionItem =
@@ -1052,8 +1057,10 @@ export function projectEvents(events: readonly AssistantEvent[]): {
       if (!lifecycle) continue
       if (event.type === 'plugin.validation.completed') {
         const { status, pluginId, lastGoodRevisionId, turnId } = event.payload
-        pluginRetry = status === 'failed' && lastGoodRevisionId && request?.turnId === turnId
-          ? { sessionId: event.sessionId, pluginId, revisionId: lastGoodRevisionId, request: request.text }
+        const firstDraft = event.payload.firstDraft
+        const revisionId = firstDraft ? event.payload.revisionId : lastGoodRevisionId
+        pluginRetry = status === 'failed' && revisionId && request?.turnId === turnId
+          ? { sessionId: event.sessionId, pluginId, revisionId, request: request.text, ...(firstDraft && { firstDraft }) }
           : undefined
       } else if ((event.type === 'plugin.run.succeeded' || event.type === 'plugin.run.stopped'
         || event.type === 'plugin.rollback.completed') && event.payload.pluginId === pluginRetry?.pluginId) {

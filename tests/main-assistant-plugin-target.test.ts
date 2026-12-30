@@ -148,6 +148,34 @@ test('a failed draft leaves the base intact and successful activation advances i
   assert.ok(requests.at(-1)!.systemPrompt.includes(activated))
 })
 
+test('a failed first draft is visible but disabled and can be repaired in a new bound session', async t => {
+  const { agent, script, platform, repo, owner } = await setup(t)
+  const source = platform.revisions.publish(buildPluginRecipe(recipe))
+  const pluginId = source.manifest.id
+  script.push(() => [call('plugins.define_revision', { manifest: source.manifest, workerSource: 'export default )' })])
+  const initial = agent.createSession().id
+  assert.equal((await agent.sendMessage({ sessionId: initial, text: 'Create' })).status, 'failed')
+  const draft = platform.listWorkspacePluginSummaries().find(p => p.pluginId === pluginId)
+  assert.ok(draft?.failedDraft)
+  assert.equal(draft.enabled, false)
+  assert.equal(draft.activeRunId, null)
+  assert.equal(draft.currentRevisionId, null)
+  assert.match(draft.failedDraft.message, /SyntaxError/)
+  await assert.rejects(platform.setWorkspacePluginEnabled(pluginId, true))
+  const baseRevisionId = draft.failedDraft.revisionId
+  assert.equal(platform.getWorkspacePluginDetails(pluginId).pendingRevisionId, baseRevisionId)
+  const sessionId = agent.createSession({ pluginTarget: { pluginId, baseRevisionId } }).id
+  script.push(
+    () => [call('plugins.define_revision', { manifest: source.manifest, workerSource: source.workerSource })],
+    () => [call('plugins.activate_revision', { pluginId, revisionId: repo.getDefinition(pluginId)?.pendingRevisionId, summary: 'repair' })]
+  )
+  await agent.sendMessage({ sessionId, text: 'Repair' })
+  const repaired = platform.listWorkspacePluginSummaries().find(p => p.pluginId === pluginId)
+  assert.ok(repaired?.enabled && owner(pluginId))
+  assert.equal(repaired.failedDraft, undefined)
+  assert.equal(repo.getRevision(repaired.currentRevisionId!)?.previousRevisionId, baseRevisionId)
+})
+
 test('a never-activated installation can activate its own replacement draft', async t => {
   const { agent, script, platform, repo, owner } = await setup(t)
   const draft = platform.revisions.publish(buildPluginRecipe(recipe))

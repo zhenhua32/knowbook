@@ -652,6 +652,7 @@ export interface PluginHomeData {
 }
 
 export interface PluginV2InstallationSummary {
+  failedDraft?: { revisionId: string; message: string }
   pluginId: string
   reauthorizationPermissions?: string[]
   pendingRevisionId?: string | null
@@ -701,6 +702,7 @@ export interface PluginV2LogSummary {
 }
 
 export interface PluginV2Details {
+  pendingRevisionId?: string | null
   pluginId: string
   currentRevisionId: string | null
   permissions: PluginV2PermissionSummary[]

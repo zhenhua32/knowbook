@@ -215,9 +215,10 @@ export class SqliteAssistantSessionRepository {
   ): void {
     const { title, status, activeTurnId } = projectAssistantSessionState(session, type, payload)
 
-    // The creation event retains the original binding. Advance the session
-    // snapshot only on a committed activation, never on a draft or approval.
-    if (type === 'plugin.run.succeeded' && session.pluginTarget) {
+    // Without a working version a repair session follows its own replacement
+    // draft so that further repairs and permission approvals remain usable.
+    const draft = type === 'plugin.revision.defined' && (payload as AssistantEventPayloadMap['plugin.revision.defined']).replacesDraft
+    if ((type === 'plugin.run.succeeded' || draft) && session.pluginTarget) {
       const result = payload as AssistantEventPayloadMap['plugin.run.succeeded']
       if (result.pluginId !== session.pluginTarget.pluginId) throw new Error('Plugin target mismatch.')
       this.db.prepare(`
