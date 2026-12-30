@@ -331,6 +331,19 @@ for (const isZh of [false, true]) {
   })
 }
 
+test('plugin navigation hints reflect the latest completed operation', async () => {
+  const a = eventList('a')
+  a.add('plugin.run.succeeded', { pluginId: 'example', revisionId: 'new', runId: 'active', epoch: 1 })
+  await withConversation({ sessions: { a: a.events }, isZh: true }, async ({ transcript }) => {
+    assert.match(transcript.querySelector('.assistant-plugin-guide')!.textContent!, /插件中心.*详情.*版本历史.*回滚/)
+  })
+  a.call('stop', 'plugins.stop')
+  a.result('stop', 'succeeded', { status: 'stopped' })
+  await withConversation({ sessions: { a: a.events }, isZh: true }, async ({ transcript }) => {
+    assert.match(transcript.querySelector('.assistant-plugin-guide')!.textContent!, /插件中心.*开关.*授权并启用/)
+  })
+})
+
 test('an explicit low-risk preview has a usable confirmation while automatic approval stays hidden', async () => {
   for (const previewBeforeActivation of [true, false]) {
     const a = eventList('a')

@@ -593,6 +593,15 @@ export function AssistantConversation({
             onActivityToggle={onActivityToggle}
             restoreReadingPosition={restoreReadingPosition}
           />}
+          {projection.pluginGuide && !selected?.activeTurnId && !pluginRetry && (
+            <p className="mini-hint assistant-plugin-guide">
+              {projection.pluginGuide === 'stopped'
+                ? (isZh ? '恢复使用时，打开「插件中心」里该插件的开关。若提示重新授权，请核对权限后点击「授权并启用」。'
+                  : 'To resume, turn the plugin on in Plugins. If prompted, review access and select Allow and enable.')
+                : (isZh ? '在「插件中心」打开该插件的「详情」，可在「版本历史」试用、对比版本，或回滚到曾启用的版本。'
+                  : 'Open Plugins → Details → Revision history to try or compare versions, or roll back to a previously active version.')}
+            </p>
+          )}
           {pluginRetry && selected?.id === pluginRetry.sessionId && !selected.activeTurnId && (
             <div className="toolbar-inline">
               <button type="button" className="secondary-button" disabled={busy || !canSubmit}
@@ -961,7 +970,9 @@ export function projectEvents(events: readonly AssistantEvent[]): {
   items: ProjectionItem[]
   approvals: Array<Extract<AssistantEvent, { type: 'approval.requested' }>>
   pluginRetry?: PluginRetry
+  pluginGuide?: 'enabled' | 'stopped'
 } {
+  let pluginGuide: 'enabled' | 'stopped' | undefined
   let pluginRetry: PluginRetry | undefined
   let request: AssistantEvent<'user.message'>['payload'] | undefined
   const items: ProjectionItem[] = []
@@ -992,6 +1003,7 @@ export function projectEvents(events: readonly AssistantEvent[]): {
       items.push({ kind: 'failure', key: event.id, failure: event.payload.failure ?? 'execution' })
     } else if (event.type === 'user.message') {
       pluginRetry = undefined
+      pluginGuide = undefined
       // Steering appends user messages to the same turn. Keep the initial
       // requirements along with any corrections when preparing a retry.
       request = request?.turnId === event.payload.turnId
@@ -1046,6 +1058,9 @@ export function projectEvents(events: readonly AssistantEvent[]): {
           ...toolResultStatus(toolNames.get(event.payload.toolCallId) ?? 'tool', event)
         })
       }
+      if (toolNames.get(event.payload.toolCallId) === 'plugins.stop' && event.payload.status === 'succeeded') {
+        pluginGuide = 'stopped'
+      }
       const runId = runRequests.get(event.payload.toolCallId)?.runId
       const runIndex = runId === undefined ? undefined : runIndexes.get(runId)
       const run = runIndex === undefined ? undefined : items[runIndex]
@@ -1078,6 +1093,7 @@ export function projectEvents(events: readonly AssistantEvent[]): {
     } else {
       const lifecycle = lifecycleProjection(event)
       if (!lifecycle) continue
+      if (event.type === 'plugin.run.succeeded' || event.type === 'plugin.rollback.completed') pluginGuide = 'enabled'
       if (event.type === 'plugin.validation.completed') {
         const { status, pluginId, lastGoodRevisionId, turnId } = event.payload
         const firstDraft = event.payload.firstDraft
@@ -1112,7 +1128,7 @@ export function projectEvents(events: readonly AssistantEvent[]): {
   }
   const approvals = [...pending.values()].filter(event =>
     event.payload.previewBeforeActivation || !event.payload.permissionReview || event.payload.permissionReview.sensitiveAdded.length > 0)
-  return { items, approvals, pluginRetry }
+  return { items, approvals, pluginRetry, ...(pluginGuide ? { pluginGuide } : {}) }
 }
 
 function toolResultStatus(tool: string, event: Extract<AssistantEvent, { type: 'tool.result' }>): { status: string; detail?: string } {

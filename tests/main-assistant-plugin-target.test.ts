@@ -95,6 +95,57 @@ async function setup(t: TestContext) {
   }
 }
 
+test('redundant v2 identifiers and fixed fields normalize before validation and duplicate activation reuses the live run', async t => {
+  const { agent, script, requests, platform, repo, owner } = await setup(t)
+  const source = platform.revisions.publish(buildPluginRecipe(recipe))
+  const { schemaVersion, apiVersion, worker, ...manifest } = source.manifest
+  const pluginId = manifest.id
+  const sessionId = agent.createSession().id
+  const activate = (scope: unknown) => call('plugins.activate_revision', {
+    pluginId, revisionId: source.revisionId, scope, summary: 'enable'
+  })
+  script.push(
+    () => [call('plugins.define_revision', {
+      manifest, pluginId, previousRevisionId: 'null', workerSource: source.workerSource, views: source.views
+    })],
+    () => [activate('workspace')],
+    () => [activate({ kind: 'workspace' })]
+  )
+  await agent.sendMessage({ sessionId, text: 'Create and enable' })
+  assert.match(requests[0].systemPrompt, /插件中心.*详情.*回滚/)
+  assert.equal(owner(pluginId)?.revisionId, source.revisionId)
+  assert.equal(repo.listRevisions(pluginId).length, 1)
+  const events = agent.listEvents(sessionId)
+  assert.equal(events.filter(e => e.type === 'plugin.run.succeeded').length, 1)
+  assert.deepEqual(events.flatMap(e => e.type === 'tool.result' ? [e.payload.status] : []),
+    ['succeeded', 'succeeded', 'succeeded'])
+  const definition = events.find(e => e.type === 'tool.result')
+  assert.deepEqual((definition?.payload.result as { normalizedFields: string[] }).normalizedFields, [
+    'pluginId matched manifest.id', 'previousRevisionId converted from string to null',
+    'manifest.schemaVersion defaulted', 'manifest.apiVersion defaulted', 'manifest.worker defaulted'
+  ])
+  const defined = events.find(e => e.type === 'tool.call')
+  assert.deepEqual((defined?.payload.arguments as { manifest: unknown }).manifest,
+    { schemaVersion, apiVersion, worker, ...manifest })
+})
+
+test('mismatched plugin identities and non-workspace scopes never reach activation', async t => {
+  const { agent, script, platform, repo } = await setup(t)
+  const source = platform.revisions.publish(buildPluginRecipe(recipe))
+  const sessionId = agent.createSession().id
+  script.push(() => [
+    call('plugins.define_revision', { pluginId: 'another', manifest: source.manifest, workerSource: source.workerSource }),
+    ...[{ kind: 'workspace', workspaceId: 'other' }, 'session'].map(scope =>
+      call('plugins.activate_revision', { pluginId: source.manifest.id, revisionId: source.revisionId, scope, summary: 'no' }))
+  ])
+  await agent.sendMessage({ sessionId, text: 'Test' })
+  assert.equal(repo.listRevisions(source.manifest.id).length, 0)
+  const events = agent.listEvents(sessionId)
+  assert.deepEqual(events.flatMap(e => e.type === 'tool.result' ? [e.payload.status] : []),
+    ['failed', 'failed', 'failed'])
+  assert.ok(!events.some(e => e.type === 'plugin.run.requested'))
+})
+
 test('one recipe call edits and activates the exact bound revision without extra model queries', async t => {
   const { agent, requests, script, pluginTarget, other, owner, platform } = await setup(t)
   const sessionId = agent.createSession({ pluginTarget }).id
