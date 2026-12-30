@@ -114,6 +114,7 @@ import type { WorkspaceSearchOccurrence, WorkspaceSearchOccurrenceResult } from 
 import type { ResolveSyncedInlineInstanceInput, SyncedInlineInstanceResult } from '../../shared/workspace-search-occurrence'
 import { decodeMarkdownFormat, normalizeMarkdownFormat, type MarkdownBlockFormat } from '../../shared/markdownFormat'
 import { SqlitePluginPlatformRepository } from '../plugin-platform/repository'
+import { migratePluginShareOrigins } from '../plugin-platform/share-origin-store'
 import { SqliteAssistantSessionRepository } from '../assistant/session-repository'
 import { MarkdownLinkIndex, type MarkdownIndexedPathChange } from './markdown-link-index'
 import { getMarkdownHeadingTargets, getMarkdownHeadingRewrites, rewriteDocumentMarkdownLinks } from '@shared/markdownLinkMaintenance'
@@ -505,6 +506,7 @@ export class KnowbookStore {
         created_at TEXT NOT NULL
       )`)
       this.migrateDatabase(schemaVersion)
+      migratePluginShareOrigins(this.db)
       this.blockIdentities = new BlockIdentityRepository(this.db)
       if (this.readSetting('workspace.initialized') !== 'true') this.saveSetting('workspace.initialized', 'true')
       this.pluginPlatform = new SqlitePluginPlatformRepository(this.db)

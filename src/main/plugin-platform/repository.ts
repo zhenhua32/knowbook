@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import semver from 'semver'
+import { findSharedCopies, getShareOrigin, removeShareOrigin, saveShareOrigin, type PluginShareOrigin } from './share-origin-store'
+export type { PluginShareOrigin } from './share-origin-store'
 import type {
   PluginGrantSet,
   PluginJsonValue,
@@ -53,13 +55,6 @@ export type PluginRunStatus =
   | 'draining'
   | 'stopped'
   | 'failed'
-
-export interface PluginShareOrigin {
-  sourceKey: string
-  sourcePluginId: string
-  sourceRevisionId: string
-  baselineJson: string
-}
 
 export interface PluginDefinitionRecord {
   id: string
@@ -511,19 +506,11 @@ export class SqlitePluginPlatformRepository {
   }
 
   listSharedCopies(sourceKey: string, sourcePluginId: string): { pluginId: string; baseRevisionId: string }[] {
-    return this.db.prepare(`
-      SELECT plugin_id AS pluginId, source_revision_id AS baseRevisionId FROM plugin_share_origins
-      WHERE source_key = ? AND source_plugin_id = ? ORDER BY plugin_id
-    `).all(sourceKey, sourcePluginId) as { pluginId: string; baseRevisionId: string }[]
+    return findSharedCopies(this.db, sourceKey, sourcePluginId)
   }
 
   getShareOrigin(pluginId: string): PluginShareOrigin | null {
-    const row = this.db.prepare(`
-      SELECT source_key AS sourceKey, source_plugin_id AS sourcePluginId,
-             source_revision_id AS sourceRevisionId, baseline_json AS baselineJson
-      FROM plugin_share_origins WHERE plugin_id = ?
-    `).get(pluginId) as PluginShareOrigin | undefined
-    return row ?? null
+    return getShareOrigin(this.db, pluginId)
   }
 
   listDefinitions(): PluginDefinitionRecord[] {
@@ -537,6 +524,7 @@ export class SqlitePluginPlatformRepository {
     const definition = this.requireDefinition(pluginId)
     const revisionIds = this.listRevisions(definition.id).map((revision) => revision.id)
     const transaction = this.db.transaction(() => {
+      removeShareOrigin(this.db, definition.id)
       const result = this.db.prepare('DELETE FROM plugin_definitions WHERE id = ?').run(definition.id)
       if (result.changes !== 1) {
         throw new Error(`Plugin definition "${definition.id}" could not be removed.`)
@@ -1133,12 +1121,7 @@ export class SqlitePluginPlatformRepository {
       }
       if (shareOrigin) {
         // Advance the three-way merge base atomically with the installed revision.
-        this.db.prepare(`
-          INSERT INTO plugin_share_origins (plugin_id, source_key, source_plugin_id, source_revision_id, baseline_json)
-          VALUES (?, ?, ?, ?, ?)
-          ON CONFLICT(plugin_id) DO UPDATE SET
-            source_revision_id = excluded.source_revision_id, baseline_json = excluded.baseline_json
-        `).run(run.pluginId, shareOrigin.sourceKey, shareOrigin.sourcePluginId, shareOrigin.sourceRevisionId, shareOrigin.baselineJson)
+        saveShareOrigin(this.db, run.pluginId, shareOrigin, now)
       }
       return { run: this.requireRun(id), previousRunId }
     })

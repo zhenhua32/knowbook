@@ -389,15 +389,6 @@ CREATE TABLE IF NOT EXISTS plugin_definitions (
   updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS plugin_share_origins (
-  plugin_id TEXT PRIMARY KEY REFERENCES plugin_definitions(id) ON DELETE CASCADE,
-  source_key TEXT NOT NULL,
-  source_plugin_id TEXT NOT NULL,
-  source_revision_id TEXT NOT NULL,
-  baseline_json TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_plugin_share_source ON plugin_share_origins(source_key, source_plugin_id);
-
 CREATE TABLE IF NOT EXISTS plugin_revisions (
   id TEXT PRIMARY KEY,
   plugin_id TEXT NOT NULL REFERENCES plugin_definitions(id) ON DELETE CASCADE,

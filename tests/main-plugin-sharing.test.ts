@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import Database from 'better-sqlite3'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -83,6 +84,50 @@ async function withWorkspace(run: (fixture: {
 function confirm({ requestId, revisionId }: SharedPluginPreview) {
   return { requestId, revisionId, decision: 'confirm' as const }
 }
+
+test('a normal startup migrates existing signed copy baselines without changing the fixed backup schema', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-share-migrate-'))
+  const path = join(root, 'app.sqlite')
+  const id = 'shared.origin-test'
+  const origin = { sourceKey: 'a'.repeat(64), sourcePluginId: 'writer',
+    sourceRevisionId: 'sha256:' + 'b'.repeat(64), baselineJson: '{"title":"host metadata"}' }
+  try {
+    const initial = new KnowbookStore(path)
+    try {
+      initial.pluginPlatform.createDefinition({ id, name: 'Copy', source: 'dynamic', persistenceScope: 'workspace' })
+    } finally { initial.destroy() }
+    const old = new Database(path)
+    try {
+      assert.equal(old.prepare("SELECT name FROM sqlite_schema WHERE name = 'plugin_share_origins'").get(), undefined)
+      old.exec(`CREATE TABLE IF NOT EXISTS plugin_share_origins (
+  plugin_id TEXT PRIMARY KEY REFERENCES plugin_definitions(id) ON DELETE CASCADE,
+  source_key TEXT NOT NULL,
+  source_plugin_id TEXT NOT NULL,
+  source_revision_id TEXT NOT NULL,
+  baseline_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_plugin_share_source ON plugin_share_origins(source_key, source_plugin_id);`)
+      old.prepare('INSERT INTO plugin_share_origins VALUES (?, ?, ?, ?, ?)').run(id, origin.sourceKey,
+        origin.sourcePluginId, origin.sourceRevisionId, origin.baselineJson)
+    } finally { old.close() }
+    for (const cleanup of [false, true]) {
+      const restored = new KnowbookStore(path)
+      try {
+        const repo = restored.pluginPlatform
+        assert.deepEqual(repo.getShareOrigin(id), origin)
+        assert.deepEqual(repo.listSharedCopies(origin.sourceKey, 'writer'), [{ pluginId: id, baseRevisionId: origin.sourceRevisionId }])
+        if (cleanup) {
+          repo.deleteDefinition(id)
+          assert.equal(repo.getShareOrigin(id), null)
+        }
+      } finally { restored.destroy() }
+    }
+    const checked = new Database(path, { readonly: true })
+    try {
+      assert.equal(checked.prepare("SELECT name FROM sqlite_schema WHERE name = 'plugin_share_origins'").get(), undefined)
+    } finally { checked.close() }
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
 
 test('signed re-export targets only actual copies and merges local button with source period across restart', async () => {
   await withWorkspace(async ({ service, reopen, store }) => {
