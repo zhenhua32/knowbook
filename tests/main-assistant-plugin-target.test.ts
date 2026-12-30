@@ -109,7 +109,7 @@ test('redundant v2 identifiers and fixed fields normalize before validation and 
       manifest, pluginId, previousRevisionId: 'null', workerSource: source.workerSource, views: source.views
     })],
     () => [activate('workspace')],
-    () => [activate({ kind: 'workspace' })]
+    () => [activate({ kind: 'workspace' }), activate(JSON.stringify(platform.getWorkspaceScope()))]
   )
   await agent.sendMessage({ sessionId, text: 'Create and enable' })
   assert.match(requests[0].systemPrompt, /插件中心.*详情.*回滚/)
@@ -118,7 +118,7 @@ test('redundant v2 identifiers and fixed fields normalize before validation and 
   const events = agent.listEvents(sessionId)
   assert.equal(events.filter(e => e.type === 'plugin.run.succeeded').length, 1)
   assert.deepEqual(events.flatMap(e => e.type === 'tool.result' ? [e.payload.status] : []),
-    ['succeeded', 'succeeded', 'succeeded'])
+    ['succeeded', 'succeeded', 'succeeded', 'succeeded'])
   const definition = events.find(e => e.type === 'tool.result')
   assert.deepEqual((definition?.payload.result as { normalizedFields: string[] }).normalizedFields, [
     'pluginId matched manifest.id', 'previousRevisionId converted from string to null',
@@ -135,14 +135,14 @@ test('mismatched plugin identities and non-workspace scopes never reach activati
   const sessionId = agent.createSession().id
   script.push(() => [
     call('plugins.define_revision', { pluginId: 'another', manifest: source.manifest, workerSource: source.workerSource }),
-    ...[{ kind: 'workspace', workspaceId: 'other' }, 'session'].map(scope =>
+    ...[{ kind: 'workspace', workspaceId: 'other' }, 'session', '{"kind":"workspace","workspaceId":"other"}'].map(scope =>
       call('plugins.activate_revision', { pluginId: source.manifest.id, revisionId: source.revisionId, scope, summary: 'no' }))
   ])
   await agent.sendMessage({ sessionId, text: 'Test' })
   assert.equal(repo.listRevisions(source.manifest.id).length, 0)
   const events = agent.listEvents(sessionId)
   assert.deepEqual(events.flatMap(e => e.type === 'tool.result' ? [e.payload.status] : []),
-    ['failed', 'failed', 'failed'])
+    ['failed', 'failed', 'failed', 'failed'])
   assert.ok(!events.some(e => e.type === 'plugin.run.requested'))
 })
 
@@ -286,6 +286,29 @@ test('a customization session cannot mutate a different copy or create a new plu
   assert.equal(repo.listRevisions(pluginId).length, 2)
   assert.deepEqual(owner(pluginId), originalOwner)
   assert.equal(owner(pluginTarget.pluginId)?.revisionId, pluginTarget.baseRevisionId)
+})
+
+test('repeated identical recipe writes in one turn and another turn keep a single live instance and revision', async t => {
+  const { agent, script, pluginTarget, repo, owner, requests } = await setup(t)
+  const id = pluginTarget.pluginId
+  const sessionId = agent.createSession({ pluginTarget }).id
+  const edit = () => [call('plugins.define_recipe', { kind: recipe.kind, buttonLabel: '上游统计', activate: true })]
+  const count = repo.listRevisions(id).length
+  script.push(edit, edit)
+  assert.equal((await agent.sendMessage({ sessionId, text: '改按钮' })).status, 'completed')
+  assert.equal(repo.listRevisions(id).length, count + 1)
+  const active = owner(id)
+  assert.ok(active)
+  script.push(edit)
+  assert.equal((await agent.sendMessage({ sessionId, text: '同样改动' })).status, 'completed')
+  assert.deepEqual(owner(id), active)
+  assert.equal(repo.listRevisions(id).length, count + 1)
+  assert.equal(agent.listEvents(sessionId).filter(e => e.type === 'plugin.run.succeeded').length, 1)
+  assert.ok(requests.at(-1)!.messages.some(m => m.role === 'tool' && m.content.includes('"alreadyActive":true')))
+  script.push(() => [call('plugins.define_recipe', { kind: recipe.kind, days: 14, activate: true })])
+  assert.equal((await agent.sendMessage({ sessionId, text: '更新统计周期' })).status, 'completed')
+  assert.notEqual(owner(id)?.revisionId, active.revisionId)
+  assert.equal(repo.listRevisions(id).length, count + 2)
 })
 
 test('a second fast edit reports the actual non-default base, without a model inspection call', async t => {

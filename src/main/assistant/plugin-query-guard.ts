@@ -41,6 +41,11 @@ export class PluginQueryGuard {
     args: PluginJsonValue,
     result: { status: 'succeeded' | 'failed' | 'awaiting-approval'; value: PluginJsonValue }
   ): PluginJsonValue {
+    if (tool === 'plugins.define_recipe' && result.status === 'succeeded' && result.value &&
+        typeof result.value === 'object' && !Array.isArray(result.value) && result.value.alreadyActive === true) {
+      this.stepHasRepeat = true
+      return result.value
+    }
     if (!PLUGIN_QUERIES.has(tool) || result.status === 'awaiting-approval') {
       // Writes (even a failed activation) can change revision or runtime state.
       this.fingerprints.clear()

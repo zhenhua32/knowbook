@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { buildPluginRecipe, decodeRecipeViews, readEditableRecipe } from './plugin-recipes'
-import { normalizePluginV2Manifest } from '../plugin-platform/revision-package'
+import { buildPluginRevisionPackage, normalizePluginV2Manifest } from '../plugin-platform/revision-package'
 import type {
   AssistantApprovalId,
   AssistantPluginTarget,
@@ -374,6 +374,22 @@ export class AssistantPluginAuthoringService {
       previous = this.revisions.load(id)
     }
     const recipe = buildPluginRecipe(input, previous)
+    // Compare the entire generated package before bumping its patch version.
+    // The template builder has already verified ownership, base and editable code.
+    if (previous) {
+      const manifest = normalizePluginV2Manifest(recipe.manifest)
+      const sameVersion = buildPluginRevisionPackage({
+        ...recipe, manifest: { ...manifest, version: previous.manifest.version }
+      }).package
+      const revision = this.plugins.getRevision(previous.revisionId)
+      if (revision && revision.staticCheckStatus !== 'failed' && previous.revisionId === sameVersion.revisionId) {
+        const numbers = recipeNumbers(previous.views)
+        return {
+          unchanged: true, revision, pluginId: revision.pluginId, revisionId: revision.id,
+          diff: diffRevisionPackages(previous, previous), recipeNumbers: { before: numbers, after: numbers }
+        }
+      }
+    }
     const result = await this.defineRevision(context, {
       ...recipe, previousRevisionId: previous?.revisionId ?? null
     }, true)
