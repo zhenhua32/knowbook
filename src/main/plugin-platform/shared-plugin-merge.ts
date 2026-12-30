@@ -30,7 +30,7 @@ function snapshot(revision: PluginRevisionPackage): Base {
   })) as Base
 }
 
-export function shareOrigin(sourceKey: string, source: PluginRevisionPackage, copy: PluginRevisionPackage): PluginShareOrigin {
+export function shareOrigin(sourceKey: string | null, source: PluginRevisionPackage, copy: PluginRevisionPackage): PluginShareOrigin {
   return {
     sourceKey, sourcePluginId: source.manifest.id, sourceRevisionId: source.revisionId,
     baselineJson: JSON.stringify(snapshot(copy))
@@ -48,10 +48,11 @@ function summarize(value: Value) {
 }
 
 export function mergeSharedPlugin(
-  origin: PluginShareOrigin, local: PluginRevisionPackage, incoming: PluginRevisionPackage,
+  origin: PluginShareOrigin | null, local: PluginRevisionPackage, incoming: PluginRevisionPackage,
   choices: PreviewSharedPluginUpgradeInput['choices'] = {}
 ): { report: SharedPluginUpgradePreview; revision?: PluginRevisionPackage } {
-  const base: Base = JSON.parse(origin.baselineJson)
+  const base: Base | null = origin ? JSON.parse(origin.baselineJson) : null
+  if (origin && !base) throw new Error('无法读取上次导入的配置，请改为安装独立副本。')
   const ours = snapshot(local)
   const theirs = snapshot(incoming)
   const report: SharedPluginUpgradePreview = {
@@ -62,12 +63,13 @@ export function mergeSharedPlugin(
     if (isDeepStrictEqual(current, next)) return current
     // Objects are merged per key. Arrays (especially permission lists), worker.js and
     // each individual asset stay atomic so ambiguous changes require a decision.
-    if (record(previous) && record(current) && record(next)) {
+    if ((!base || record(previous)) && record(current) && record(next)) {
+      const old = record(previous) ? previous : {}
       const result: Fields = Object.create(null)
-      for (const key of new Set([...Object.keys(previous), ...Object.keys(current), ...Object.keys(next)])) {
+      for (const key of new Set([...Object.keys(old), ...Object.keys(current), ...Object.keys(next)])) {
         const field = (obj: Fields) => Object.hasOwn(obj, key) ? obj[key] : undefined
         const child = merge(path + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1'),
-          field(previous), field(current), field(next))
+          field(old), field(current), field(next))
         if (child !== undefined) result[key] = child
       }
       return result
@@ -75,11 +77,12 @@ export function mergeSharedPlugin(
     if (report.retained.length + report.incoming.length + report.conflicts.length >= 512) {
       throw new Error('本次变更过多，请改为导入独立副本。')
     }
-    if (isDeepStrictEqual(current, previous)) {
+    // Without a recorded common base even additions/deletions must be explicitly selected.
+    if (base && isDeepStrictEqual(current, previous)) {
       report.incoming.push(path)
       return next
     }
-    if (isDeepStrictEqual(next, previous)) {
+    if (base && isDeepStrictEqual(next, previous)) {
       report.retained.push(path)
       return current
     }
@@ -92,9 +95,9 @@ export function mergeSharedPlugin(
   const id = local.manifest.id
   const version = semver.gt(incoming.manifest.version, local.manifest.version)
     ? incoming.manifest.version : semver.inc(local.manifest.version, 'patch')!
-  if (base.recipe && ours.recipe && theirs.recipe &&
-      base.recipe.kind === ours.recipe.kind && base.recipe.kind === theirs.recipe.kind) {
-    const settings = merge('recipe', base.recipe, ours.recipe, theirs.recipe) as Fields
+  if (ours.recipe && theirs.recipe && ours.recipe.kind === theirs.recipe.kind &&
+      (!base || base.recipe?.kind === ours.recipe.kind)) {
+    const settings = merge('recipe', base?.recipe, ours.recipe, theirs.recipe) as Fields
     if (unresolved) return { report }
     // Regenerate only if all three complete packages match a host-owned template.
     const rebuilt = buildPluginRecipe(settings)
@@ -104,13 +107,13 @@ export function mergeSharedPlugin(
     return { report, revision }
   }
 
-  const manifest = merge('manifest', base.manifest, ours.manifest, theirs.manifest) as Fields
-  const worker = merge('worker.js', base.worker, ours.worker, theirs.worker)
+  const manifest = merge('manifest', base?.manifest, ours.manifest, theirs.manifest) as Fields
+  const worker = merge('worker.js', base?.worker, ours.worker, theirs.worker)
   if (report.conflicts.some(item => item.path === 'worker.js')) {
     report.workerConflict = { local: local.workerSource, incoming: incoming.workerSource }
   }
-  const views = merge('views', base.views, ours.views, theirs.views)
-  const files = merge('assets', base.assets, ours.assets, theirs.assets) as Fields
+  const views = merge('views', base?.views, ours.views, theirs.views)
+  const files = merge('assets', base?.assets, ours.assets, theirs.assets) as Fields
   if (unresolved) return { report }
   const revision = buildPluginRevisionPackage({
     manifest: { ...manifest, id, version },

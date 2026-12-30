@@ -5,7 +5,8 @@ import type Database from 'better-sqlite3'
 const prefix = 'plugins.shareOrigin.v1.'
 
 export interface PluginShareOrigin {
-  sourceKey: string
+  /** Null keeps a merge base only. An unsigned file cannot establish source continuity. */
+  sourceKey: string | null
   sourcePluginId: string
   sourceRevisionId: string
   baselineJson: string
@@ -14,7 +15,7 @@ export interface PluginShareOrigin {
 function decodeOrigin(raw: string): PluginShareOrigin | null {
   try {
     const data = JSON.parse(raw)
-    if (typeof data?.sourceKey === 'string' && /^[a-f0-9]{64}$/.test(data.sourceKey) &&
+    if ((data?.sourceKey === null || (typeof data?.sourceKey === 'string' && /^[a-f0-9]{64}$/.test(data.sourceKey))) &&
         typeof data.sourcePluginId === 'string' && typeof data.sourceRevisionId === 'string' &&
         typeof data.baselineJson === 'string') return data
   } catch { /* A damaged entry cannot nominate an upgrade target. */ }
@@ -36,9 +37,33 @@ export function findSharedCopies(db: Database.Database, sourceKey: string, sourc
   return matches
 }
 
+/** A missing record denotes a legacy import. Corrupt records are never treated as missing. */
+export function findUnverifiedCopies(db: Database.Database, sourcePluginId: string) {
+  const candidates = db.prepare(`
+    SELECT d.id, s.key, s.value FROM plugin_definitions d LEFT JOIN app_settings s ON s.key = ? || d.id
+    WHERE d.source = 'dynamic' AND d.id GLOB 'shared.*' AND d.created_session_id IS NULL
+      AND d.persistence_scope = 'workspace' AND d.id <> ? ORDER BY d.id
+  `).iterate(prefix, sourcePluginId) as Iterable<{ id: string; key: string | null; value: string | null }>
+  const matches: { pluginId: string; baseRevisionId: string | null }[] = []
+  for (const row of candidates) {
+    if (row.key === null) {
+      matches.push({ pluginId: row.id, baseRevisionId: null })
+      continue
+    }
+    const origin = decodeOrigin(row.value ?? '')
+    if (origin?.sourceKey === null && origin.sourcePluginId === sourcePluginId) {
+      matches.push({ pluginId: row.id, baseRevisionId: origin.sourceRevisionId })
+    }
+  }
+  return matches
+}
+
 export function getShareOrigin(db: Database.Database, pluginId: string) {
   const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(prefix + pluginId) as { value: string } | undefined
-  return row ? decodeOrigin(row.value) : null
+  if (!row) return null
+  const origin = decodeOrigin(row.value)
+  if (!origin) throw new Error('副本的来源记录损坏，请改为安装独立副本。')
+  return origin
 }
 
 export function removeShareOrigin(db: Database.Database, pluginId: string) {
@@ -46,6 +71,11 @@ export function removeShareOrigin(db: Database.Database, pluginId: string) {
 }
 
 export function saveShareOrigin(db: Database.Database, pluginId: string, origin: PluginShareOrigin, now: string) {
+  const previous = getShareOrigin(db, pluginId)
+  if (previous && (previous.sourcePluginId !== origin.sourcePluginId ||
+      (previous.sourceKey !== null && previous.sourceKey !== origin.sourceKey))) {
+    throw new Error('不能更换已关联的插件 ID 或替换已验证的来源。')
+  }
   db.prepare(`
     INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at

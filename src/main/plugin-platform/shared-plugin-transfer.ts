@@ -30,7 +30,7 @@ interface TransferDependencies {
 }
 
 interface PendingImport {
-  origin?: PluginShareOrigin
+  origin: PluginShareOrigin
   targets: SharedPluginTarget[]
   upgrade?: PendingUpgrade
   attempt: number
@@ -42,6 +42,7 @@ interface PendingImport {
 }
 
 interface PendingUpgrade {
+  associationId?: string
   addedPermissions: string[]
   target: SharedPluginTarget
   installationId: string
@@ -114,29 +115,39 @@ export class SharedPluginTransfer {
     }
     if (generation !== this.generation) throw new Error('分享包预览已失效，请重新选择。')
     if (validation.status === 'warning') warnings.push(JSON.stringify(validation.diagnostics).slice(0, 500))
+    const origin = shareOrigin(sourceKey ?? null, source, revision)
+    const { store, scope } = this.deps
+    const repo = store.pluginPlatform
+    const eligible = (items: { pluginId: string; baseRevisionId: string | null }[], manual: boolean) => {
+      const result: SharedPluginTarget[] = []
+      for (const item of items) {
+        // An identical signed reissue can establish continuity for an unsigned copy.
+        if (item.baseRevisionId === source.revisionId && !(manual && sourceKey)) continue
+        const installation = repo.getInstallationForScope(item.pluginId, scope)
+        if (!installation?.enabled || !installation.activeRunId || !installation.currentRevisionId ||
+            installation.quarantined) continue
+        const local = repo.getRevision(installation.currentRevisionId)
+        if (local) result.push({
+          ...item, fromRevisionId: local.id, name: local.manifest.name, ...(manual && { manual: true as const })
+        })
+      }
+      return result
+    }
+    const targets = sourceKey ? eligible(repo.listSharedCopies(sourceKey, origin.sourcePluginId), false) : []
+    const manualTargets = eligible(repo.listUnverifiedSharedCopies(origin.sourcePluginId), true)
     const requestId = randomUUID()
     const timeout = setTimeout(() => this.clear(), PREVIEW_LIFETIME)
     timeout.unref()
-    const origin = sourceKey ? shareOrigin(sourceKey, source, revision) : undefined
-    const targets: SharedPluginTarget[] = []
-    if (origin) {
-      const repo = this.deps.store.pluginPlatform
-      for (const item of repo.listSharedCopies(origin.sourceKey, origin.sourcePluginId)) {
-        const installation = repo.getInstallationForScope(item.pluginId, this.deps.scope)
-        if (item.baseRevisionId === source.revisionId || !installation?.enabled || !installation.activeRunId ||
-            !installation.currentRevisionId || installation.quarantined) continue
-        const local = repo.getRevision(installation.currentRevisionId)
-        if (local) targets.push({ ...item, fromRevisionId: local.id, name: local.manifest.name })
-      }
-    }
     this.pending = {
-      requestId, revision, validation, origin, targets, attempt: 0, expiresAt: Date.now() + PREVIEW_LIFETIME, timeout
+      requestId, revision, validation, origin, targets: [...targets, ...manualTargets],
+      attempt: 0, expiresAt: Date.now() + PREVIEW_LIFETIME, timeout
     }
     return {
       requestId,
       originalPluginId: source.manifest.id,
       originalRevisionId: source.revisionId,
       ...(sourceKey && { sourceKey, upgrades: structuredClone(targets) }),
+      ...(manualTargets.length > 0 && { manualUpgrades: structuredClone(manualTargets) }),
       ...contentPreview(revision, warnings)
     }
   }
@@ -144,7 +155,8 @@ export class SharedPluginTransfer {
   async previewUpgrade(input: PreviewSharedPluginUpgradeInput): Promise<SharedPluginUpgradePreview> {
     const pending = this.pending
     const target = pending?.targets.find(t => t.pluginId === input?.pluginId && t.fromRevisionId === input.fromRevisionId)
-    if (!pending?.origin || !target || input.requestId !== pending.requestId || Date.now() >= pending.expiresAt) {
+    if (!pending || !target || !!target.manual !== (input.manual === true) ||
+        input.requestId !== pending.requestId || Date.now() >= pending.expiresAt) {
       throw new Error('升级目标与分享包不匹配，请重新预览。')
     }
     const attempt = ++pending.attempt
@@ -156,9 +168,12 @@ export class SharedPluginTransfer {
     const installation = repo.getInstallationForScope(pluginId, scope)
     const definition = repo.getDefinition(pluginId)
     const grant = installation?.currentGrantSetId && repo.getGrantSet(installation.currentGrantSetId)
+    const originMatches = base
+      ? base.sourceRevisionId === target.baseRevisionId && base.sourcePluginId === pending.origin.sourcePluginId &&
+        (target.manual ? base.sourceKey === null : !!base.sourceKey && base.sourceKey === pending.origin.sourceKey)
+      : target.manual && target.baseRevisionId === null
     if (!pluginId.startsWith('shared.') || definition?.source !== 'dynamic' || definition.createdSessionId ||
-        !base || base.sourceKey !== pending.origin.sourceKey || base.sourcePluginId !== pending.origin.sourcePluginId ||
-        base.sourceRevisionId !== target.baseRevisionId || !installation?.enabled || !installation.activeRunId ||
+        !originMatches || !installation?.enabled || !installation.activeRunId ||
         installation.quarantined || installation.currentRevisionId !== fromRevisionId ||
         !grant || grant.pluginId !== pluginId || grant.revisionId !== fromRevisionId ||
         (grant.installationId && grant.installationId !== installation.id) ||
@@ -199,7 +214,9 @@ export class SharedPluginTransfer {
     report.addedPermissions = next.filter(item => !previous.includes(item))
     report.removedPermissions = previous.filter(item => !next.includes(item))
     report.candidate = contentPreview(revision, warnings)
+    if (target.manual) report.associationId = randomUUID()
     pending.upgrade = {
+      associationId: report.associationId,
       target, installationId: installation.id, grant, revision, validation, beforeCommit,
       addedPermissions: [...report.addedPermissions]
     }
@@ -216,13 +233,16 @@ export class SharedPluginTransfer {
       Date.now() >= pending.expiresAt || (input.decision !== 'confirm' && input.decision !== 'cancel')) {
       throw new Error('分享包预览已过期或与确认的版本不匹配，请重新预览。')
     }
+    if (update && input.decision === 'confirm' && update.associationId !== input.upgrade?.associationId) {
+      throw new Error('请重新核对并确认关联此副本与分享包。')
+    }
     if (update && input.decision === 'confirm' &&
         !isDeepStrictEqual(update.addedPermissions, input.upgrade?.addedPermissions ?? [])) {
       throw new Error('请先核对并同意本次升级新增的全部权限。')
     }
     this.clear()
     if (input.decision === 'cancel') return null
-    if (update) return this.installUpgrade(update, pending.origin!)
+    if (update) return this.installUpgrade(update, pending.origin)
 
     const { store, scope, revisions, broker, coordinator } = this.deps
     const repository = store.pluginPlatform

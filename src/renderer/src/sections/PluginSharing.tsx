@@ -52,8 +52,15 @@ function UpgradeReview({ upgrade, zh, busy, choose }: {
   return <div className="plugin-share-upgrade">
     <p>{zh ? '合并到所选副本并沿用它的数据。请核对本地改动、源码和权限。' :
       'Merge into this copy and keep its storage. Check local changes, code and permissions.'}</p>
+    {target.manual && <p className="plugin-share-warning">
+      {zh ? '旧副本没有已验证的来源。相同的名称和 ID 不能证明来自同一作者，请向发送者核实。'
+        : 'The old copy has no verified source. Matching names and IDs do not prove authorship. Check with the sender.'}
+      {target.baseRevisionId === null && (zh ? ' 无共同基准，请逐项选择保留本地或接收更新。'
+        : ' No common base is available. Choose local or incoming for every difference.')}
+    </p>}
     <dl>
-      <dt>{zh ? '上次导入' : 'Previous import'}</dt><dd><code>{target.baseRevisionId}</code></dd>
+      <dt>{zh ? '上次导入' : 'Previous import'}</dt>
+      <dd><code>{target.baseRevisionId ?? (zh ? '未知' : 'Unknown')}</code></dd>
       <dt>{zh ? '当前副本' : 'Current revision'}</dt><dd><code>{target.fromRevisionId}</code></dd>
       {!!report?.retained.length && <><dt>{zh ? '保留本地' : 'Keep local'}</dt><dd>{report.retained.join(' · ')}</dd></>}
       {!!report?.incoming.length && <><dt>{zh ? '接收更新' : 'Apply updates'}</dt><dd>{report.incoming.join(' · ')}</dd></>}
@@ -67,7 +74,7 @@ function UpgradeReview({ upgrade, zh, busy, choose }: {
     </details>}
     {report?.conflicts.map(conflict => <fieldset disabled={busy} key={conflict.path}>
       <legend>{zh ? '冲突' : 'Conflict'} · {conflict.path}</legend>
-      <small>{zh ? '上次导入' : 'Previous import'} · {conflict.base}</small>
+      {target.baseRevisionId !== null && <small>{zh ? '上次导入' : 'Previous import'} · {conflict.base}</small>}
       {(['local', 'incoming'] as const).map(side => <label key={side}>
         <input type="radio" name={conflict.path} value={side} checked={choices[conflict.path] === side}
           onChange={() => choose({ ...choices, [conflict.path]: side })} />
@@ -87,6 +94,7 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
   const [busy, setBusy] = useState(false)
   const [upgrade, setUpgrade] = useState<Upgrade | null>(null)
   const [accepted, setAccepted] = useState(false)
+  const [associated, setAssociated] = useState(false)
   const active = useRef(false)
   const sequence = useRef(0)
   useEffect(() => {
@@ -107,6 +115,7 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
     setResult(null)
     setUpgrade(null)
     setAccepted(false)
+    setAssociated(false)
     try {
       const preview = await window.knowbook.prepareSharedPlugin()
       if (preview && sequence.current === seq) setReview({ kind: 'import', preview })
@@ -120,6 +129,7 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
   async function selectTarget(target?: SharedPluginTarget, choices: Choices = {}) {
     if (active.current || review?.kind !== 'import') return
     setAccepted(false)
+    setAssociated(false)
     if (!target) { setUpgrade(null); return }
     const draft = { target, choices }
     const report = upgrade?.target.pluginId === target.pluginId && upgrade.report
@@ -129,7 +139,8 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
     setUpgrade({ ...draft, report })
     try {
       const next = await window.knowbook.previewSharedPluginUpgrade({
-        requestId: review.preview.requestId, pluginId: target.pluginId, fromRevisionId: target.fromRevisionId, choices
+        requestId: review.preview.requestId, pluginId: target.pluginId, fromRevisionId: target.fromRevisionId,
+        ...(target.manual && { manual: true }), choices
       })
       setUpgrade({ ...draft, report: next })
     } catch (error) {
@@ -137,7 +148,8 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
     } finally { active.current = false; setBusy(false) }
   }
   const merging = review?.kind === 'import' && !!upgrade
-  const canMerge = !!upgrade?.report?.candidate && (!upgrade.report.addedPermissions.length || accepted)
+  const canMerge = !!upgrade?.report?.candidate && (!upgrade.report.addedPermissions.length || accepted) &&
+    (!upgrade.target.manual || (associated && !!upgrade.report.associationId))
   async function finish(confirm: boolean) {
     if (!review || active.current || (inventoryBusy && confirm)) return
     if (confirm && merging && !canMerge) return
@@ -151,6 +163,7 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
           requestId, revisionId: update?.report?.candidate?.revisionId ?? revisionId, decision: confirm ? 'confirm' : 'cancel',
           ...(update && { upgrade: {
             pluginId: update.target.pluginId, fromRevisionId: update.target.fromRevisionId,
+            ...(update.target.manual && { associationId: update.report?.associationId }),
             addedPermissions: update.report?.addedPermissions
           } })
         })
@@ -190,22 +203,28 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
           <p className="plugin-share-warning">{review.preview.sourceKey
             ? (zh ? '已核对分享密钥，仅用于识别同一来源。请自行确认作者和代码是否可信。'
               : 'The sharing key verifies continuity only. Check that you trust the sender and the code.')
-            : (zh ? '这是一份未签名的 v2 分享包，仅可安装独立副本。请先核对来源和权限。'
-              : 'This unsigned v2 file can only be installed as a separate copy. Check the sender and permissions.')}</p>
+            : (zh ? '这份分享包未签名，无法验证来源。请先核对发送者、源码和权限。'
+              : 'This unsigned file has no verified source. Check the sender, code and permissions.')}</p>
           <dl>
             <dt>{zh ? '原插件 ID' : 'Original ID'}</dt><dd><code>{review.preview.originalPluginId}</code></dd>
             <dt>{zh ? '原版本' : 'Original revision'}</dt><dd><code>{review.preview.originalRevisionId}</code></dd>
             {review.preview.sourceKey && <><dt>{zh ? '来源指纹' : 'Source fingerprint'}</dt>
               <dd><code>{review.preview.sourceKey}</code></dd></>}
           </dl>
-          {!!review.preview.upgrades?.length && <label className="plugin-share-target">
+          {(!!review.preview.upgrades?.length || !!review.preview.manualUpgrades?.length) && <label className="plugin-share-target">
             {zh ? '导入方式' : 'Import as'}
             <select disabled={busy} value={upgrade?.target.pluginId ?? ''} name="upgradeTarget"
-              onChange={e => void selectTarget(review.preview.upgrades?.find(item => item.pluginId === e.target.value))}>
+              onChange={e => void selectTarget([...(review.preview.upgrades ?? []), ...(review.preview.manualUpgrades ?? [])]
+                .find(item => item.pluginId === e.target.value))}>
               <option value="">{zh ? '安装独立副本' : 'Install a separate copy'}</option>
-              {review.preview.upgrades.map(item => <option key={item.pluginId} value={item.pluginId}>
+              {review.preview.upgrades?.map(item => <option key={item.pluginId} value={item.pluginId}>
                 {zh ? '升级' : 'Update'} · {item.name} · {item.pluginId}
               </option>)}
+              {!!review.preview.manualUpgrades?.length && <optgroup label={zh ? '手动关联旧副本' : 'Link an old copy manually'}>
+                {review.preview.manualUpgrades.map(item => <option key={item.pluginId} value={item.pluginId}>
+                  {item.name} · {item.pluginId}
+                </option>)}
+              </optgroup>}
             </select>
           </label>}
           {!upgrade && <p>{zh ? '独立副本使用新的 ID 和存储，现有插件保持不变。'
@@ -213,6 +232,16 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
           {upgrade ? <>
             <UpgradeReview upgrade={upgrade} zh={zh} busy={busy} choose={choices => void selectTarget(upgrade.target, choices)} />
             {upgrade.report?.candidate && <ImportReview preview={upgrade.report.candidate} zh={zh} />}
+            {upgrade.target.manual && !!upgrade.report?.candidate &&
+              <label className="plugin-share-warning plugin-share-link">
+                <input type="checkbox" name="confirmAssociation" checked={associated}
+                  onChange={e => setAssociated(e.target.checked)} />
+                {review.preview.sourceKey
+                  ? (zh ? '我已核对发送者，同意关联此副本并将上方指纹用于后续更新。'
+                    : 'I checked the sender and agree to link this copy to the fingerprint shown for future updates.')
+                  : (zh ? '我已核对发送者，同意关联本次更新。后续无签名更新仍须手动确认。'
+                    : 'I checked the sender and agree to link this update. Future unsigned updates still require confirmation.')}
+              </label>}
             {!!upgrade.report?.candidate && !!upgrade.report.addedPermissions.length &&
               <label className="plugin-share-warning plugin-share-accept">
                 <input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} />
@@ -232,7 +261,8 @@ export function usePluginSharing(zh: boolean, inventoryBusy: boolean, installed:
       <footer>
         <button className="secondary-button" type="button" disabled={busy} onClick={close}>{zh ? '取消' : 'Cancel'}</button>
         <button type="button" className="primary-button" disabled={disabled || (merging && !canMerge)} onClick={() => void finish(true)}>
-          {merging ? (zh ? '授权并升级副本' : 'Grant and update copy') :
+          {merging && upgrade?.target.manual ? (zh ? '关联并升级副本' : 'Link and update copy') :
+            merging ? (zh ? '授权并升级副本' : 'Grant and update copy') :
             importing ? zh ? '授权并安装副本' : 'Grant and install copy' : zh ? '保存到本机' : 'Save to computer'}
         </button>
       </footer>

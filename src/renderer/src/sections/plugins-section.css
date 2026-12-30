@@ -110,14 +110,14 @@
   border: 1px solid var(--kb-line);
   border-radius: 10px;
 }
-.plugin-share-upgrade label, .plugin-share-accept {
+.plugin-share-upgrade label, .plugin-share-accept, .plugin-share-link {
   display: flex;
   align-items: baseline;
   gap: 8px;
   margin: 6px 0;
   cursor: pointer;
 }
-.plugin-share-upgrade input, .plugin-share-accept input { flex: none; }
+.plugin-share-upgrade input, .plugin-share-accept input, .plugin-share-link input { flex: none; }
 .plugin-share-body dt, .plugin-share-body code { font-size: 13px; color: var(--kb-text-soft); }
 .plugin-share-permission { display: grid; padding: 9px 0; border-top: 1px solid var(--kb-line); }
 .plugin-share-permission span { color: var(--kb-text-soft); font-size: 13px; }

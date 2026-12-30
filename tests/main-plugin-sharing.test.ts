@@ -129,6 +129,158 @@ CREATE INDEX IF NOT EXISTS idx_plugin_share_source ON plugin_share_origins(sourc
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+function unsignedRecipePair() {
+  const recipe = { kind: 'writing-overview', days: 7, language: 'zh-CN', name: '写作统计' } as const
+  const previous = buildPluginRevisionPackage(buildPluginRecipe(recipe)).package
+  const next = buildPluginRevisionPackage(buildPluginRecipe({
+    ...recipe, days: 30, pluginId: previous.manifest.id, previousRevisionId: previous.revisionId
+  }, previous)).package
+  return { recipe, previous, next }
+}
+
+test('unsigned updates have a merge base, never an automatic match, and require fresh association consent', async () => {
+  await withWorkspace(async ({ service, store, reopen }) => {
+    const { recipe, previous, next } = unsignedRecipePair()
+    const first = await service.prepareSharedPlugin(createSharedPluginPackage(previous))
+    const pluginId = (await service.resolveSharedPlugin(confirm(first)))!
+    const original = store.pluginPlatform.getShareOrigin(pluginId)!
+    assert.equal(original.sourceKey, null)
+    assert.equal(original.sourceRevisionId, previous.revisionId)
+    await service.updateWorkspaceRecipe({
+      pluginId, fromRevisionId: first.revisionId,
+      settings: { ...recipe, name: first.manifest.name, buttonLabel: '我的统计' }
+    })
+    const resumed = await reopen()
+    await resumed.restoreWorkspaceInstallations()
+    assert.equal((await resumed.prepareSharedPlugin(content)).manualUpgrades, undefined, 'IDs must match when recorded')
+    const preview = await resumed.prepareSharedPlugin(createSharedPluginPackage(next))
+    assert.equal(preview.upgrades, undefined)
+    const target = preview.manualUpgrades![0]
+    assert.equal(target.pluginId, pluginId)
+    assert.equal(target.baseRevisionId, previous.revisionId)
+    const upgrade = { pluginId, fromRevisionId: target.fromRevisionId }
+    const request = { ...upgrade, requestId: preview.requestId }
+    await assert.rejects(resumed.previewSharedPluginUpgrade(request), /不匹配/)
+    const firstReview = await resumed.previewSharedPluginUpgrade({ ...request, manual: true })
+    assert.ok(firstReview.associationId)
+    assert.deepEqual(firstReview.conflicts, [])
+    assert.ok(firstReview.retained.includes('recipe/buttonLabel'))
+    assert.ok(firstReview.incoming.includes('recipe/days'))
+    const latest = await resumed.previewSharedPluginUpgrade({ ...request, manual: true })
+    assert.notEqual(firstReview.associationId, latest.associationId)
+    const input = { ...confirm(preview), revisionId: latest.candidate!.revisionId }
+    await assert.rejects(resumed.resolveSharedPlugin({ ...input, upgrade }), /确认关联/)
+    await assert.rejects(resumed.resolveSharedPlugin({
+      ...input, upgrade: { ...upgrade, associationId: firstReview.associationId }
+    }), /确认关联/)
+    assert.deepEqual(store.pluginPlatform.getShareOrigin(pluginId), original)
+    await resumed.resolveSharedPlugin({ ...input, upgrade: { ...upgrade, associationId: latest.associationId } })
+    assert.equal(store.pluginPlatform.getShareOrigin(pluginId)!.sourceKey, null)
+    assert.equal(store.pluginPlatform.getShareOrigin(pluginId)!.sourceRevisionId, next.revisionId)
+    const settings = readEditableRecipe(resumed.revisions.load(input.revisionId))!
+    assert.equal(settings.days, 30)
+    assert.equal(settings.buttonLabel, '我的统计')
+  })
+})
+
+test('copies without a baseline require a decision for every difference, including missing local or incoming fields', async () => {
+  await withWorkspace(async ({ service, store }) => {
+    const { recipe, previous, next } = unsignedRecipePair()
+    const first = await service.prepareSharedPlugin(createSharedPluginPackage(previous))
+    const pluginId = (await service.resolveSharedPlugin(confirm(first)))!
+    // Pre-lineage versions did not store a source key, original ID or baseline.
+    store.deleteSetting('plugins.shareOrigin.v1.' + pluginId)
+    await service.updateWorkspaceRecipe({
+      pluginId, fromRevisionId: first.revisionId,
+      settings: { ...recipe, name: first.manifest.name, buttonLabel: '本地按钮' }
+    })
+    const preview = await service.prepareSharedPlugin(createSharedPluginPackage(next))
+    const target = preview.manualUpgrades![0]
+    assert.equal(target.baseRevisionId, null)
+    const upgrade = { pluginId, fromRevisionId: target.fromRevisionId }
+    const request = { ...upgrade, requestId: preview.requestId, manual: true }
+    const unresolved = await service.previewSharedPluginUpgrade(request)
+    assert.deepEqual(unresolved.conflicts.map(item => item.path).sort(), ['recipe/buttonLabel', 'recipe/days'])
+    assert.equal(unresolved.associationId, undefined)
+    const partial = await service.previewSharedPluginUpgrade({ ...request, choices: { 'recipe/days': 'incoming' } })
+    assert.equal(partial.candidate, undefined)
+    assert.equal(store.pluginPlatform.getShareOrigin(pluginId), null)
+    const chosen = await service.previewSharedPluginUpgrade({
+      ...request, choices: { 'recipe/days': 'incoming', 'recipe/buttonLabel': 'local' }
+    })
+    const input = { ...confirm(preview), upgrade: { ...upgrade, associationId: chosen.associationId } }
+    await assert.rejects(service.resolveSharedPlugin(input), /不匹配/)
+    assert.equal(await service.resolveSharedPlugin({ ...input, revisionId: chosen.candidate!.revisionId }), pluginId)
+    const settings = readEditableRecipe(service.revisions.load(chosen.candidate!.revisionId))!
+    assert.equal(settings.days, 30)
+    assert.equal(settings.buttonLabel, '本地按钮')
+    assert.equal(store.pluginPlatform.getShareOrigin(pluginId)!.sourceRevisionId, next.revisionId)
+  })
+})
+
+test('linking a first signed release pins the key and blocks unsigned downgrades, key swaps and damaged origin metadata', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-unsigned-link-'))
+  try {
+    const signed = (createdAt: string, version: string) => {
+      const revision = buildPluginRevisionPackage({ ...source, manifest: { ...manifest, version } }).package
+      return createSharedPluginPackage(revision, signSharedRevision(root, { id: manifest.id, createdAt }, revision.revisionId))
+    }
+    await withWorkspace(async ({ service, store }) => {
+      const first = await service.prepareSharedPlugin(content)
+      const pluginId = (await service.resolveSharedPlugin(confirm(first)))!
+      const issued = await service.prepareSharedPlugin(signed('source', manifest.version))
+      assert.deepEqual(issued.upgrades, [])
+      assert.equal(issued.manualUpgrades![0].pluginId, pluginId)
+      const upgrade = { pluginId, fromRevisionId: first.revisionId }
+      const report = await service.previewSharedPluginUpgrade({ requestId: issued.requestId, ...upgrade, manual: true })
+      assert.equal(store.pluginPlatform.getShareOrigin(pluginId)!.sourceKey, null)
+      await service.resolveSharedPlugin({
+        ...confirm(issued), revisionId: report.candidate!.revisionId, upgrade: { ...upgrade, associationId: report.associationId }
+      })
+      assert.equal(store.pluginPlatform.getShareOrigin(pluginId)!.sourceKey, issued.sourceKey)
+      const valid = await service.prepareSharedPlugin(signed('source', '2.0.0'))
+      assert.equal(valid.upgrades![0].pluginId, pluginId)
+      const unsigned = JSON.parse(signed('source', '2.0.0'))
+      delete unsigned.proof
+      for (const file of [JSON.stringify(unsigned), signed('other-key', '2.0.0')]) {
+        const preview = await service.prepareSharedPlugin(file)
+        assert.equal(preview.upgrades?.length ?? 0, 0)
+        assert.equal(preview.manualUpgrades, undefined)
+        await assert.rejects(service.previewSharedPluginUpgrade({
+          requestId: preview.requestId, pluginId, fromRevisionId: report.candidate!.revisionId, manual: true
+        }), /不匹配/)
+      }
+      store.saveSetting('plugins.shareOrigin.v1.' + pluginId, '{')
+      const independent = await service.prepareSharedPlugin(JSON.stringify(unsigned))
+      assert.equal(independent.manualUpgrades, undefined)
+      assert.notEqual(await service.resolveSharedPlugin(confirm(independent)), pluginId)
+      assert.equal(store.pluginPlatform.getDefinition(pluginId)!.currentRevisionId, report.candidate!.revisionId)
+    })
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('manual upgrades still require added permission consent and an unchanged current installation', async () => {
+  await withWorkspace(async ({ service, store }) => {
+    const first = await service.prepareSharedPlugin(content)
+    const pluginId = (await service.resolveSharedPlugin(confirm(first)))!
+    const permissions = [...manifest.permissions, { capability: 'documents.read', version: 1 }]
+    const file = createSharedPluginPackage({ ...source, manifest: { ...manifest, version: '2.0.0', permissions } })
+    const preview = await service.prepareSharedPlugin(file)
+    const target = { pluginId, fromRevisionId: first.revisionId }
+    const report = await service.previewSharedPluginUpgrade({ requestId: preview.requestId, ...target, manual: true })
+    assert.deepEqual(report.addedPermissions, ['documents.read@1'])
+    const upgrade = { ...target, associationId: report.associationId }
+    const input = { ...confirm(preview), revisionId: report.candidate!.revisionId }
+    await assert.rejects(service.resolveSharedPlugin({ ...input, upgrade }), /新增.*权限/)
+    await service.setWorkspacePluginEnabled(pluginId, false)
+    await assert.rejects(service.resolveSharedPlugin({
+      ...input, upgrade: { ...upgrade, addedPermissions: report.addedPermissions }
+    }), /已变化/)
+    assert.equal(store.pluginPlatform.getShareOrigin(pluginId)!.sourceRevisionId, first.originalRevisionId)
+    assert.equal(store.pluginPlatform.getDefinition(pluginId)!.currentRevisionId, first.revisionId)
+  })
+})
+
 test('signed re-export targets only actual copies and merges local button with source period across restart', async () => {
   await withWorkspace(async ({ service, reopen, store }) => {
     const recipe = { kind: 'writing-overview', days: 7, language: 'zh-CN', name: '周报' } as const

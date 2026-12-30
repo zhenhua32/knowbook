@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import semver from 'semver'
-import { findSharedCopies, getShareOrigin, removeShareOrigin, saveShareOrigin, type PluginShareOrigin } from './share-origin-store'
+import {
+  findSharedCopies, findUnverifiedCopies, getShareOrigin, removeShareOrigin, saveShareOrigin, type PluginShareOrigin
+} from './share-origin-store'
 export type { PluginShareOrigin } from './share-origin-store'
 import type {
   PluginGrantSet,
@@ -507,6 +509,10 @@ export class SqlitePluginPlatformRepository {
 
   listSharedCopies(sourceKey: string, sourcePluginId: string): { pluginId: string; baseRevisionId: string }[] {
     return findSharedCopies(this.db, sourceKey, sourcePluginId)
+  }
+
+  listUnverifiedSharedCopies(sourcePluginId: string) {
+    return findUnverifiedCopies(this.db, sourcePluginId)
   }
 
   getShareOrigin(pluginId: string): PluginShareOrigin | null {

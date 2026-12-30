@@ -266,10 +266,12 @@ test('workspace plugins expand one inline detail at a time and retain independen
       prepareSharedPlugin: async () => ({
         requestId: 'import', revisionId: 'revision-1', originalPluginId: 'original', originalRevisionId: 'original-v1',
         sourceKey: 'source', upgrades: [{ pluginId: 'shared.copy', name: 'My copy', fromRevisionId: 'old', baseRevisionId: 'base' }],
+        manualUpgrades: [{ pluginId: 'shared.legacy', name: 'Legacy', fromRevisionId: 'legacy', baseRevisionId: null, manual: true }],
         manifest: { id: dynamicPlugin.pluginId, name: dynamicPlugin.name, version: '1.0.0', permissions: [] },
         sizeBytes: 10, assetPaths: [], warnings: [], workerSource: 'export {}'
       }),
-      previewSharedPluginUpgrade: async (input: { choices: Record<string, string> }) => ({
+      previewSharedPluginUpgrade: async (input: { manual?: boolean; choices: Record<string, string> }) => ({
+        ...(input.manual && { associationId: 'manual-token' }),
         retained: ['recipe/buttonLabel'], incoming: [], addedPermissions: ['documents.read@1'], removedPermissions: [],
         conflicts: [{ path: 'recipe/days', base: '7', local: '14', incoming: '30' }],
         ...(input.choices['recipe/days'] === 'incoming' ? { candidate: {
@@ -462,6 +464,24 @@ test('workspace plugins expand one inline detail at a time and retain independen
     await act(async () => upgrade().click())
     assert.deepEqual(transfers[1], { requestId: 'import', revisionId: 'merged', decision: 'confirm',
       upgrade: { pluginId: 'shared.copy', fromRevisionId: 'old', addedPermissions: ['documents.read@1'] } })
+    await act(async () => button('Import plugin').click())
+    const legacy = document.querySelector<HTMLSelectElement>('select[name=upgradeTarget]')!
+    assert.equal(legacy.value, '')
+    await act(async () => {
+      legacy.value = 'shared.legacy'
+      legacy.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+    })
+    const link = () => button('Link and update copy')
+    assert.match(document.querySelector('.plugin-share-upgrade')!.textContent!, /No common base/)
+    assert.ok(link().disabled)
+    await act(async () => document.querySelector<HTMLInputElement>('.plugin-share-upgrade input[value=incoming]')!.click())
+    await act(async () => document.querySelector<HTMLInputElement>('.plugin-share-accept input')!.click())
+    assert.ok(link().disabled)
+    await act(async () => document.querySelector<HTMLInputElement>('input[name=confirmAssociation]')!.click())
+    assert.equal(link().disabled, false)
+    await act(async () => link().click())
+    assert.deepEqual(transfers[2], { requestId: 'import', revisionId: 'merged', decision: 'confirm',
+      upgrade: { pluginId: 'shared.legacy', fromRevisionId: 'legacy', addedPermissions: ['documents.read@1'], associationId: 'manual-token' } })
     const feedback = () => document.querySelector('.plugin-share-feedback span')?.textContent ?? ''
     assert.match(feedback(), /Dynamic notes/)
     await act(async () => button('Customize with AI').click())
