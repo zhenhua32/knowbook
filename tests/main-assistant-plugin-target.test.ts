@@ -186,15 +186,15 @@ test('preview mode pauses a low-risk fast edit before activation and can also tr
   assert.ok(approval)
   const { pluginId, revisionId, approvalId, permissionReview } = approval.payload
   assert.deepEqual(permissionReview?.sensitiveAdded, [])
-  const actions = [{ slot: 'workspace.dashboard', contributionId: 'card', handler: 'recipe.run' }]
-  const next = await platform.previewWorkspaceRevision({ pluginId, revisionId, actions })
+  const action = { slot: 'workspace.dashboard', contributionId: 'card', handler: 'recipe.run' }
+  const next = await platform.previewWorkspaceRevision({ pluginId, revisionId })
   assert.equal(next.currentRevisionId, pluginTarget.baseRevisionId)
-  assert.match(next.outcome!.notifications[0], /30/)
+  assert.match((await platform.runPreviewAction({ sessionId: next.sessionId, sequence: 0, action })).outcome.notifications[0], /30/)
   assert.equal(owner(pluginId)?.revisionId, pluginTarget.baseRevisionId)
   assert.equal((await agent.resolveApproval({ sessionId, approvalId, decision: 'allowed-once' })).status, 'completed')
-  const old = await platform.previewWorkspaceRevision({ pluginId, revisionId: pluginTarget.baseRevisionId, actions })
+  const old = await platform.previewWorkspaceRevision({ pluginId, revisionId: pluginTarget.baseRevisionId })
   assert.equal(old.currentRevisionId, revisionId)
-  assert.match(old.outcome!.notifications[0], /7/)
+  assert.match((await platform.runPreviewAction({ sessionId: old.sessionId, sequence: 0, action })).outcome.notifications[0], /7/)
   assert.equal(owner(pluginId)?.revisionId, revisionId)
 })
 
@@ -210,9 +210,10 @@ test('fast recipe creation still waits for sensitive permission approval and res
   const { pluginId, approvalId, permissionReview, revisionPreview } = approval.payload
   assert.deepEqual(permissionReview?.sensitiveAdded, ['documents.create@1'])
   assert.ok(revisionPreview)
-  const trial = await platform.previewWorkspaceRevision({
-    pluginId, revisionId: approval.payload.revisionId,
-    actions: [{ slot: 'workspace.dashboard', contributionId: 'card', handler: 'recipe.run' }]
+  const preview = await platform.previewWorkspaceRevision({ pluginId, revisionId: approval.payload.revisionId })
+  const trial = await platform.runPreviewAction({
+    sessionId: preview.sessionId, sequence: 0,
+    action: { slot: 'workspace.dashboard', contributionId: 'card', handler: 'recipe.run' }
   })
   assert.deepEqual(trial.outcome?.created, [{ title: 'Meeting', headings: ['Topics'] }])
   assert.equal(owner(pluginId), null)

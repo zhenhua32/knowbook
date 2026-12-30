@@ -1,52 +1,101 @@
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import type { PluginV2Preview, PluginV2PreviewAction } from '@shared/contracts'
+import type {
+  PluginV2Preview, PluginV2PreviewAction, PluginV2PreviewStep, PreviewPluginV2Input, RunPluginV2PreviewInput
+} from '@shared/contracts'
 import type { PluginJsonValue, PluginRevisionPackage } from '@shared/plugin-platform'
 import { isPluginUiSlot, validatePluginUiContribution } from '@shared/plugin-ui'
 import type { NoNodePluginRuntimeFactory } from './activation-coordinator'
-import { withPluginTrial } from './plugin-trial'
+import { openPluginTrial, type TrialSession } from './plugin-trial'
 import { clonePluginRuntimeJson } from './runtime-json'
 import { materializeViewAssets } from './ui-materializer'
 
-const MAX_PREVIEW_STEPS = 6
+type Preview = {
+  target: PreviewPluginV2Input
+  trial: ReturnType<typeof openPluginTrial>
+  sequence: number
+  pending?: Promise<PluginV2PreviewStep>
+}
 
-// Replay a short interaction in a fresh workspace. No live renderer handles,
-// pending grants, private state or long-running realms survive the IPC call.
-export async function previewPluginRevision(
-  revision: PluginRevisionPackage, factory: NoNodePluginRuntimeFactory,
-  currentRevisionId: string | null, steps: PluginV2PreviewAction[] = []
-): Promise<PluginV2Preview> {
-  if (!Array.isArray(steps) || steps.length > MAX_PREVIEW_STEPS) throw new Error('Plugin preview limit reached.')
-  clonePluginRuntimeJson(steps, 'Preview actions')
-  return withPluginTrial(revision, factory, async session => {
-    const views: PluginV2Preview['views'] = []
-    const documents = session.actions.filter(action => action.document).map(({ contributionId, handler, label }) =>
-      ({ id: contributionId, handler, label }))
-    for (const { descriptor: { slot, id }, value } of session.contributions) {
-      if (!isPluginUiSlot(slot)) continue
-      const ui = validatePluginUiContribution(slot, value).value
-      if (ui.kind === 'view') views.push({ slot, id, root: materializeViewAssets(ui.view, revision.assets).root })
+function actionIndex(session: TrialSession, step: PluginV2PreviewAction) {
+  return session.actions.findIndex(action => {
+    if (step?.slot !== action.slot || step.contributionId !== action.contributionId ||
+        step.handler !== action.handler) return false
+    const payload = action.payload as Record<string, PluginJsonValue>
+    const control = payload.control as { id: string; value: string | boolean } | null
+    return isDeepStrictEqual(step.arguments ?? null, payload.arguments ?? null) &&
+      (control ? step.control?.id === control.id && typeof step.control.value === typeof control.value
+        : step.control === undefined)
+  })
+}
+
+// Each pane owns a separate QuickJS realm, capability broker and in-memory store.
+// Only the action being performed crosses IPC. No action log is retained or replayed.
+export class PluginPreviewSessions {
+  private readonly sessions = new Map<string, Preview>()
+
+  async open(revision: PluginRevisionPackage, factory: NoNodePluginRuntimeFactory,
+    currentRevisionId: string | null): Promise<PluginV2Preview> {
+    if (this.sessions.size >= 2) throw new Error('Too many concurrent plugin previews.')
+    const sessionId = randomUUID()
+    const target = { pluginId: revision.manifest.id, revisionId: revision.revisionId }
+    const trial = openPluginTrial(revision, factory, true)
+    this.sessions.set(sessionId, { target, trial, sequence: 0 })
+    try {
+      const session = await trial
+      if (!this.sessions.has(sessionId)) throw new Error('Plugin preview closed.')
+      const views: PluginV2Preview['views'] = []
+      const documents = session.actions.filter(action => action.document).map(({ contributionId, handler, label }) =>
+        ({ id: contributionId, handler, label }))
+      for (const { descriptor: { slot, id }, value } of session.contributions) {
+        if (!isPluginUiSlot(slot)) continue
+        const ui = validatePluginUiContribution(slot, value).value
+        if (ui.kind === 'view') views.push({ slot, id, root: materializeViewAssets(ui.view, revision.assets).root })
+      }
+      return {
+        sessionId, revisionId: target.revisionId, currentRevisionId,
+        name: revision.manifest.name, version: revision.manifest.version,
+        views, documents, skipped: [...session.skipped]
+      }
+    } catch (error) {
+      await this.close(sessionId)
+      throw error
     }
-    let outcome: PluginV2Preview['outcome']
-    const deadline = Date.now() + 6000
-    for (const step of steps) {
-      if (Date.now() > deadline) throw new Error('Plugin preview took too long. Reset to try again.')
-      const index = session.actions.findIndex(action => {
-        if (step?.slot !== action.slot || step.contributionId !== action.contributionId ||
-            step.handler !== action.handler) return false
-        const payload = action.payload as Record<string, PluginJsonValue>
-        const control = payload.control as { id: string; value: string | boolean } | null
-        return isDeepStrictEqual(step.arguments ?? null, payload.arguments ?? null) &&
-          (control ? step.control?.id === control.id && typeof step.control.value === typeof control.value
-            : step.control === undefined)
-      })
-      if (index === -1) throw new Error('Unknown or stale preview action.')
-      outcome = await session.invoke(index, step.control && { id: step.control.id, value: step.control.value })
+  }
+
+  async run(input: RunPluginV2PreviewInput, validate: (target: PreviewPluginV2Input) => void) {
+    const entry = this.sessions.get(input?.sessionId)
+    if (!entry || entry.pending || input.sequence !== entry.sequence) {
+      throw new Error('Unknown, busy or stale plugin preview.')
     }
-    return {
-      revisionId: revision.revisionId, currentRevisionId,
-      name: revision.manifest.name, version: revision.manifest.version,
-      views, documents, skipped: [...session.skipped], remaining: MAX_PREVIEW_STEPS - steps.length,
-      ...(outcome ? { outcome } : {})
+    validate(entry.target)
+    const step = clonePluginRuntimeJson(input.action, 'Preview action') as unknown as PluginV2PreviewAction
+    const { sessionId } = input
+    entry.pending = entry.trial.then(async session => {
+      if (!this.sessions.has(sessionId)) throw new Error('Plugin preview closed.')
+      const index = actionIndex(session, step)
+      if (index < 0) throw new Error('Unknown or stale preview action.')
+      const outcome = await session.invoke(index, step.control && { id: step.control.id, value: step.control.value })
+      return { sequence: ++entry.sequence, skipped: [...session.skipped], outcome }
+    })
+    try {
+      return await entry.pending
+    } finally {
+      entry.pending = undefined
     }
-  }, true)
+  }
+
+  async close(sessionId: string) {
+    const entry = this.sessions.get(sessionId)
+    if (!entry) return
+    this.sessions.delete(sessionId)
+    // Let an in-flight handler settle before releasing its broker and SQLite handle.
+    await entry.pending?.catch(() => {})
+    const session = await entry.trial.catch(() => undefined)
+    await session?.close()
+  }
+
+  async clear() {
+    await Promise.allSettled([...this.sessions.keys()].map(id => this.close(id)))
+  }
 }

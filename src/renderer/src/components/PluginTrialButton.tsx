@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { PluginV2Preview, PluginV2PreviewAction } from '@shared/contracts'
+import type { PluginV2Preview, PluginV2PreviewAction, PluginV2PreviewStep } from '@shared/contracts'
 import { registerModalFamily } from '../hooks/useDialogCloseFocus'
 import { PluginViewNodeRenderer } from './PluginViewNodeRenderer'
 
@@ -39,8 +39,8 @@ export function PluginTrialButton({ pluginId, revisionId, isZh }: Target) {
           </button>
         </header>
         <p>{isZh
-          ? '示例库有两篇笔记，今天新建一篇、修改一篇。当前示例有 5 个词和 1 条待办。每次操作在临时库中重放，关闭即丢弃。'
-          : 'Two sample notes, one new and one edited today. The sample has 5 words and 1 task. Actions replay in a disposable workspace.'}</p>
+          ? '示例库有两篇笔记，今天新建一篇、修改一篇。当前示例有 5 个词和 1 条待办。操作只影响当前试用区，重置或关闭后丢弃。'
+          : 'Two sample notes, one new and one edited today. The sample has 5 words and 1 task. Changes stay in this preview until you reset or close it.'}</p>
         <div className="plugin-trial-columns">
           <PreviewPane key={revisionId} pluginId={pluginId} revisionId={revisionId} isZh={isZh} setCurrent={setCurrent} />
           {current && current !== revisionId && (
@@ -56,58 +56,69 @@ function PreviewPane({ pluginId, revisionId, isZh: zh, setCurrent }: Target & { 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(true)
   const [reset, setReset] = useState(0)
-  const history = useRef<PluginV2PreviewAction[]>([])
+  const [step, setStep] = useState<PluginV2PreviewStep>()
+  const session = useRef<string | undefined>(undefined)
   const pending = useRef(false)
   useEffect(() => {
     let cancelled = false
     setBusy(true)
     setError('')
-    history.current = []
+    let sessionId: string | undefined
+    setStep(undefined)
     void Promise.resolve().then(async () => {
       if (cancelled) return
       try {
         const result = await window.knowbook.previewPluginV2({ pluginId, revisionId })
-        if (!cancelled) {
-          setPreview(result)
-          setCurrent?.(result.currentRevisionId)
+        if (cancelled) {
+          await window.knowbook.closePluginV2Preview(result.sessionId)
+          return
         }
+        sessionId = session.current = result.sessionId
+        setPreview(result)
+        setCurrent?.(result.currentRevisionId)
       } catch (reason) {
         if (!cancelled) setError(String(reason))
       } finally {
         if (!cancelled) setBusy(false)
       }
     })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      session.current = undefined
+      if (sessionId) void window.knowbook.closePluginV2Preview(sessionId).catch(() => {})
+    }
   }, [pluginId, revisionId, reset, setCurrent])
 
   const run = async (action: PluginV2PreviewAction) => {
-    if (pending.current || busy || !preview?.remaining) return null
+    if (pending.current || busy || !preview || session.current !== preview.sessionId) return null
+    const { sessionId } = preview
     setError('')
     setBusy(true)
     pending.current = true
     try {
-      const actions = [...history.current, action]
-      const result = await window.knowbook.previewPluginV2({ pluginId, revisionId, actions })
-      history.current = actions
-      setPreview(result)
-      return result.outcome?.result ?? null
+      const result = await window.knowbook.runPluginV2Preview({ sessionId, action, sequence: step?.sequence ?? 0 })
+      if (session.current !== sessionId) return null
+      setStep(result)
+      return result.outcome.result
     } catch (reason) {
-      setError(String(reason))
+      if (session.current === sessionId) setError(String(reason))
       return null
     } finally {
       pending.current = false
       setBusy(false)
     }
   }
-  const outcome = preview?.outcome
+  const outcome = step?.outcome
+  const skipped = step?.skipped ?? preview?.skipped ?? []
   return <section>
     <header>
       <strong>{setCurrent ? (zh ? '试用版本' : 'Selected') : (zh ? '当前版本' : 'Current')}</strong>
+      <small className="plugin-trial-count">{zh ? '已操作 ' + (step?.sequence ?? 0) + ' 次' : 'Actions: ' + (step?.sequence ?? 0)}</small>
       <button type="button" className="plugin-text-action" disabled={busy}
         onClick={() => { setPreview(undefined); setReset(value => value + 1) }}>{zh ? '重置' : 'Reset'}</button>
     </header>
     <code title={revisionId}>{preview?.name} {preview?.version} · {revisionId.slice(0, 19)}</code>
-    {preview && <fieldset key={reset} disabled={busy || !preview.remaining}>
+    {preview && <fieldset key={reset} disabled={busy}>
       {preview.views.map(({ slot, id, root }) => (
         <div className="plugin-view" key={slot + '/' + id}>
           <small>{slot}</small>
@@ -121,8 +132,7 @@ function PreviewPane({ pluginId, revisionId, isZh: zh, setCurrent }: Target & { 
         <button key={id} className="secondary-button" type="button"
           onClick={() => void run({ slot: 'document.action', contributionId: id, handler })}>{label}</button>
       ))}
-      {preview.skipped.length > 0 && <p>{zh ? '未模拟' : 'Not simulated'} · {preview.skipped.join(', ')}</p>}
-      {!preview.remaining && <p>{zh ? '已达操作上限，重置后可继续。' : 'Reset to try more actions.'}</p>}
+      {skipped.length > 0 && <p>{zh ? '未模拟' : 'Not simulated'} · {skipped.join(', ')}</p>}
     </fieldset>}
     <div aria-live="polite">
       {busy && <p>{zh ? '正在试运行…' : 'Running preview…'}</p>}

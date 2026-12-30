@@ -86,18 +86,26 @@ test('revision history reviews one exact successful target, shows access changes
   const target = { pluginId: 'reader', fromRevisionId: 'sha256:current', targetRevisionId: 'sha256:older' }
   const decisions: ResolvePluginV2RollbackInput[] = []
   const comparisons: ComparePluginV2RevisionsInput[] = []
-  const trials: string[] = []
+  const trials: string[] = [], closed: string[] = []
   let counter = 0, reloads = 0
   Object.defineProperty(dom.window, 'knowbook', { value: {
-    previewPluginV2: async ({ revisionId, actions }: import('../src/shared/contracts').PreviewPluginV2Input) => {
+    previewPluginV2: async ({ revisionId }: import('../src/shared/contracts').PreviewPluginV2Input) => {
       trials.push(revisionId)
       return {
-        revisionId, currentRevisionId: 'sha256:current', version: '1.0', name: 'Sample',
+        sessionId: revisionId + '/' + trials.length, revisionId, currentRevisionId: 'sha256:current', version: '1.0', name: 'Sample',
         views: [{ slot: 'workspace.dashboard', id: 'card', root: {
           type: 'button', action: { handler: 'run' }, label: 'Try ' + revisionId
         } }],
-        documents: [], skipped: [], remaining: 5,
-        outcome: actions && {
+        documents: [], skipped: []
+      }
+    },
+    closePluginV2Preview: async (id: string) => { closed.push(id) },
+    runPluginV2Preview: async (input: import('../src/shared/contracts').RunPluginV2PreviewInput) => {
+      assert.equal(input.action.handler, 'run')
+      assert.equal('actions' in input, false)
+      return {
+        sequence: input.sequence + 1, skipped: [],
+        outcome: {
           notifications: ['<img src="unsafe">'], created: [{ title: 'Meeting', headings: ['A'] }],
           updated: [], themes: [], capabilities: ['documents.create'], result: null
         }
@@ -145,7 +153,15 @@ test('revision history reviews one exact successful target, shows access changes
     await click('.plugin-trial .plugin-view button')
     assert.match(document.querySelector('.plugin-trial-outcome')!.textContent!, /unsafe.*Meeting.*A.*documents\.create/)
     assert.equal(document.querySelector('.plugin-trial img'), null)
+    for (let i = 1; i < 12; i++) await click('.plugin-trial .plugin-view button')
+    assert.match(document.querySelector('.plugin-trial-count')!.textContent!, /12/)
+    assert.equal(trials.length, 2)
+    await click('.plugin-trial-columns section header button')
+    assert.equal(trials.length, 3)
+    assert.deepEqual(closed, ['sha256:draft/1'])
+    assert.match(document.querySelector('.plugin-trial-count')!.textContent!, /0/)
     await click('.plugin-trial > header button')
+    assert.deepEqual(closed.sort(), ['sha256:current/2', 'sha256:draft/1', 'sha256:draft/3'])
     assert.equal(document.querySelector('.plugin-trial'), null)
     assert.deepEqual(decisions, [])
     assert.match(document.querySelector('.plugin-revision-list')!.textContent!, /<i>current.*2026.*未启用草稿.*校验失败/)

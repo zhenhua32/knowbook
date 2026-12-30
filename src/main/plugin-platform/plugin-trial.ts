@@ -94,15 +94,15 @@ function collectActions(
  * and document operations as a normal run. No live store, broker, host hooks or
  * renderer are passed in. The short-lived grants exist only in the memory store.
  */
-export async function withPluginTrial<T>(
-  revision: PluginRevisionPackage, factory: NoNodePluginRuntimeFactory,
-  test: (session: TrialSession) => Promise<T>, interactive = false
-): Promise<T> {
+export async function openPluginTrial(
+  revision: PluginRevisionPackage, factory: NoNodePluginRuntimeFactory, interactive = false
+): Promise<TrialSession & { close: () => Promise<void> }> {
   const store = new KnowbookStore(':memory:', undefined, false)
   const kernel = new PluginPlatformKernel()
   const audit: PluginCapabilityAuditRecord[] = []
   const broker = new PluginCapabilityBroker(kernel, {
-    audit: record => { audit.push(record) }, maxCallsPerMinutePerRun: 24
+    audit: record => { audit.push(record) },
+    ...(interactive ? {} : { maxCallsPerMinutePerRun: 24 })
   })
   const notifications: string[] = [], updated: string[] = [], themes: string[] = []
   const created: ActionResult['created'] = []
@@ -119,7 +119,16 @@ export async function withPluginTrial<T>(
     setAppearanceTheme: theme => { store.setAppearanceTheme(theme); themes.push(theme) },
     runDocumentSummaryAutomation: () => { skipped.add('ai'); return { summaryGenerated: false } }
   })
+  const close = async () => {
+    try { await kernel.destroy() } finally { unregister(); store.destroy() }
+  }
   try {
+    if (interactive) {
+      const db = store.getUnsafeDatabaseHandle()
+      const pageSize = Number(db.pragma('page_size', { simple: true }))
+      // Cap the in-memory sample store, even when an action continually creates notes.
+      db.pragma('max_page_count = ' + Math.ceil(64 * 1024 * 1024 / pageSize))
+    }
     const documentId = store.createDocument(null)
     store.updateDocument(documentId, { title: 'Sample · ' + documentId, summary: '', blocks: [
       { type: 'paragraph', content: 'alpha beta gamma delta', checked: false, depth: 0 },
@@ -149,29 +158,39 @@ export async function withPluginTrial<T>(
     }, factory, ({ snapshot }) => { contributions = snapshot.contributions })
     const { owner } = await coordinator.activate({ pluginId, installationId, scope, revisionId, grantSetId })
     const actions = collectActions(contributions, documentId, skipped, interactive)
-    return await test({
-      contributions, actions, skipped,
+    return {
+      contributions, actions, skipped, close,
       invoke: async (index, control) => {
         const action = actions[index]
         if (!Number.isSafeInteger(index) || !action) throw new Error('Unknown trial action.')
-        const a = audit.length, n = notifications.length, c = created.length, u = updated.length, t = themes.length
+        // Keep only the current action's report, never an accumulating user history.
+        audit.length = notifications.length = created.length = updated.length = themes.length = 0
         const payload = action.payload as Record<string, PluginJsonValue>
         const result = await coordinator.invokeHandler(owner, action.handler, control ? { ...payload, control } : payload)
         if (action.document && (!result || typeof result !== 'object' || Array.isArray(result) ||
             typeof result.refreshDocument !== 'boolean' || typeof result.message !== 'string' ||
             !result.message.trim() || result.message.length > 2000)) throw new Error('Invalid document action result.')
-        const records = audit.slice(a)
+        const records = audit.slice()
         const failure = records.find(record => record.outcome !== 'succeeded')
         if (failure) throw new Error('Capability ' + failure.capability + ' failed: ' + failure.outcome)
         return {
           result, capabilities: records.map(record => record.capability),
-          notifications: notifications.slice(n), created: created.slice(c), updated: updated.slice(u), themes: themes.slice(t)
+          notifications: notifications.slice(), created: created.slice(), updated: updated.slice(), themes: themes.slice()
         }
       }
-    })
-  } finally {
-    try { await kernel.destroy() } finally { unregister(); store.destroy() }
+    }
+  } catch (error) {
+    await close()
+    throw error
   }
+}
+
+export async function withPluginTrial<T>(
+  revision: PluginRevisionPackage, factory: NoNodePluginRuntimeFactory,
+  test: (session: TrialSession) => Promise<T>
+): Promise<T> {
+  const trial = await openPluginTrial(revision, factory)
+  try { return await test(trial) } finally { await trial.close() }
 }
 
 function verifyRecipe(revision: PluginRevisionPackage, result: ActionResult): string {

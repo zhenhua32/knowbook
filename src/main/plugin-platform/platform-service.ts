@@ -12,8 +12,8 @@ import type { WorkspaceEvent } from '../event-bus'
 import type { KnowbookStore } from '../database/store'
 import { AssistantPluginAuthoringService, type PluginRevisionValidationResult } from '../assistant/plugin-authoring-service'
 import { assessPluginActions } from './plugin-trial'
-import { previewPluginRevision } from './plugin-preview'
-import type { PreviewPluginV2Input } from '@shared/contracts'
+import { PluginPreviewSessions } from './plugin-preview'
+import type { PreviewPluginV2Input, RunPluginV2PreviewInput } from '@shared/contracts'
 import { PluginActivationCoordinator } from './activation-coordinator'
 import type { NoNodePluginRuntimeFactory } from './activation-coordinator'
 import {
@@ -199,11 +199,10 @@ export class PluginPlatformV2Service {
     }
   }
 
-  private openPreviews = 0
+  private readonly previews = new PluginPreviewSessions()
 
-  async previewWorkspaceRevision(input: PreviewPluginV2Input) {
+  private checkPreviewTarget(input: PreviewPluginV2Input) {
     this.assertUsable()
-    if (this.openPreviews >= 2) throw new Error('Too many concurrent plugin previews.')
     if (!input || typeof input.pluginId !== 'string' || typeof input.revisionId !== 'string') {
       throw new Error('Missing plugin preview target.')
     }
@@ -216,13 +215,24 @@ export class PluginPlatformV2Service {
         || (!installation && (!session || session.workspaceId !== this.options.workspaceId))) {
       throw new Error('Plugin preview target is unavailable or failed validation.')
     }
-    this.openPreviews++
-    try {
-      return await previewPluginRevision(this.revisions.load(revisionId), this.options.runtimeFactory,
-        installation?.currentRevisionId ?? null, input.actions)
-    } finally {
-      this.openPreviews--
-    }
+    return installation?.currentRevisionId ?? null
+  }
+
+  async previewWorkspaceRevision(input: PreviewPluginV2Input) {
+    const current = this.checkPreviewTarget(input)
+    return this.previews.open(this.revisions.load(input.revisionId), this.options.runtimeFactory, current)
+  }
+
+  runPreviewAction(input: RunPluginV2PreviewInput) {
+    return this.previews.run(input, target => this.checkPreviewTarget(target))
+  }
+
+  closePreview(sessionId: string) {
+    return this.previews.close(sessionId)
+  }
+
+  closeAllPreviews() {
+    return this.previews.clear()
   }
 
   /** Activates host-shipped, reviewed revisions without a conversational approval prompt. */
@@ -903,6 +913,7 @@ export class PluginPlatformV2Service {
     this.destroyed = true
     this.sharing.clear()
     this.rollback.destroy()
+    await this.closeAllPreviews()
     for (const queue of this.eventQueues.values()) {
       for (const item of queue.items.splice(0)) item.resolve()
     }

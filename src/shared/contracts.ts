@@ -774,10 +774,16 @@ export interface PluginV2PreviewAction {
 export interface PreviewPluginV2Input {
   pluginId: string
   revisionId: string
-  actions?: PluginV2PreviewAction[]
+}
+
+export interface RunPluginV2PreviewInput {
+  sessionId: string
+  sequence: number
+  action: PluginV2PreviewAction
 }
 
 export interface PluginV2Preview {
+  sessionId: string
   revisionId: string
   currentRevisionId: string | null
   name: string
@@ -785,8 +791,12 @@ export interface PluginV2Preview {
   views: Array<{ slot: string; id: string; root: import('./plugin-ui').PluginViewNode }>
   documents: Array<{ id: string; handler: string; label: string }>
   skipped: string[]
-  remaining: number
-  outcome?: {
+}
+
+export interface PluginV2PreviewStep {
+  sequence: number
+  skipped: string[]
+  outcome: {
     notifications: string[]
     created: Array<{ title: string; headings: string[] }>
     updated: string[]
@@ -1196,6 +1206,8 @@ export interface ElectronApi extends PluginWorkflowApi {
   comparePluginV2Revisions: (input: ComparePluginV2RevisionsInput) => Promise<PluginV2RevisionComparison>
   getPluginV2Details: (input: GetPluginV2DetailsInput) => Promise<PluginV2Details>
   previewPluginV2: (input: PreviewPluginV2Input) => Promise<PluginV2Preview>
+  runPluginV2Preview: (input: RunPluginV2PreviewInput) => Promise<PluginV2PreviewStep>
+  closePluginV2Preview: (sessionId: string) => Promise<void>
   updatePluginV2Recipe: (input: UpdatePluginV2RecipeInput) => Promise<void>
   preparePluginV2Rollback: (input: PreparePluginV2RollbackInput) => Promise<PluginV2RollbackPreview>
   resolvePluginV2Rollback: (input: ResolvePluginV2RollbackInput) => Promise<void>

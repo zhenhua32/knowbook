@@ -75,6 +75,7 @@ import type {
   PluginHomeData,
   PluginV2Details,
   PreviewPluginV2Input,
+  RunPluginV2PreviewInput,
   PreparePluginV2RollbackInput,
   ResolvePluginV2RollbackInput,
   MarketplacePluginInstallResult,
@@ -1145,7 +1146,10 @@ function createWindow(): ElectronBrowserWindow {
   editorCloseBarrier.registerWindow(mainWindow)
   const editorWindow = mainWindow
   const releaseRecoveryFrame = () => {
-    if (mainWindow === editorWindow) documentAiRequests.cancelAll()
+    if (mainWindow === editorWindow) {
+      documentAiRequests.cancelAll()
+      if (servicesInitialized) void pluginPlatformV2.closeAllPreviews()
+    }
     editorRecoveryService?.releaseSender(editorWindow.webContents)
     editorRecoveryReceipts?.releaseSender(editorWindow.webContents)
   }
@@ -2129,6 +2133,10 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('knowbook:preview-plugin-v2', (_event, input: PreviewPluginV2Input) =>
     pluginPlatformV2.previewWorkspaceRevision(input))
+  ipcMain.handle('knowbook:run-plugin-v2-preview', (_event, input: RunPluginV2PreviewInput) =>
+    pluginPlatformV2.runPreviewAction(input))
+  ipcMain.handle('knowbook:close-plugin-v2-preview', (_event, sessionId: string) =>
+    pluginPlatformV2.closePreview(sessionId))
 
   ipcMain.handle('knowbook:prepare-plugin-v2-rollback', (_event, input: PreparePluginV2RollbackInput) =>
     pluginPlatformV2.prepareWorkspaceRollback(input))

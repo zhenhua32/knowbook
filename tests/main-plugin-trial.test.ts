@@ -11,6 +11,7 @@ import { PluginPlatformV2Service } from '../src/main/plugin-platform/platform-se
 import { type NoNodePluginRuntimeFactory } from '../src/main/plugin-platform/activation-coordinator'
 import { buildPluginRevisionPackage } from '../src/main/plugin-platform/revision-package'
 import { QuickJsWasiPluginRealm } from '../src/main/plugin-platform/quickjs-realm'
+import { PluginPreviewSessions } from '../src/main/plugin-platform/plugin-preview'
 import { assessPluginActions, withPluginTrial } from '../src/main/plugin-platform/plugin-trial'
 import { createSharedPluginPackage } from '../src/main/plugin-platform/shared-plugin-package'
 
@@ -26,6 +27,31 @@ const template = (input: Record<string, PluginJsonValue>) =>
 const writing = template({ kind: 'writing-overview', name: '周报', days: 14 })
 const modify = (pkg: PluginRevisionPackage, workerSource: string) =>
   buildPluginRevisionPackage({ ...pkg, workerSource }).package
+
+test('interactive previews keep a private live realm across long sessions without replaying earlier actions', async t => {
+  let launches = 0
+  const factory: NoNodePluginRuntimeFactory = {
+    isolation: 'no-node-isolate',
+    create(context) { launches++; return runtimeFactory.create(context) }
+  }
+  const counting = modify(writing, writing.workerSource
+    .replace('export default', 'let count = 0; export default')
+    .replace("async 'recipe.run'(input) {", "async 'recipe.run'(input) { return ++count;"))
+  const previews = new PluginPreviewSessions()
+  t.after(() => previews.clear())
+  const { sessionId } = await previews.open(counting, factory, null)
+  const action = { slot: 'workspace.dashboard', contributionId: 'card', handler: 'recipe.run' }
+  for (let sequence = 0; sequence < 100; sequence++) {
+    const step = await previews.run({ sessionId, sequence, action }, () => {})
+    assert.equal(step.outcome.result, sequence + 1)
+  }
+  assert.equal(launches, 1)
+  const other = await previews.open(counting, factory, null)
+  assert.equal((await previews.run({ sessionId: other.sessionId, sequence: 0, action }, () => {})).outcome.result, 1)
+  await previews.close(sessionId)
+  const reset = await previews.open(counting, factory, null)
+  assert.equal((await previews.run({ sessionId: reset.sessionId, sequence: 0, action }, () => {})).outcome.result, 1)
+})
 
 test('identical retry uses the latest trial and preserves the running revision on a later failure', async t => {
   const root = mkdtempSync(join(tmpdir(), 'kb-trial-retry-'))
@@ -112,15 +138,35 @@ test('a runtime-only error fails validation without replacing the current run or
   const target = { pluginId: note.pluginId, revisionId: note.revision.id }
   const draft = await service.previewWorkspaceRevision(target)
   assert.equal(draft.views[0].root.type, 'stack')
-  assert.equal(draft.outcome, undefined)
-  const preview = await service.previewWorkspaceRevision({ ...target, actions: [action, action] })
-  assert.deepEqual(preview.outcome?.created[0].headings, ['A'])
-  assert.equal(preview.remaining, 4)
+  const run = (sequence: number) => service.runPreviewAction({ sessionId: draft.sessionId, action, sequence })
+  const other = await service.previewWorkspaceRevision(target)
+  assert.notEqual(other.sessionId, draft.sessionId)
+  await assert.rejects(service.previewWorkspaceRevision(target), /concurrent/)
   await assert.rejects(service.previewWorkspaceRevision({ ...target, pluginId }), /unavailable/)
-  await assert.rejects(service.previewWorkspaceRevision({ ...target, actions: Array(12).fill(action) }), /limit/)
   for (const bad of [{ handler: 'bad' }, { arguments: 42 }, { slot: 'document.action' }, { contributionId: 'x' }]) {
-    await assert.rejects(service.previewWorkspaceRevision({ ...target, actions: [{ ...action, ...bad }] }), /stale/)
+    await assert.rejects(service.runPreviewAction({ sessionId: draft.sessionId, action: { ...action, ...bad }, sequence: 0 }), /stale/)
   }
+  const first = run(0)
+  await assert.rejects(run(0), /busy/)
+  assert.equal((await first).outcome.created[0].title, 'Plan')
+  await assert.rejects(run(0), /stale/)
+  for (let seq = 1; seq < 24; seq++) {
+    const outcome = await run(seq)
+    assert.equal(outcome.sequence, seq + 1)
+    assert.equal(outcome.outcome.created.length, 1)
+    assert.deepEqual(outcome.outcome.created[0].headings, ['A'])
+  }
+  const independent = await service.runPreviewAction({ sessionId: other.sessionId, sequence: 0, action })
+  assert.equal(independent.outcome.created[0].title, 'Plan')
+  await service.closePreview(draft.sessionId)
+  await assert.rejects(run(24), /stale/)
+  await service.closePreview(draft.sessionId)
+  const fresh = await service.previewWorkspaceRevision(target)
+  const last = service.runPreviewAction({ sessionId: fresh.sessionId, action, sequence: 0 })
+  const clearing = service.closeAllPreviews()
+  await Promise.allSettled([last])
+  await clearing
+  await assert.rejects(service.runPreviewAction({ sessionId: other.sessionId, action, sequence: 1 }), /stale/)
   const broken = await service.authoring.defineRevision(context, {
     previousRevisionId: revisionId, manifest: { ...manifest, version: '2.0.0' },
     workerSource: writing.workerSource.replace('const stats =', 'throw new Error("broken button"); const stats =')
