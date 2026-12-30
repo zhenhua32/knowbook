@@ -10,6 +10,7 @@ import {
 } from 'react'
 import type { PluginJsonValue } from '@shared/plugin-platform'
 import type { PluginEditorFactory } from '../hooks/usePluginEditor'
+import { PluginDashboardOrigin, type DashboardPluginLinks } from './PluginDashboardOrigin'
 import {
   readPluginFrameAction,
   readPluginFrameReadiness
@@ -35,12 +36,13 @@ type PluginSlotProps = {
   className?: string
   openDocument?: FullTrustPluginSlotProps['openDocument']
   createEditor?: PluginEditorFactory
+  dashboard?: DashboardPluginLinks
 }
 
 const MAX_PENDING_IFRAME_ACTIONS = 8
 const MAX_IFRAME_ACTIONS_PER_MINUTE = 120
 
-export function PluginSlot({ contributions = [], slot, context, className, openDocument, createEditor }: PluginSlotProps) {
+export function PluginSlot({ contributions = [], slot, context, className, openDocument, createEditor, dashboard }: PluginSlotProps) {
   const visible = useMemo(
     () => contributions.filter((contribution) => contribution.slot === slot),
     [contributions, slot]
@@ -59,6 +61,9 @@ export function PluginSlot({ contributions = [], slot, context, className, openD
           contributionId={contribution.id}
           key={`${contribution.owner.runId}:${contribution.owner.epoch}:${contribution.id}`}
         >
+          {slot === 'workspace.dashboard' && dashboard && (
+            <PluginDashboardOrigin pluginId={contribution.owner.pluginId} owner={contribution.owner} dashboard={dashboard} />
+          )}
           <PluginContributionView contribution={contribution} context={context} />
         </PluginContributionBoundary>
       ))}

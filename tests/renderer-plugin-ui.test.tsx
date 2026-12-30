@@ -604,4 +604,6 @@ test('all published slots are mounted in product surfaces', () => {
     'database.record.actions', 'settings.sections', 'assistant.tools', 'assistant.message.cards'
   ]) assert.ok(page.includes(`slot="${slot}"`), slot)
   assert.ok(sidebar.includes('slot="navigation.primary"'))
+  assert.match(page, /openDetails: pluginId => \{ setPluginDetailsId\(pluginId\); shell\.setActivePage\('plugins'\)/)
+  assert.match(page, /<PluginsSection .*initialPluginId=\{pluginDetailsId\}/)
 })

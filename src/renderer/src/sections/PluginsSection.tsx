@@ -7,6 +7,7 @@ import type {
   SystemPluginSummary
 } from '@shared/contracts'
 import type { UiText } from '../i18n'
+import { shortPluginId, sourceLabel } from '../plugin-identity'
 import { WorkspaceIcon } from '../components/WorkspaceIcon'
 import { AssistantConversation } from '../components/AssistantConversation'
 import '../components/AiAnswerContent.css'
@@ -41,6 +42,7 @@ type InventoryPlugin = { key: string; plugin: PluginV2InstallationSummary }
 
 type PluginsSectionProps = {
   ui: UiText
+  initialPluginId?: string
   aiEnabled: boolean
   hasApiKey: boolean
   pluginV2Installations: PluginV2InstallationSummary[]
@@ -162,18 +164,6 @@ function revisionCountLabel(count: number, isZh: boolean): string {
   return isZh ? `${count} 个版本` : `${count} ${count === 1 ? 'revision' : 'revisions'}`
 }
 
-function sourceLabel({ source, sharedCopy }: PluginV2InstallationSummary, isZh: boolean): string {
-  if (sharedCopy) return isZh ? '本地导入' : 'Local import'
-  const labels: Record<PluginV2InstallationSummary['source'], [string, string]> = {
-    builtin: ['内置', 'Built in'],
-    dynamic: ['AI 创建', 'AI created'],
-    marketplace: ['插件市场', 'Marketplace'],
-    system: ['系统级', 'System'],
-    legacy: ['已迁移', 'Migrated']
-  }
-  return isZh ? labels[source][0] : labels[source][1]
-}
-
 function pluginInitials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean)
   return (words.length > 1 ? `${words[0][0]}${words[1][0]}` : name.slice(0, 2)).toLocaleUpperCase()
@@ -212,6 +202,7 @@ function formatUpdatedAt(value: string, isZh: boolean): string {
 
 export function PluginsSection({
   ui,
+  initialPluginId,
   aiEnabled,
   hasApiKey,
   pluginV2Installations,
@@ -241,7 +232,9 @@ export function PluginsSection({
   const [filter, setFilter] = useState<PluginFilter>('all')
   const sharing = usePluginSharing(isZh, pluginInventoryBusy, () => { setFilter('all'); setQuery('') })
   const importedPlugin = pluginV2Installations.find(item => item.pluginId === sharing.result?.pluginId)
-  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [selectedKey, setSelectedKey] = useState<string | null>(initialPluginId ?? null)
+  const inspector = useRef<HTMLElement>(null)
+  const initialSelection = useRef(initialPluginId)
   const [customizingPluginId, setCustomizingPluginId] = useState<string | null>(null)
   const [uninstallTarget, setUninstallTarget] = useState<SystemPluginSummary | null>(null)
   const [preserveUninstallData, setPreserveUninstallData] = useState(true)
@@ -332,6 +325,12 @@ export function PluginsSection({
       && (!normalizedQuery || `${plugin.name} ${plugin.pluginId} ${plugin.description}`.toLocaleLowerCase().includes(normalizedQuery))
   ))
   const selected = filteredInventory.find((item) => item.key === selectedKey) ?? null
+  useLayoutEffect(() => {
+    if (!initialSelection.current || selected?.key !== initialSelection.current || !inspector.current) return
+    initialSelection.current = undefined
+    inspector.current.focus({ preventScroll: true })
+    inspector.current.scrollIntoView({ block: 'start', inline: 'nearest' })
+  }, [selected?.key])
   const runningCount = inventory.filter((item) => getInventoryStatus(item) === 'running').length
     + systemPlugins.filter((plugin) => getSystemInventoryStatus(plugin) === 'running').length
   const attentionCount = inventory.filter((item) => getInventoryStatus(item) === 'attention').length
@@ -530,6 +529,7 @@ export function PluginsSection({
                 return (
                   <div
                     className={`plugin-item plugin-inventory-item${isSelected ? ' selected' : ''}`}
+                    data-plugin-id={pluginId}
                     key={item.key}
                   >
                     <div className="plugin-card-main">
@@ -545,6 +545,9 @@ export function PluginsSection({
                         <div className="plugin-card-meta">
                           <span>{item.plugin.version}</span>
                           <span>{isZh ? '来源：' : 'Source: '}{sourceLabel(item.plugin, isZh)}</span>
+                          {item.plugin.source === 'dynamic' && (
+                            <span title={pluginId}>#{shortPluginId(pluginId, pluginV2Installations)}</span>
+                          )}
                           <span>{revisionCountLabel(item.plugin.revisionCount, isZh)}</span>
                         </div>
                       </div>
@@ -603,7 +606,8 @@ export function PluginsSection({
                         : errorDetail(item.plugin.quarantineReason ?? item.plugin.lastError)}</p>
                     ) : null}
                     {isSelected ? (
-                      <section className="plugin-inspector plugin-inline-details" id={detailsId} aria-label={isZh ? `${item.plugin.name} 详情` : `Details for ${item.plugin.name}`}>
+                      <section className="plugin-inspector plugin-inline-details" id={detailsId} ref={inspector} tabIndex={-1}
+                        aria-label={isZh ? `${item.plugin.name} 详情` : `Details for ${item.plugin.name}`}>
                         <V2PluginInspector
                           busy={busy}
                           details={pluginV2Details?.pluginId === pluginId ? pluginV2Details : null}

@@ -7,6 +7,7 @@ import type { AppFeatureDomainsState, WorkspaceOperationsState } from '../types/
 import type { DatabaseDomainState, DocumentsDomainState } from '../types/appDomains'
 import type { AppShellState } from '../types/appShell'
 import { PluginSlot } from './PluginSlot'
+import type { DashboardPluginLinks } from './PluginDashboardOrigin'
 
 const DocumentsPage = lazy(async () => {
   const module = await import('../pages/DocumentsPage')
@@ -58,6 +59,10 @@ export function AppPageContent({
   workspace
 }: AppPageContentProps) {
   const [searchMounted, setSearchMounted] = useState(false)
+  const [pluginDetailsId, setPluginDetailsId] = useState<string>()
+  useEffect(() => {
+    if (shell.activePage !== 'plugins') setPluginDetailsId(undefined)
+  }, [shell.activePage])
   useEffect(() => { if (shell.activePage === 'search') setSearchMounted(true) }, [shell.activePage])
   const [settingsMounted, setSettingsMounted] = useState(false)
   useEffect(() => { if (shell.activePage === 'settings') setSettingsMounted(true) }, [shell.activePage])
@@ -68,6 +73,11 @@ export function AppPageContent({
     return () => window.removeEventListener('knowbook:open-trash', open)
   }, [])
   const pluginUiContributions = shell.homeData.pluginUiContributions ?? []
+  const pluginDashboard: DashboardPluginLinks = {
+    installations: shell.homeData.pluginV2Installations ?? [],
+    isZh: shell.isZh,
+    openDetails: pluginId => { setPluginDetailsId(pluginId); shell.setActivePage('plugins') }
+  }
   const documentContext = documents.selectedDocumentId
     ? { documentId: documents.selectedDocumentId }
     : undefined
@@ -148,6 +158,7 @@ export function AppPageContent({
             onOpenDocument={documents.openDocumentInDocumentsPage}
             onRestoreBackup={workspace.handleRestoreBackup}
             pluginDashboardCards={features.plugins.pluginDashboardCards}
+            dashboard={pluginDashboard}
             recentEvents={shell.homeData.recentEvents}
             summary={shell.homeData.summary}
             ui={shell.ui}
@@ -156,7 +167,8 @@ export function AppPageContent({
               summary={shell.homeData.summary} aiEndpoint={shell.homeData.aiConfig.baseUrl}
               recentDocuments={shell.homeData.recentDocuments} onOpenDocument={documents.openDocumentInDocumentsPage} />
           </WorkspaceDashboardSection>
-          <PluginSlot contributions={pluginUiContributions} slot="workspace.dashboard" openDocument={documents.openDocumentInDocumentsPage} />
+          <PluginSlot contributions={pluginUiContributions} slot="workspace.dashboard"
+            openDocument={documents.openDocumentInDocumentsPage} dashboard={pluginDashboard} />
           </>
         ) : null}
 
@@ -224,7 +236,9 @@ export function AppPageContent({
             extensionMessageCards={<PluginSlot contributions={pluginUiContributions} slot="assistant.message.cards" />} />
         ) : null}
 
-        {shell.activePage === 'plugins' ? <PluginsSection {...features.plugins.sectionProps} /> : null}
+        {shell.activePage === 'plugins' ? (
+          <PluginsSection {...features.plugins.sectionProps} initialPluginId={pluginDetailsId} />
+        ) : null}
 
       </Suspense>
     </main>

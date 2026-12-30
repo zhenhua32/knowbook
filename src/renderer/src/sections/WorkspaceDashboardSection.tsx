@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { PluginDashboardCard, WorkspaceEventRecord, WorkspaceSummary } from '@shared/contracts'
 import { WorkspaceIcon } from '../components/WorkspaceIcon'
+import { PluginDashboardOrigin, type DashboardPluginLinks } from '../components/PluginDashboardOrigin'
 import type { UiText } from '../i18n'
 import { formatWorkspaceEvent, formatWorkspaceEventTime, type WorkspaceActivityIcon } from './workspace-event-presentation'
 import './management-sections.css'
@@ -14,6 +15,7 @@ type WorkspaceDashboardSectionProps = {
   onOpenDocument: (documentId: string) => void
   onRestoreBackup: () => void
   pluginDashboardCards: PluginDashboardCard[]
+  dashboard?: DashboardPluginLinks
   recentEvents: WorkspaceEventRecord[]
   summary: WorkspaceSummary
   ui: UiText
@@ -47,6 +49,7 @@ export function WorkspaceDashboardSection({
   onOpenDocument,
   onRestoreBackup,
   pluginDashboardCards,
+  dashboard,
   recentEvents,
   summary,
   ui
@@ -143,10 +146,12 @@ export function WorkspaceDashboardSection({
         <section className="plugin-dashboard-grid">
           {pluginDashboardCards.map((card) => (
             <article className="panel plugin-dashboard-card" key={`${card.pluginId}:${card.id}`}>
-              <div className="plugin-dashboard-head">
-                <p className="panel-label">{ui.pluginCardLabel}</p>
-                <span className="pill">{card.pluginId}</span>
-              </div>
+              <PluginDashboardOrigin pluginId={card.pluginId} dashboard={dashboard} fallback={
+                <div className="plugin-dashboard-head">
+                  <p className="panel-label">{ui.pluginCardLabel}</p>
+                  <span className="pill">{card.pluginId}</span>
+                </div>
+              } />
               <h3>{card.title}</h3>
               <p>{card.body}</p>
             </article>

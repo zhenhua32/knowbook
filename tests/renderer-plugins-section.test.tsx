@@ -5,6 +5,7 @@ import React, { act, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { JSDOM } from 'jsdom'
 import type { PluginV2InstallationSummary, SystemPluginSummary } from '../src/shared/contracts.ts'
+import type { PluginUiContribution } from '../src/shared/plugin-ui.ts'
 import type { AssistantPluginTarget, CreateAssistantSessionRequest, SendAssistantMessageRequest } from '../src/shared/assistant-session.ts'
 import { getUiText } from '../src/renderer/src/i18n.ts'
 
@@ -155,6 +156,89 @@ test('v3-only installation does not display a misleading empty workspace message
     assert.equal(dom.window.document.querySelector('.plugin-empty-state'), null)
     assert.match(dom.window.document.body.textContent!, /Activity Pulse/)
   } finally {
+    dom.window.close()
+  }
+})
+
+test('dashboard labels same-name originals and copies and opens the exact installation by ID', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true })
+  const keys = ['window', 'document', 'navigator', 'HTMLElement', 'Node', 'IS_REACT_ACT_ENVIRONMENT'] as const
+  const previous = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
+  for (const key of keys) Object.defineProperty(globalThis, key, {
+    configurable: true, writable: true, value: key === 'IS_REACT_ACT_ENVIRONMENT' ? true : dom.window[key]
+  })
+  const { document } = dom.window
+  const inspected: string[] = [], scrolled: string[] = []
+  dom.window.HTMLElement.prototype.scrollIntoView = function () { scrolled.push(this.id) }
+  Object.defineProperty(dom.window, 'knowbook', { value: {
+    getPluginV2Details: async ({ pluginId }: { pluginId: string }) => { inspected.push(pluginId); return null }
+  } })
+  const { createRoot } = await import('react-dom/client')
+  const { PluginSlot } = await import('../src/renderer/src/components/PluginSlot')
+  const { WorkspaceDashboardSection } = await import('../src/renderer/src/sections/WorkspaceDashboardSection')
+  const root = createRoot(document.getElementById('root')!)
+  const installations: PluginV2InstallationSummary[] = [
+    dynamicPlugin,
+    { ...dynamicPlugin, pluginId: 'shared.1abcdef12', activeRunId: 'run-2', sharedCopy: true },
+    { ...dynamicPlugin, pluginId: 'shared.2abcdef12', activeRunId: 'run-3', sharedCopy: true },
+    { ...dynamicPlugin, pluginId: 'builtin', activeRunId: 'run-4', source: 'builtin' }
+  ]
+  const contributions = installations.map(({ pluginId, activeRunId }): PluginUiContribution => ({
+    owner: { pluginId, revisionId: 'revision-1', runId: activeRunId!, grantSetId: 'g', epoch: 1,
+      scope: { kind: 'workspace', workspaceId: 'workspace' } },
+    slot: 'workspace.dashboard', id: 'same', order: 1,
+    value: { kind: 'view', view: { version: 1, root: { type: 'text', text: 'Same card' } } }
+  }))
+  const openDetails = (initialPluginId: string) => root.render(
+    <PluginsSection {...props({ pluginV2Installations: installations })} initialPluginId={initialPluginId} />)
+  const dashboard = { installations, isZh: true, openDetails }
+  try {
+    const wrongSlot = renderToStaticMarkup(<PluginSlot dashboard={dashboard} slot="settings.sections"
+      contributions={contributions.map(entry => ({ ...entry, slot: 'settings.sections' }))} />)
+    assert.doesNotMatch(wrongSlot, /plugin-dashboard-origin/)
+    const stale = renderToStaticMarkup(<PluginSlot dashboard={dashboard} slot="workspace.dashboard"
+      contributions={contributions.map(entry => ({ ...entry, owner: { ...entry.owner, runId: entry.owner.runId + '-stale' } }))} />)
+    assert.doesNotMatch(stale, /plugin-dashboard-origin/)
+    const english = renderToStaticMarkup(<PluginSlot dashboard={{ ...dashboard, isZh: false }}
+      slot="workspace.dashboard" contributions={contributions} />)
+    assert.match(english, /AI created.*Local import copy.*Manage plugin/)
+    const cardTargets: string[] = []
+    await act(async () => root.render(<WorkspaceDashboardSection ui={getUiText('zh-CN')} isAiEnabled={false} hasAiApiKey={false}
+      onBackupNow={() => {}} onRestoreBackup={() => {}} onOpenDocument={() => {}} recentEvents={[]}
+      summary={{ databasePath: '', backupRoot: '', documents: 0, blocks: 0, links: 0, lastBackupAt: null }}
+      dashboard={{ ...dashboard, openDetails: id => cardTargets.push(id) }}
+      pluginDashboardCards={installations.map(({ pluginId }) => ({ pluginId, id: 'card', title: 'Same', body: 'Stats' }))} />))
+    const cards = document.querySelectorAll<HTMLButtonElement>('.plugin-dashboard-card .plugin-dashboard-origin')
+    assert.equal(cards.length, 3)
+    assert.match(cards[1].textContent!, /本地导入副本.*#1abcdef12/)
+    cards[1].click()
+    assert.deepEqual(cardTargets, ['shared.1abcdef12'])
+    assert.equal(document.querySelector('.plugin-dashboard-card .pill')?.textContent, 'builtin')
+    await act(async () => root.render(<PluginSlot dashboard={dashboard} slot="workspace.dashboard" contributions={contributions} />))
+    const buttons = document.querySelectorAll<HTMLButtonElement>('.plugin-dashboard-origin')
+    assert.equal(buttons.length, 3)
+    assert.equal(document.querySelectorAll('.plugin-view').length, 4)
+    assert.match(buttons[0].textContent!, /AI 创建/)
+    assert.match(buttons[1].textContent!, /本地导入副本.*#1abcdef12/)
+    assert.match(buttons[2].textContent!, /本地导入副本.*#2abcdef12/)
+    await act(async () => buttons[2].click())
+    const details = document.querySelector('.plugin-inline-details')!
+    assert.equal(document.activeElement, details)
+    assert.deepEqual(scrolled, [details.id])
+    assert.deepEqual(inspected, ['shared.2abcdef12'])
+    const selected = document.querySelector<HTMLElement>('.plugin-inventory-item.selected')!
+    assert.equal(selected.dataset.pluginId, 'shared.2abcdef12')
+    assert.match(selected.querySelector('.plugin-card-meta')!.textContent!, /#2abcdef12/)
+    await act(async () => selected.querySelector<HTMLButtonElement>('.plugin-details-toggle')!.click())
+    assert.equal(document.querySelector('.plugin-inline-details'), null)
+    assert.equal(scrolled.length, 1)
+  } finally {
+    await act(async () => root.unmount())
+    for (const key of keys) {
+      const descriptor = previous.get(key)
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
     dom.window.close()
   }
 })

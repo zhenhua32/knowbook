@@ -6162,6 +6162,40 @@ select:focus-visible {
   padding: 12px;
 }
 
+.plugin-dashboard-origin {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--kb-text-muted);
+  font-size: 12px;
+  padding: 5px 6px;
+  cursor: pointer;
+}
+
+.plugin-slot > .plugin-dashboard-origin { margin: 4px 0 -6px; }
+.plugin-dashboard-origin strong {
+  color: var(--kb-text);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-dashboard-origin code { overflow-wrap: anywhere; }
+.plugin-dashboard-origin:hover, .plugin-dashboard-origin:focus-visible { background: var(--kb-accent-soft); }
+.plugin-dashboard-manage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--kb-accent-strong);
+  margin-inline-start: auto;
+}
+
 .plugin-view-stack,
 .plugin-view-row,
 .plugin-view-grid {
