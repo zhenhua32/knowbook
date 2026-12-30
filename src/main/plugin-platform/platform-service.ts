@@ -33,7 +33,9 @@ import type {
 } from './marketplace-package'
 import { installMarketplacePluginPackage } from './marketplace-installer'
 import { SharedPluginTransfer } from './shared-plugin-transfer'
+import { compareRevisions, summarizeRevision } from './revision-comparison'
 import { ManualPluginRollback } from './manual-rollback'
+import type { ComparePluginV2RevisionsInput } from '@shared/contracts'
 import { editableSettings, updateRecipe } from './recipe-configuration'
 import type { UpdatePluginV2RecipeInput } from '@shared/contracts'
 import type { ResolveSharedPluginInput, SharedPluginPreview } from '@shared/plugin-sharing'
@@ -557,6 +559,11 @@ export class PluginPlatformV2Service {
       })
   }
 
+  compareWorkspaceRevisions(input: ComparePluginV2RevisionsInput) {
+    this.assertUsable()
+    return compareRevisions(this.store.pluginPlatform, this.revisions, this.getWorkspaceScope(), input)
+  }
+
   getWorkspacePluginDetails(pluginId: string): PluginV2Details {
     this.assertUsable()
     const installation = this.store.pluginPlatform.getInstallationForScope(
@@ -567,13 +574,12 @@ export class PluginPlatformV2Service {
       throw new Error(`Workspace plugin "${pluginId}" is not installed.`)
     }
 
-    // Keep every retained rollback target visible even after many failed drafts.
+    // Keep selectors complete even for old drafts. Never load workers or assets for the listing.
     const activated = this.store.pluginPlatform.listActivatedRevisionIds(installation.id)
     const revisions = this.store.pluginPlatform.listRevisions(pluginId)
-      .filter((revision, index) => index < 20 || activated.has(revision.id) || revision.id === installation.currentRevisionId)
+    const byId = new Map(revisions.map(item => [item.id, item]))
     const currentRevision = installation.currentRevisionId
-      ? revisions.find((revision) => revision.id === installation.currentRevisionId)
-        ?? this.store.pluginPlatform.getRevision(installation.currentRevisionId)
+      ? byId.get(installation.currentRevisionId)
       : null
     const recipeSettings = currentRevision && installation.enabled && !installation.quarantined && installation.activeRunId
       && this.store.pluginPlatform.getDefinition(pluginId)?.source === 'dynamic'
@@ -587,7 +593,10 @@ export class PluginPlatformV2Service {
         capability: permission.capability,
         version: permission.version
       })),
+      canCompare: this.store.pluginPlatform.getDefinition(pluginId)?.source === 'dynamic',
       revisions: revisions.map((revision) => ({
+        name: revision.manifest.name,
+        changes: summarizeRevision(revision, revision.previousRevisionId ? byId.get(revision.previousRevisionId) : undefined),
         id: revision.id,
         version: revision.manifest.version,
         previousRevisionId: revision.previousRevisionId,

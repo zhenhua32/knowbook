@@ -3,6 +3,7 @@ import test from 'node:test'
 import React, { act } from 'react'
 import { JSDOM } from 'jsdom'
 import type { PluginV2Details, PreparePluginV2RollbackInput, ResolvePluginV2RollbackInput } from '../src/shared/contracts'
+import type { ComparePluginV2RevisionsInput } from '../src/shared/contracts'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { PluginV2TechnicalDetails } from '../src/renderer/src/components/PluginV2TechnicalDetails.tsx'
 
@@ -74,7 +75,9 @@ test('revision history reviews one exact successful target, shows access changes
   })
   const details: PluginV2Details = {
     pluginId: 'reader', currentRevisionId: 'sha256:current', permissions: [], recentLogs: [],
+    canCompare: true,
     revisions: ['current', 'older', 'draft', 'failed'].map((name) => ({
+      name: '<i>' + name + '</i>',
       id: 'sha256:' + name, version: '1.0.0', current: name === 'current', activated: name !== 'draft',
       permissionCount: 1, previousRevisionId: null, createdAt: '2026-10-01T00:00:00Z',
       staticCheckStatus: name === 'failed' ? 'failed' : 'passed'
@@ -82,8 +85,20 @@ test('revision history reviews one exact successful target, shows access changes
   }
   const target = { pluginId: 'reader', fromRevisionId: 'sha256:current', targetRevisionId: 'sha256:older' }
   const decisions: ResolvePluginV2RollbackInput[] = []
+  const comparisons: ComparePluginV2RevisionsInput[] = []
   let counter = 0, reloads = 0
   Object.defineProperty(dom.window, 'knowbook', { value: {
+    comparePluginV2Revisions: async (input: ComparePluginV2RevisionsInput) => {
+      comparisons.push(input)
+      return {
+        ...input,
+        permissions: { added: ['ui.notify@1'], removed: ['documents.read@1'], retained: [] },
+        worker: { truncated: true, lines: [{ kind: 'added', number: 1, text: '<img src="unsafe">' }] },
+        manifest: { truncated: false, lines: [] },
+        settings: { truncated: false, lines: [{ kind: 'removed', number: 2, text: '"days": 10' }] },
+        changedAssets: []
+      }
+    },
     preparePluginV2Rollback: async (input: PreparePluginV2RollbackInput) => {
       assert.deepEqual(input, target)
       return { ...target, requestId: String(++counter), fromName: 'New', targetName: 'Old',
@@ -100,9 +115,26 @@ test('revision history reviews one exact successful target, shows access changes
   })
   const click = (query: string) => act(async () => { document.querySelector<HTMLButtonElement>(query)!.click() })
   const button = '.plugin-revision-list button'
+  const select = (side: string, name: string) => act(async () => {
+    const element = document.querySelector<HTMLSelectElement>('.plugin-compare-' + side)!
+    element.value = 'sha256:' + name
+    element.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+  })
   try {
     await render(false)
     assert.equal(document.querySelector(button), null)
+    assert.match(document.querySelector('.plugin-revision-list')!.textContent!, /<i>current.*2026.*未启用草稿.*校验失败/)
+    assert.equal(comparisons.length, 0)
+    await select('from', 'draft')
+    await select('to', 'older')
+    await click('.plugin-compare-button')
+    assert.deepEqual(comparisons, [{ pluginId: 'reader', fromRevisionId: 'sha256:draft', toRevisionId: 'sha256:older' }])
+    const result = document.querySelector('.plugin-compare-result')!
+    assert.match(result.textContent!, /新增权限.*ui\.notify@1.*移除权限.*documents\.read@1.*配置.*days.*源码.*部分差异.*img/)
+    assert.equal(result.querySelector('img'), null)
+    await select('from', 'older')
+    assert.equal(document.querySelector('.plugin-compare-result'), null)
+    assert.ok(document.querySelector<HTMLButtonElement>('.plugin-compare-button')!.disabled)
     await render(true)
     assert.equal(document.querySelectorAll(button).length, 1)
     await click(button)

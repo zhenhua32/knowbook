@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { KnowbookStore } from '../src/main/database/store.ts'
 import { PluginPlatformV2Service } from '../src/main/plugin-platform/platform-service.ts'
+import { compareText } from '../src/main/plugin-platform/revision-comparison.ts'
 import type { PluginV2Manifest } from '../src/shared/plugin-platform.ts'
 
 test('workspace plugin details expose current permissions, revision history, and bounded logs', async () => {
@@ -87,6 +88,20 @@ test('workspace plugin details expose current permissions, revision history, and
 
     const details = service.getWorkspacePluginDetails('detail-plugin')
     assert.equal(details.currentRevisionId, second.revisionId)
+    assert.equal(details.canCompare, true)
+    assert.equal(details.revisions[0].name, 'Renamed Plugin')
+    assert.equal(details.revisions[0].changes?.renamed, true)
+    assert.equal(details.revisions[0].changes?.addedPermissions, 1)
+    const compare = (fromRevisionId: string, toRevisionId: string) =>
+      service.compareWorkspaceRevisions({ pluginId: 'detail-plugin', fromRevisionId, toRevisionId })
+    const diff = compare(first.revisionId, second.revisionId)
+    assert.deepEqual(diff.permissions, { added: ['ui.notify@1'], removed: [], retained: [] })
+    assert.match(diff.settings.lines[1].text, /"days": 30/)
+    assert.match(diff.worker.lines[0].text, /1\.0\.0/)
+    assert.ok(diff.manifest.lines.some(line => line.text.includes('Renamed Plugin')))
+    assert.deepEqual(compare(second.revisionId, first.revisionId).permissions.removed, ['ui.notify@1'])
+    assert.throws(() => compare(first.revisionId, first.revisionId), /两个不同/)
+    assert.throws(() => compare(first.revisionId, 'sha256:' + '0'.repeat(64)), /不存在/)
     assert.deepEqual(details.permissions, [{ capability: 'ui.notify', version: 1 }])
     assert.deepEqual(details.revisions.map((revision) => ({
       version: revision.version,
@@ -103,6 +118,25 @@ test('workspace plugin details expose current permissions, revision history, and
       () => service.getWorkspacePluginDetails('not-installed'),
       /not installed/
     )
+    const draft = publishRevision(service, store, '3.0.0', [], second.revisionId)
+    for (let i = 1; i <= 21; i++) publishRevision(service, store, '3.0.' + i, [], draft.revisionId)
+    const history = service.getWorkspacePluginDetails('detail-plugin')
+    assert.equal(history.revisions.length, 24)
+    assert.equal(history.revisions.find(r => r.id === draft.revisionId)?.changes?.removedPermissions, 1)
+    assert.equal(compare(first.revisionId, draft.revisionId).settings.lines.length, 0)
+
+    store.pluginPlatform.createDefinition({
+      id: 'foreign-plugin', name: 'Foreign', source: 'dynamic', persistenceScope: 'workspace'
+    })
+    const foreign = service.revisions.publish({
+      manifest: { ...first.manifest, id: 'foreign-plugin' }, workerSource: first.workerSource, assets: {}
+    })
+    store.pluginPlatform.createRevision({ package: foreign, staticCheckStatus: 'passed' })
+    assert.throws(() => compare(first.revisionId, foreign.revisionId), /不属于/)
+    assert.throws(() => service.compareWorkspaceRevisions({
+      pluginId: 'foreign-plugin', fromRevisionId: foreign.revisionId, toRevisionId: draft.revisionId
+    }), /已安装/)
+    assert.equal(service.getWorkspacePluginDetails('detail-plugin').currentRevisionId, second.revisionId)
   } finally {
     await service.destroy()
     store.destroy()
@@ -121,13 +155,14 @@ function publishRevision(
     manifest: {
       schemaVersion: 2,
       id: 'detail-plugin',
-      name: 'Detail Plugin',
+      name: version === '2.0.0' ? 'Renamed Plugin' : 'Detail Plugin',
       version,
       apiVersion: '2',
       permissions,
       standardModules: []
     },
-    workerSource: 'export const handlers = {}',
+    views: { days: version === '2.0.0' ? 30 : 7 },
+    workerSource: 'export const handlers = {}\nexport const version = ' + JSON.stringify(version),
     assets: {}
   })
   store.pluginPlatform.createRevision({
@@ -137,3 +172,19 @@ function publishRevision(
   })
   return package_
 }
+
+test('comparison reports changed lines without shifting the suffix and bounds minified and multiline output', () => {
+  const prefix = 'unchanged\n'.repeat(2000)
+  assert.deepEqual(compareText(prefix + 'tail\n', prefix + 'extra\ntail\n'), {
+    truncated: false, lines: [{ kind: 'added', number: 2001, text: 'extra' }]
+  })
+  const long = '✨🧑'.repeat(20_000)
+  const clipped = compareText(long + 'A' + long, long + 'B' + long)
+  assert.equal(clipped.truncated, true)
+  assert.equal(clipped.lines.length, 2)
+  assert.ok(clipped.lines.every(line => line.text.length <= 24_000 && !/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/.test(line.text)))
+  assert.ok(clipped.lines[1].text.includes('B'))
+  const large = compareText('a\n'.repeat(3000), 'b\n'.repeat(3000))
+  assert.equal(large.truncated, true)
+  assert.equal(large.lines.length, 360)
+})

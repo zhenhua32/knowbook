@@ -888,7 +888,7 @@
   transition: transform 120ms ease;
 }
 
-.plugin-technical-details details[open] summary::before { transform: rotate(90deg); }
+.plugin-technical-details details[open] > summary::before { transform: rotate(90deg); }
 
 .plugin-technical-details summary > span { flex: 1; }
 
@@ -1049,6 +1049,63 @@
   color: var(--kb-text-muted);
   font-size: var(--kb-type-caption);
 }
+
+.plugin-revision-list strong { overflow-wrap: anywhere; }
+
+.plugin-revision-list small,
+.plugin-revision-list time,
+.plugin-version-compare {
+  font-size: var(--kb-type-caption);
+  line-height: 18px;
+  color: var(--kb-text-muted);
+}
+
+.plugin-version-compare {
+  border-top: 1px solid var(--kb-line);
+  padding: 12px;
+}
+
+.plugin-compare-fields {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: end;
+}
+
+.plugin-compare-fields label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.plugin-compare-fields select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.plugin-compare-result {
+  margin-top: 12px;
+  color: var(--kb-text-soft);
+  overflow-wrap: anywhere;
+  max-height: 420px;
+  overflow: auto;
+}
+
+.plugin-compare-section > summary { padding: 6px 0; }
+
+.plugin-compare-section pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plugin-compare-section pre > span { display: block; padding: 2px 6px; }
+.plugin-diff-added { background: rgba(59, 164, 118, 0.16); }
+.plugin-diff-removed { background: rgba(215, 81, 66, 0.15); }
 
 .plugin-rollback-review p {
   margin-top: 8px;

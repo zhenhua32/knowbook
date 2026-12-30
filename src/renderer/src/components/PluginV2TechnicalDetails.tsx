@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { PluginV2Details, PluginV2RollbackPreview } from '@shared/contracts'
+import type { PluginV2Details, PluginV2RevisionSummary, PluginV2RollbackPreview } from '@shared/contracts'
+import { PluginRevisionComparison } from './PluginRevisionComparison'
 import { notify } from '../notify'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { PluginRecipeSettingsForm } from './PluginRecipeSettingsForm'
@@ -17,10 +18,35 @@ function compactRevision(revisionId: string): string {
   return revisionId.length > 22 ? `${revisionId.slice(0, 19)}…` : revisionId
 }
 
+function describeChanges(revision: PluginV2RevisionSummary, zh: boolean): string {
+  const changes = revision.changes
+  if (!revision.previousRevisionId) return zh ? '初始版本' : 'Initial revision'
+  if (!changes) return zh ? '基准版本未保留' : 'Base revision unavailable'
+  const labels = []
+  if (changes.renamed) labels.push(zh ? '更名' : 'Renamed')
+  if (changes.description) labels.push(zh ? '说明更新' : 'Description updated')
+  if (changes.modules) labels.push(zh ? '模块变更' : 'Modules changed')
+  if (changes.stateSchema) labels.push(zh ? '数据结构变更' : 'Data format changed')
+  if (changes.addedPermissions || changes.removedPermissions) {
+    labels.push(`${zh ? '权限' : 'Permissions'} +${changes.addedPermissions} −${changes.removedPermissions}`)
+  }
+  return labels.join(' · ') || (zh ? '内容更新，权限未变' : 'Updated with no permission changes')
+}
+
+function revisionStatus(revision: PluginV2RevisionSummary, zh: boolean): string {
+  if (revision.current) return zh ? '当前' : 'Current'
+  if (revision.staticCheckStatus === 'failed') return zh ? '校验失败' : 'Validation failed'
+  if (revision.activated) return zh ? '已运行' : 'Activated'
+  return revision.staticCheckStatus === 'warning'
+    ? (zh ? '草稿有警告' : 'Draft with warnings')
+    : (zh ? '未启用草稿' : 'Unactivated draft')
+}
+
 function formatUpdatedAt(value: string, isZh: boolean): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
   return new Intl.DateTimeFormat(isZh ? 'zh-CN' : 'en', {
+    year: 'numeric',
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -114,15 +140,13 @@ export function PluginV2TechnicalDetails({
             <div className={revision.current ? 'current' : ''} key={revision.id}>
               <i aria-hidden="true" />
               <div>
-                <strong>{revision.version}</strong>
+                <strong>{revision.name} {revision.version}</strong>
+                <time dateTime={revision.createdAt}>{formatUpdatedAt(revision.createdAt, isZh)}</time>
                 <code title={revision.id}>{compactRevision(revision.id)}</code>
+                <small>{describeChanges(revision, isZh)}</small>
               </div>
               <span>
-                {revision.current
-                  ? (isZh ? '当前' : 'Current')
-                  : revision.activated
-                    ? (isZh ? '已运行' : 'Activated')
-                    : revision.staticCheckStatus}
+                {revisionStatus(revision, isZh)}
                 {allowRollback && details.currentRevisionId && !revision.current && revision.activated &&
                   revision.staticCheckStatus !== 'failed' && (
                     <button
@@ -137,6 +161,12 @@ export function PluginV2TechnicalDetails({
             </div>
           ))}
         </div>
+        {details.canCompare && details.revisions.length > 1 && (
+          <PluginRevisionComparison
+            key={JSON.stringify([details.pluginId, details.currentRevisionId, details.revisions[0].id, details.revisions.length])}
+            details={details} isZh={isZh} disabled={loading || preparing}
+          />
+        )}
       </details>
       <details>
         <summary>

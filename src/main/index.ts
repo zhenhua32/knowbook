@@ -66,6 +66,7 @@ import type {
   WorkspaceSearchFacets,
   SavedWorkspaceSearch,
   SaveWorkspaceSearchInput,
+  ComparePluginV2RevisionsInput,
   GetPluginV2DetailsInput,
   UpdatePluginV2RecipeInput,
   HomeData,
@@ -2130,6 +2131,9 @@ function registerIpcHandlers(): void {
     const result: RunPluginUiActionResult = await pluginPlatformV2.runUiAction(input)
     return result
   })
+
+  ipcMain.handle('knowbook:compare-plugin-v2-revisions', (_event, input: ComparePluginV2RevisionsInput) =>
+    pluginPlatformV2.compareWorkspaceRevisions(input))
 
   ipcMain.handle('knowbook:get-plugin-v2-details', (
     _event,

@@ -676,6 +676,16 @@ export interface PluginV2InstallationSummary {
 }
 
 export interface PluginV2RevisionSummary {
+  name?: string
+  /** Metadata only. The full diff is computed for the two selected revisions on demand. */
+  changes?: {
+    renamed: boolean
+    description: boolean
+    modules: boolean
+    stateSchema: boolean
+    addedPermissions: number
+    removedPermissions: number
+  }
   id: string
   version: string
   previousRevisionId: string | null
@@ -706,10 +716,30 @@ export interface PluginV2Details {
   pluginId: string
   currentRevisionId: string | null
   permissions: PluginV2PermissionSummary[]
+  canCompare?: boolean
   revisions: PluginV2RevisionSummary[]
   recentLogs: PluginV2LogSummary[]
   /** Only available for an enabled, verified host template on its installed revision. */
   recipeSettings?: PluginRecipeSettings
+}
+
+export interface ComparePluginV2RevisionsInput {
+  pluginId: string
+  fromRevisionId: string
+  toRevisionId: string
+}
+
+export interface PluginV2TextDiff {
+  truncated: boolean
+  lines: { kind: 'added' | 'removed'; number: number; text: string }[]
+}
+
+export interface PluginV2RevisionComparison extends ComparePluginV2RevisionsInput {
+  permissions: { added: string[]; removed: string[]; retained: string[] }
+  worker: PluginV2TextDiff
+  settings: PluginV2TextDiff
+  manifest: PluginV2TextDiff
+  changedAssets: string[]
 }
 
 export interface GetPluginV2DetailsInput {
@@ -1129,6 +1159,7 @@ export interface ElectronApi {
   runDocumentAiAutomations: (documentId: string) => Promise<RunDocumentAiAutomationsResult>
   runPluginDocumentAction: (input: RunPluginDocumentActionInput) => Promise<RunPluginDocumentActionResult>
   runPluginUiAction: (input: RunPluginUiActionInput) => Promise<RunPluginUiActionResult>
+  comparePluginV2Revisions: (input: ComparePluginV2RevisionsInput) => Promise<PluginV2RevisionComparison>
   getPluginV2Details: (input: GetPluginV2DetailsInput) => Promise<PluginV2Details>
   updatePluginV2Recipe: (input: UpdatePluginV2RecipeInput) => Promise<void>
   preparePluginV2Rollback: (input: PreparePluginV2RollbackInput) => Promise<PluginV2RollbackPreview>
