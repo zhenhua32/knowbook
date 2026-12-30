@@ -26,6 +26,26 @@ const stepId = assistantStepId('activity-step')
 const draft = 'Keep this unsent extension request. 保留尚未发送的需求。'
 const recordSelector = '.assistant-tool-event, .assistant-lifecycle-event'
 
+test('isolated trials expose business assertions, incomplete coverage and failure without opening tool details', async () => {
+  const a = eventList('a')
+  for (const report of [
+    { code: 'acceptance-passed', verified: 'writing-overview', checked: 1, total: 1 },
+    { code: 'acceptance-partial', checked: 2, total: 3, skipped: ['custom-intent', 'iframe'] },
+    { code: 'acceptance-failed', checked: 0, message: 'Missing button' }
+  ]) {
+    a.add('plugin.validation.completed', {
+      turnId, pluginId: 'sample', revisionId: report.code, status: report.code === 'acceptance-failed' ? 'failed' : 'passed',
+      diagnostics: [JSON.parse(JSON.stringify(report))]
+    })
+  }
+  await withConversation({ sessions: { a: a.events }, isZh: true }, async ({ transcript }) => {
+    assert.equal(transcript.querySelectorAll('details .assistant-lifecycle-event').length, 0)
+    assert.match(transcript.textContent!, /已执行 1\/1 项操作.*统计数量与通知符合预期/)
+    assert.match(transcript.textContent!, /部分验证.*未验证.*自定义业务结果.*嵌入页面/)
+    assert.match(transcript.textContent!, /Missing button/)
+  })
+})
+
 test('interrupted streaming text is visibly labeled as partial instead of a completed answer', async () => {
   const a = eventList('a')
   a.add('assistant.chunk', { turnId, stepId, text: '这是一句未完成的' })

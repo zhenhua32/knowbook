@@ -169,6 +169,7 @@ export type ResolvePluginApprovalResult =
 /** Built-in assistant tools for the immutable define/approve/activate loop. */
 export class AssistantPluginAuthoringService {
   private readonly now: () => Date
+  private readonly assessRevision?: (revision: PluginRevisionPackage, recipe: boolean) => Promise<PluginRevisionValidationResult>
 
   constructor(
     private readonly sessions: SqliteAssistantSessionRepository,
@@ -177,9 +178,10 @@ export class AssistantPluginAuthoringService {
     private readonly broker: PluginCapabilityBroker,
     private readonly coordinator: PluginActivationCoordinator,
     private readonly validator: PluginRevisionValidator,
-    options: { now?: () => Date } = {}
+    options: { now?: () => Date; assessRevision?: AssistantPluginAuthoringService['assessRevision'] } = {}
   ) {
     this.now = options.now ?? (() => new Date())
+    this.assessRevision = options.assessRevision
   }
 
   inspectCapabilities(): PluginCapabilityCatalogEntry[] {
@@ -373,13 +375,14 @@ export class AssistantPluginAuthoringService {
     }
     const result = await this.defineRevision(context, {
       ...buildPluginRecipe(input, previous), previousRevisionId: previous?.revisionId ?? null
-    })
+    }, true)
     return { ...result, pluginId: result.revision.pluginId, revisionId: result.revision.id }
   }
 
   async defineRevision(
     context: PluginAuthoringContext,
-    input: DefinePluginRevisionInput
+    input: DefinePluginRevisionInput,
+    recipe = false
   ): Promise<DefinePluginRevisionResult> {
     this.requireActiveTurn(context)
     const manifest = normalizePluginV2Manifest(input.manifest)
@@ -422,7 +425,9 @@ export class AssistantPluginAuthoringService {
       definition = this.plugins.promoteDefinitionToWorkspace(definition.id)
     }
 
-    const validation = await this.validator.validate(revisionPackage)
+    const validation = this.assessRevision
+      ? await this.assessRevision(revisionPackage, recipe)
+      : await this.validator.validate(revisionPackage)
     if (bound) this.assertCustomizationWrite(context.sessionId, manifest.id)
     const revision = this.plugins.createRevision({
       package: revisionPackage,

@@ -3,11 +3,13 @@ import type { AssistantSessionId } from '@shared/assistant-session'
 import type {
   PluginActiveOwner,
   PluginJsonValue,
-  PluginPlatformScope
+  PluginPlatformScope,
+  PluginRevisionPackage
 } from '@shared/plugin-platform'
 import type { WorkspaceEvent } from '../event-bus'
 import type { KnowbookStore } from '../database/store'
-import { AssistantPluginAuthoringService } from '../assistant/plugin-authoring-service'
+import { AssistantPluginAuthoringService, type PluginRevisionValidationResult } from '../assistant/plugin-authoring-service'
+import { assessPluginActions } from './plugin-trial'
 import { PluginActivationCoordinator } from './activation-coordinator'
 import type { NoNodePluginRuntimeFactory } from './activation-coordinator'
 import {
@@ -163,7 +165,8 @@ export class PluginPlatformV2Service {
       this.revisions,
       this.broker,
       this.coordinator,
-      this.validator
+      this.validator,
+      { assessRevision: (revision, recipe) => this.assessRevision(revision, recipe) }
     )
     this.sharing = new SharedPluginTransfer({
       store, revisions: this.revisions, validator: this.validator,
@@ -172,6 +175,17 @@ export class PluginPlatformV2Service {
     this.rollback = new ManualPluginRollback(
       store.pluginPlatform, this.revisions, this.getWorkspaceScope(), this.broker, this.coordinator
     )
+  }
+
+  /** Explicit authoring only. Import review and startup validation remain compile-only. */
+  async assessRevision(revision: PluginRevisionPackage, recipe: boolean): Promise<PluginRevisionValidationResult> {
+    const compiled = await this.validator.validate(revision)
+    if (compiled.status === 'failed') return compiled
+    const report = await assessPluginActions(revision, this.options.runtimeFactory, recipe)
+    return {
+      status: report.code === 'acceptance-failed' ? 'failed' : compiled.status,
+      diagnostics: [report, ...(Array.isArray(compiled.diagnostics) ? compiled.diagnostics : [compiled.diagnostics])]
+    }
   }
 
   /** Activates host-shipped, reviewed revisions without a conversational approval prompt. */

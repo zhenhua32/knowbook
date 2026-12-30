@@ -748,7 +748,7 @@ type ProjectionItem =
   | { kind: 'failure'; key: string; failure: AssistantFailure }
   | { kind: 'message'; key: string; role: 'user' | 'assistant'; text: string; streaming?: boolean; incomplete?: boolean }
   | { kind: 'tool'; key: string; toolCallId: string; tool: string; status: string; detail?: string; denial?: 'rejected' | 'unavailable' }
-  | ({ kind: 'lifecycle'; key: string; runId?: string; history?: LifecycleRecord[]; change?: RevisionChange; failedDraft?: FailedDraft } & LifecycleRecord)
+  | ({ kind: 'lifecycle'; key: string; runId?: string; history?: LifecycleRecord[]; change?: RevisionChange; failedDraft?: FailedDraft; trial?: Trial } & LifecycleRecord)
 
 type ReadingPosition = {
   selectionVersion: number
@@ -765,7 +765,7 @@ type ActivityGrouping = {
 }
 
 function completedActivity(item: ProjectionItem): boolean {
-  if (item.kind === 'lifecycle' && item.change) return false
+  if (item.kind === 'lifecycle' && (item.change || item.trial)) return false
   return item.kind !== 'message' && item.kind !== 'failure' && (item.status === 'succeeded' || item.status === 'passed')
     && !(item.kind === 'lifecycle' && item.history?.some(step => ['failed', 'warning', 'cancelled'].includes(step.status)))
 }
@@ -880,7 +880,17 @@ function renderTranscriptItem(item: ProjectionItem, isZh: boolean): ReactNode {
     <div className={`assistant-lifecycle-event assistant-lifecycle-${item.status}`} data-run-id={item.runId} key={item.key}>
       <strong>{assistantEventTitle(item.eventType, isZh)}</strong>
       {item.detail ? <code>{item.detail}</code> : null}
-      <span>{toolStatusText(item.status, isZh)}</span>
+      <span>{item.trial?.partial ? (isZh ? '部分验证' : 'Partial check') : toolStatusText(item.status, isZh)}</span>
+      {item.trial && (
+        <div className="assistant-run-history">
+          {isZh ? '隔离试运行 · 使用示例数据' : 'Isolated trial · Sample data'}
+          {' · '}{isZh ? '已执行' : 'Ran'} {item.trial.checked}
+          {item.trial.total !== null && '/' + item.trial.total}
+          {isZh ? ' 项操作' : ' actions'}
+          {item.trial.summary && ' · ' + item.trial.summary[isZh ? 0 : 1]}
+          {item.trial.gaps.length > 0 && <p>{isZh ? '未验证' : 'Not verified'} · {item.trial.gaps.map(gap => gap[isZh ? 0 : 1]).join(', ')}</p>}
+        </div>
+      )}
       {item.failedDraft && (
         <div className="assistant-run-history">
           {isZh ? '草稿未启用。' : 'Draft not activated. '}
@@ -1113,6 +1123,37 @@ function toolResultStatus(tool: string, event: Extract<AssistantEvent, { type: '
   return { status, detail: detail === 'error' && status === 'warning' ? undefined : detail }
 }
 
+type Trial = {
+  checked: number; total: number | null; partial: boolean
+  summary?: string[]; gaps: string[][]
+}
+
+function trialDisplay(diagnostics: PluginJsonValue): Trial | undefined {
+  const entry = Array.isArray(diagnostics) ? diagnostics[0] : null
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+      !['acceptance-passed', 'acceptance-partial', 'acceptance-failed'].includes(String(entry.code))) return
+  const summaries = new Map([
+    ['writing-overview', ['统计数量与通知符合预期', 'Activity counts and notification matched']],
+    ['note-template', ['新笔记标题和小节符合预期', 'Created note title and headings matched']],
+    ['reading-check', ['阅读时长和待办数符合预期', 'Reading time and open task count matched']]
+  ])
+  const gaps = new Map([
+    ['custom-intent', ['自定义业务结果', 'Custom behavior']],
+    ['events', ['后台事件', 'Background events']],
+    ['manual-input', ['需要输入或确认的操作', 'Input and confirmation flows']],
+    ['iframe', ['嵌入页面', 'Embedded pages']],
+    ['ai', ['实际模型返回值', 'Live model replies']],
+    ['limit', ['超出试运行限额的操作', 'Actions beyond the trial budget']]
+  ])
+  return {
+    checked: Number(entry.checked) || 0,
+    total: typeof entry.total === 'number' ? entry.total : null,
+    partial: entry.code === 'acceptance-partial',
+    summary: summaries.get(String(entry.verified)),
+    gaps: Array.isArray(entry.skipped) ? entry.skipped.map(code => gaps.get(String(code)) ?? ['其他行为', 'Other behavior']) : []
+  }
+}
+
 function lifecycleProjection(event: AssistantEvent): Extract<ProjectionItem, { kind: 'lifecycle' }> | null {
   const base = { kind: 'lifecycle' as const, key: event.id, eventType: event.type }
   switch (event.type) {
@@ -1125,6 +1166,7 @@ function lifecycleProjection(event: AssistantEvent): Extract<ProjectionItem, { k
       const reason = status === 'passed' ? '' : safeErrorDetail(diagnostics)
       return {
         ...base, status,
+        trial: trialDisplay(diagnostics),
         detail: `${pluginId} · ${shortRevision(revisionId)}${reason && reason !== 'error' ? ` · ${reason}` : ''}`,
         ...(status === 'failed' ? { failedDraft: { lastGoodRevisionId, lastGoodRunning } } : {})
       }

@@ -129,7 +129,7 @@ export class PluginActivationCoordinator {
     private readonly kernel: PluginPlatformKernel,
     private readonly broker: PluginCapabilityBroker,
     private readonly repository: PluginPlatformLifecycleRepository,
-    private readonly revisions: PluginRevisionStore,
+    private readonly revisions: Pick<PluginRevisionStore, 'load'>,
     private readonly runtimeFactory: NoNodePluginRuntimeFactory,
     private readonly prepareUi?: PluginUiPreparationHook
   ) {
