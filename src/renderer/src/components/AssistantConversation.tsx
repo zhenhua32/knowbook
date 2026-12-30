@@ -1,6 +1,7 @@
 import { Component, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { isImeKeyboardEvent } from '../utils/imeKeyboard'
 import { AiAnswerContent } from './AiAnswerContent'
+import { PluginTrialButton } from './PluginTrialButton'
 import { withoutLegacyAssistantErrors, type AssistantFailure } from '@shared/assistant-session'
 import type { PluginJsonValue } from '@shared/plugin-platform'
 import type {
@@ -70,6 +71,7 @@ export function AssistantConversation({
   const [selectedId, setSelectedId] = useState<AssistantSessionId | null>(initialSessionId ?? null)
   const [events, setEvents] = useState<AssistantEvent[]>([])
   const [draft, setDraft] = useState(initialDraft)
+  const [previewBeforeActivation, setPreviewBeforeActivation] = useState(false)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -441,7 +443,9 @@ export function AssistantConversation({
       const session = selected ?? await createSession()
       sessionId = session.id
       version = selectionVersion.current
-      const request = window.knowbook.sendAssistantMessage({ sessionId: session.id, text, mode: 'auto' })
+      const request = window.knowbook.sendAssistantMessage({
+        sessionId: session.id, text, mode: 'auto', ...(previewBeforeActivation ? { previewBeforeActivation } : {})
+      })
       setBusy(false)
       void request
         .then(async () => { await refreshSessions(); await refreshEvents(session.id) })
@@ -456,7 +460,7 @@ export function AssistantConversation({
       setError(errorMessage(reason))
       setBusy(false)
     }
-  }, [busy, canSubmit, commitDraft, createSession, draft, refreshEvents, refreshSessions, selected, updateTranscriptNavigation])
+  }, [busy, canSubmit, commitDraft, createSession, draft, previewBeforeActivation, refreshEvents, refreshSessions, selected, updateTranscriptNavigation])
 
   const resolveApproval = useCallback(async (
     approvalId: AssistantApprovalId,
@@ -617,6 +621,9 @@ export function AssistantConversation({
               ) : null}
             </div>
             <div className="toolbar-inline">
+              {approval.payload.permissionReview && (
+                <PluginTrialButton pluginId={approval.payload.pluginId} revisionId={approval.payload.revisionId} isZh={isZh} />
+              )}
               <button className="primary-button" disabled={busy || !canSubmit} onClick={() => void resolveApproval(approval.payload.approvalId, 'allowed-once')} type="button">
                 {approval.payload.permissionReview ? (isZh ? '授权并启用' : 'Allow and enable') : (isZh ? '仅本次允许' : 'Allow once')}
               </button>
@@ -672,7 +679,13 @@ export function AssistantConversation({
           {busy ? (isZh ? '执行中' : 'Working') : (isZh ? '发送' : 'Send')}
         </button>
       </div>
-      <p className="assistant-composer-hint" id={promptHintId}>{targetChanged
+      <p className="assistant-composer-hint" id={promptHintId}>
+        <label className="assistant-preview-choice">
+          <input type="checkbox" checked={previewBeforeActivation} disabled={busy || !canSubmit}
+            onChange={event => setPreviewBeforeActivation(event.currentTarget.checked)} />
+          {isZh ? '先预览，确认后再启用插件' : 'Preview plugins before enabling'}
+        </label>
+        {targetChanged
         ? (isZh ? '插件版本已变化。请点击「新对话」，基于当前版本继续定制。'
           : 'The plugin version has changed. Start a new session to customize the current version.')
         : providerChanged
@@ -1098,7 +1111,7 @@ export function projectEvents(events: readonly AssistantEvent[]): {
     }
   }
   const approvals = [...pending.values()].filter(event =>
-    !event.payload.permissionReview || event.payload.permissionReview.sensitiveAdded.length > 0)
+    event.payload.previewBeforeActivation || !event.payload.permissionReview || event.payload.permissionReview.sensitiveAdded.length > 0)
   return { items, approvals, pluginRetry }
 }
 

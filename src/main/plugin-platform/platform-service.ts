@@ -10,6 +10,8 @@ import type { WorkspaceEvent } from '../event-bus'
 import type { KnowbookStore } from '../database/store'
 import { AssistantPluginAuthoringService, type PluginRevisionValidationResult } from '../assistant/plugin-authoring-service'
 import { assessPluginActions } from './plugin-trial'
+import { previewPluginRevision } from './plugin-preview'
+import type { PreviewPluginV2Input } from '@shared/contracts'
 import { PluginActivationCoordinator } from './activation-coordinator'
 import type { NoNodePluginRuntimeFactory } from './activation-coordinator'
 import {
@@ -189,6 +191,32 @@ export class PluginPlatformV2Service {
     return {
       status: report.code === 'acceptance-failed' ? 'failed' : compiled.status,
       diagnostics: [report, ...(Array.isArray(compiled.diagnostics) ? compiled.diagnostics : [compiled.diagnostics])]
+    }
+  }
+
+  private openPreviews = 0
+
+  async previewWorkspaceRevision(input: PreviewPluginV2Input) {
+    this.assertUsable()
+    if (this.openPreviews >= 2) throw new Error('Too many concurrent plugin previews.')
+    if (!input || typeof input.pluginId !== 'string' || typeof input.revisionId !== 'string') {
+      throw new Error('Missing plugin preview target.')
+    }
+    const { pluginId, revisionId } = input
+    const repository = this.store.pluginPlatform
+    const installation = repository.getInstallationForScope(pluginId, this.getWorkspaceScope())
+    const revision = repository.getRevision(revisionId)
+    const session = revision?.generatedBySessionId && this.store.assistantSessions.getSession(revision.generatedBySessionId)
+    if (!revision || revision.pluginId !== pluginId || revision.staticCheckStatus === 'failed'
+        || (!installation && (!session || session.workspaceId !== this.options.workspaceId))) {
+      throw new Error('Plugin preview target is unavailable or failed validation.')
+    }
+    this.openPreviews++
+    try {
+      return await previewPluginRevision(this.revisions.load(revisionId), this.options.runtimeFactory,
+        installation?.currentRevisionId ?? null, input.actions)
+    } finally {
+      this.openPreviews--
     }
   }
 

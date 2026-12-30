@@ -2775,6 +2775,38 @@ del {
   gap: 10px;
 }
 
+.assistant-preview-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: 16px;
+  cursor: pointer;
+}
+
+.plugin-trial {
+  width: min(940px, 92vw);
+  max-height: 85vh;
+  padding: 20px;
+  background: var(--kb-bg);
+  color: var(--kb-text);
+  border: 1px solid var(--kb-line);
+  border-radius: 16px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.plugin-trial::backdrop { background: rgb(12 20 36 / 38%); }
+.plugin-trial header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.plugin-trial p { margin: 8px 0; }
+.plugin-trial small, .plugin-trial code { color: var(--kb-text-muted); }
+.plugin-trial-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr)); gap: 14px; }
+.plugin-trial-columns > section { min-width: 0; padding: 14px; border: 1px solid var(--kb-line); border-radius: 10px; }
+.plugin-trial fieldset { min-width: 0; border: 0; padding: 12px 0; margin: 0; overflow: auto; }
+.plugin-trial .plugin-view + .plugin-view { margin-top: 12px; }
+.plugin-trial-outcome { border-top: 1px solid var(--kb-line); padding-top: 12px; }
+.plugin-trial-outcome span { display: block; margin: 4px 12px; }
+.plugin-trial-outcome pre { white-space: pre-wrap; max-height: 180px; overflow: auto; }
+
 .assistant-session-select {
   flex: 1 1 180px;
   min-width: 0;

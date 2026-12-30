@@ -92,6 +92,8 @@ export interface PluginRevisionRecord {
 }
 
 export interface CreatePluginRevisionInput {
+  /** An explicit assistant retry may refresh checks for an unactivated draft only. */
+  refreshDraftValidation?: boolean
   /** Interactive edits must not replace the pending assistant draft while staging. */
   preservePending?: boolean
   package: PluginRevisionPackage
@@ -574,6 +576,14 @@ export class SqlitePluginPlatformRepository {
           || JSON.stringify(existing.manifest) !== manifestJson
         ) {
           throw new Error(`Immutable plugin revision "${revisionPackage.revisionId}" conflicts with stored metadata.`)
+        }
+        if (input.refreshDraftValidation && !this.wasRevisionActivated(pluginId, existing.id)) {
+          // Keep the package, provenance and ancestry immutable. Prior attempts
+          // remain in the session's plugin.validation.completed events.
+          this.db.prepare(`
+            UPDATE plugin_revisions SET static_check_status = ?, static_check_json = ?
+            WHERE id = ?
+          `).run(staticCheckStatus, staticCheckJson, existing.id)
         }
       } else {
         this.db.prepare(`

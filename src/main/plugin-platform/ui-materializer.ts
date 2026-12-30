@@ -102,7 +102,7 @@ export function isIframePluginUiValue(value: PluginUiContributionValue): boolean
   return value.kind === 'iframe'
 }
 
-function materializeViewAssets(
+export function materializeViewAssets(
   view: PluginViewSpec,
   assets: Readonly<Record<string, Uint8Array>>
 ): PluginViewSpec {

@@ -378,10 +378,11 @@ export class AssistantAgentService {
     this.resolveSessionAiConfig(session)
     const text = normalizeText(input.text, 'Assistant message', MAX_MESSAGE_CHARS)
     const mode = input.mode ?? 'auto'
+    const previewBeforeActivation = input.previewBeforeActivation === true
     const run = this.runs.get(session.id)
     if (run && session.activeTurnId) {
       if (mode === 'next-turn') {
-        this.appendInboxMessage(session.id, text, 'next-turn', session.activeTurnId)
+        this.appendInboxMessage(session.id, text, 'next-turn', session.activeTurnId, previewBeforeActivation)
         return { sessionId: session.id, turnId: session.activeTurnId, status: 'queued' }
       }
       const messageId = randomUUID()
@@ -391,6 +392,7 @@ export class AssistantAgentService {
           messageId,
           text,
           mode: 'steer-current',
+          ...(previewBeforeActivation ? { previewBeforeActivation } : {}),
           targetTurnId: session.activeTurnId
         }
       })
@@ -410,7 +412,7 @@ export class AssistantAgentService {
       if (mode === 'steer-current') {
         throw new Error('The current assistant turn is waiting for approval and cannot be steered; queue a next-turn message instead.')
       }
-      this.appendInboxMessage(session.id, text, 'next-turn', session.activeTurnId)
+      this.appendInboxMessage(session.id, text, 'next-turn', session.activeTurnId, previewBeforeActivation)
       return { sessionId: session.id, turnId: session.activeTurnId, status: 'queued' }
     }
     if (mode === 'steer-current') {
@@ -419,7 +421,9 @@ export class AssistantAgentService {
     this.titleSessionFromFirstUserMessage(session.id, text)
     const turnId = assistantTurnId(randomUUID())
     this.append(session.id, { type: 'turn.started', payload: { turnId } })
-    this.append(session.id, { type: 'user.message', payload: { turnId, text } })
+    this.append(session.id, { type: 'user.message', payload: {
+      turnId, text, ...(previewBeforeActivation ? { previewBeforeActivation } : {})
+    } })
     return await this.startRun(session.id, turnId)
   }
 
@@ -839,7 +843,8 @@ export class AssistantAgentService {
     sessionId: AssistantSessionId,
     text: string,
     mode: 'next-turn',
-    targetTurnId: AssistantTurnId | null
+    targetTurnId: AssistantTurnId | null,
+    previewBeforeActivation: boolean
   ): string {
     const messageId = randomUUID()
     this.append(sessionId, {
@@ -848,6 +853,7 @@ export class AssistantAgentService {
         messageId,
         text,
         mode,
+        ...(previewBeforeActivation ? { previewBeforeActivation } : {}),
         ...(targetTurnId ? { targetTurnId } : {})
       }
     })

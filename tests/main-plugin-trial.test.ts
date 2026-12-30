@@ -27,6 +27,51 @@ const writing = template({ kind: 'writing-overview', name: '周报', days: 14 })
 const modify = (pkg: PluginRevisionPackage, workerSource: string) =>
   buildPluginRevisionPackage({ ...pkg, workerSource }).package
 
+test('identical retry uses the latest trial and preserves the running revision on a later failure', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-trial-retry-'))
+  const store = new KnowbookStore(join(root, 'store.db'))
+  let offline = true
+  const service = new PluginPlatformV2Service(store, join(root, 'plugins'), {
+    workspaceId: 'test',
+    runtimeFactory: {
+      isolation: 'no-node-isolate',
+      create: async context => {
+        if (offline) throw new Error('Trial unavailable')
+        return runtimeFactory.create(context)
+      }
+    }
+  })
+  t.after(async () => { await service.destroy(); store.destroy(); rmSync(root, { recursive: true, force: true }) })
+  const sessionId = assistantSessionId('retry'), turnId = assistantTurnId('retry-turn')
+  store.assistantSessions.createSession({ id: sessionId, workspaceId: 'test', title: 'Retry', modelConfig: {} })
+  store.assistantSessions.append(sessionId, { type: 'turn.started', payload: { turnId } })
+  const attempt = (pkg: PluginRevisionPackage) => service.authoring.defineRevision({ sessionId, turnId }, {
+    manifest: pkg.manifest, workerSource: pkg.workerSource, views: pkg.views
+  })
+  const failed = await attempt(writing)
+  assert.equal(failed.revision.staticCheckStatus, 'failed')
+  offline = false
+  const retry = await attempt(writing)
+  assert.equal(retry.revision.id, failed.revision.id)
+  assert.equal(retry.revision.staticCheckStatus, 'passed')
+  const repo = store.pluginPlatform
+  assert.equal(repo.getRevision(retry.revision.id)?.staticCheckStatus, 'passed')
+  assert.equal(repo.listRevisions(retry.revision.pluginId).length, 1)
+  assert.equal(retry.revision.previousRevisionId, null)
+  const { requestId, revisionId } = await service.prepareSharedPlugin(createSharedPluginPackage(writing))
+  const pluginId = (await service.resolveSharedPlugin({ requestId, revisionId, decision: 'confirm' }))!
+  const before = repo.getRevision(revisionId)
+  offline = true
+  assert.equal((await attempt(writing)).revision.staticCheckStatus, 'failed')
+  assert.equal(repo.getRevision(retry.revision.id)?.staticCheckStatus, 'failed')
+  const active = await attempt(service.revisions.load(revisionId))
+  assert.equal(active.revision.id, revisionId)
+  assert.equal(active.revision.staticCheckStatus, 'failed')
+  assert.equal(active.lastGoodRunning, true)
+  assert.deepEqual(repo.getRevision(revisionId), before)
+  assert.equal(service.kernel.getActiveOwner(pluginId, service.getWorkspaceScope())?.revisionId, revisionId)
+})
+
 test('automatic trials verify actual recipe effects in a disposable workspace', async () => {
   for (const pkg of [
     writing,
@@ -63,11 +108,25 @@ test('a runtime-only error fails validation without replacing the current run or
   store.assistantSessions.append(sessionId, { type: 'turn.started', payload: { turnId } })
   const note = await service.authoring.defineRecipe(context, { kind: 'note-template', name: 'Plan', headings: ['A'] })
   assert.equal(note.revision.staticCheckStatus, 'passed')
+  const action = { slot: 'workspace.dashboard', contributionId: 'card', handler: 'recipe.run' }
+  const target = { pluginId: note.pluginId, revisionId: note.revision.id }
+  const draft = await service.previewWorkspaceRevision(target)
+  assert.equal(draft.views[0].root.type, 'stack')
+  assert.equal(draft.outcome, undefined)
+  const preview = await service.previewWorkspaceRevision({ ...target, actions: [action, action] })
+  assert.deepEqual(preview.outcome?.created[0].headings, ['A'])
+  assert.equal(preview.remaining, 4)
+  await assert.rejects(service.previewWorkspaceRevision({ ...target, pluginId }), /unavailable/)
+  await assert.rejects(service.previewWorkspaceRevision({ ...target, actions: Array(12).fill(action) }), /limit/)
+  for (const bad of [{ handler: 'bad' }, { arguments: 42 }, { slot: 'document.action' }, { contributionId: 'x' }]) {
+    await assert.rejects(service.previewWorkspaceRevision({ ...target, actions: [{ ...action, ...bad }] }), /stale/)
+  }
   const broken = await service.authoring.defineRevision(context, {
     previousRevisionId: revisionId, manifest: { ...manifest, version: '2.0.0' },
     workerSource: writing.workerSource.replace('const stats =', 'throw new Error("broken button"); const stats =')
   })
   assert.equal(broken.revision.staticCheckStatus, 'failed')
+  await assert.rejects(service.previewWorkspaceRevision({ pluginId, revisionId: broken.revision.id }), /failed/)
   assert.match(JSON.stringify(broken.revision.staticCheckDiagnostics), /broken button/)
   assert.equal(broken.lastGoodRevisionId, revisionId)
   assert.equal(broken.lastGoodRunning, true)

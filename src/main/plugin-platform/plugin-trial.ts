@@ -13,6 +13,8 @@ const MAX_AUTOMATIC_ACTIONS = 6
 const MAX_AUTOMATIC_MS = 4_000
 
 type TrialAction = {
+  contributionId: string
+  slot: string
   label: string
   handler: string
   document: boolean
@@ -23,25 +25,28 @@ export type TrialSession = {
   contributions: readonly PluginRuntimeContribution[]
   actions: TrialAction[]
   skipped: Set<string>
-  invoke: (index: number) => Promise<{
+  invoke: (index: number, control?: { id: string; value: PluginJsonValue }) => Promise<{
     result: PluginJsonValue
     capabilities: string[]
     notifications: string[]
     created: Array<{ title: string; headings: string[] }>
     updated: string[]
+    themes: string[]
   }>
 }
 
 type ActionResult = Awaited<ReturnType<TrialSession['invoke']>>
 
-function collectActions(contributions: readonly PluginRuntimeContribution[], documentId: string, skipped: Set<string>) {
+function collectActions(
+  contributions: readonly PluginRuntimeContribution[], documentId: string, skipped: Set<string>, interactive: boolean
+) {
   const actions: TrialAction[] = []
-  for (const { descriptor: { slot }, value } of contributions) {
+  for (const { descriptor: { slot, id: contributionId }, value } of contributions) {
     if (slot === 'document.action') {
       if (!value || typeof value !== 'object' || Array.isArray(value) ||
           typeof value.handlerId !== 'string' || typeof value.label !== 'string' ||
           !value.label.trim() || value.label.length > 500) throw new Error('Invalid document action.')
-      actions.push({ label: value.label, handler: value.handlerId, document: true, payload: { documentId } })
+      actions.push({ contributionId, slot, label: value.label, handler: value.handlerId, document: true, payload: { documentId } })
       continue
     }
     if (!isPluginUiSlot(slot)) { skipped.add('events'); continue }
@@ -49,7 +54,7 @@ function collectActions(contributions: readonly PluginRuntimeContribution[], doc
     if (ui.kind === 'iframe') { skipped.add('iframe'); continue }
     const add = (label: string, action: PluginViewAction, control: PluginJsonValue = null) => {
       actions.push({
-        label, handler: action.handler, document: false,
+        contributionId, slot, label, handler: action.handler, document: false,
         payload: { arguments: action.arguments ?? null, control,
           context: slot.startsWith('documents.') ? { documentId } : null }
       })
@@ -68,7 +73,15 @@ function collectActions(contributions: readonly PluginRuntimeContribution[], doc
           if (node.action && option) add(node.label, node.action, { id: node.id, value: option.value })
           break
         }
-        case 'confirmation': case 'text-field': case 'textarea': case 'date': skipped.add('manual-input'); break
+        case 'confirmation':
+          if (!interactive) { skipped.add('manual-input'); break }
+          add(node.confirmLabel ?? 'Confirm', node.confirmAction)
+          if (node.cancelAction) add(node.cancelLabel ?? 'Cancel', node.cancelAction)
+          break
+        case 'text-field': case 'textarea': case 'date':
+          if (!interactive) { skipped.add('manual-input'); break }
+          if (node.action) add(node.label, node.action, { id: node.id, value: node.value ?? '' })
+          break
       }
     }
     visit(ui.view.root)
@@ -83,7 +96,7 @@ function collectActions(contributions: readonly PluginRuntimeContribution[], doc
  */
 export async function withPluginTrial<T>(
   revision: PluginRevisionPackage, factory: NoNodePluginRuntimeFactory,
-  test: (session: TrialSession) => Promise<T>
+  test: (session: TrialSession) => Promise<T>, interactive = false
 ): Promise<T> {
   const store = new KnowbookStore(':memory:', undefined, false)
   const kernel = new PluginPlatformKernel()
@@ -91,7 +104,7 @@ export async function withPluginTrial<T>(
   const broker = new PluginCapabilityBroker(kernel, {
     audit: record => { audit.push(record) }, maxCallsPerMinutePerRun: 24
   })
-  const notifications: string[] = [], updated: string[] = []
+  const notifications: string[] = [], updated: string[] = [], themes: string[] = []
   const created: ActionResult['created'] = []
   const skipped = new Set<string>()
   const unregister = registerCorePluginCapabilities(broker, store, {
@@ -103,7 +116,7 @@ export async function withPluginTrial<T>(
       })
     },
     onDocumentUpdated: document => { updated.push(document.id) },
-    setAppearanceTheme: theme => { store.setAppearanceTheme(theme) },
+    setAppearanceTheme: theme => { store.setAppearanceTheme(theme); themes.push(theme) },
     runDocumentSummaryAutomation: () => { skipped.add('ai'); return { summaryGenerated: false } }
   })
   try {
@@ -135,14 +148,15 @@ export async function withPluginTrial<T>(
       }
     }, factory, ({ snapshot }) => { contributions = snapshot.contributions })
     const { owner } = await coordinator.activate({ pluginId, installationId, scope, revisionId, grantSetId })
-    const actions = collectActions(contributions, documentId, skipped)
+    const actions = collectActions(contributions, documentId, skipped, interactive)
     return await test({
       contributions, actions, skipped,
-      invoke: async index => {
+      invoke: async (index, control) => {
         const action = actions[index]
         if (!Number.isSafeInteger(index) || !action) throw new Error('Unknown trial action.')
-        const a = audit.length, n = notifications.length, c = created.length, u = updated.length
-        const result = await coordinator.invokeHandler(owner, action.handler, action.payload)
+        const a = audit.length, n = notifications.length, c = created.length, u = updated.length, t = themes.length
+        const payload = action.payload as Record<string, PluginJsonValue>
+        const result = await coordinator.invokeHandler(owner, action.handler, control ? { ...payload, control } : payload)
         if (action.document && (!result || typeof result !== 'object' || Array.isArray(result) ||
             typeof result.refreshDocument !== 'boolean' || typeof result.message !== 'string' ||
             !result.message.trim() || result.message.length > 2000)) throw new Error('Invalid document action result.')
@@ -151,7 +165,7 @@ export async function withPluginTrial<T>(
         if (failure) throw new Error('Capability ' + failure.capability + ' failed: ' + failure.outcome)
         return {
           result, capabilities: records.map(record => record.capability),
-          notifications: notifications.slice(n), created: created.slice(c), updated: updated.slice(u)
+          notifications: notifications.slice(n), created: created.slice(c), updated: updated.slice(u), themes: themes.slice(t)
         }
       }
     })

@@ -3,6 +3,7 @@ import type { PluginV2Details, PluginV2RevisionSummary, PluginV2RollbackPreview 
 import { PluginRevisionComparison } from './PluginRevisionComparison'
 import { notify } from '../notify'
 import { ConfirmationDialog } from './ConfirmationDialog'
+import { PluginTrialButton } from './PluginTrialButton'
 import { PluginRecipeSettingsForm } from './PluginRecipeSettingsForm'
 
 type PluginV2TechnicalDetailsProps = {
@@ -147,6 +148,9 @@ export function PluginV2TechnicalDetails({
               </div>
               <span>
                 {revisionStatus(revision, isZh)}
+                {revision.staticCheckStatus !== 'failed' && (
+                  <PluginTrialButton pluginId={details.pluginId} revisionId={revision.id} isZh={isZh} />
+                )}
                 {allowRollback && details.currentRevisionId && !revision.current && revision.activated &&
                   revision.staticCheckStatus !== 'failed' && (
                     <button

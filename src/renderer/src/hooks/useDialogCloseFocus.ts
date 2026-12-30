@@ -47,6 +47,10 @@ function belongsTo(target: EventTarget | null, dialog: HTMLElement): boolean {
   return false
 }
 
+export function hasModalChild(dialog: HTMLElement): boolean {
+  return !!children.get(dialog)?.size
+}
+
 function transitioning(dialog: HTMLElement): boolean {
   return [...children.get(dialog) ?? []].some(member => parents.get(member.child) === member
     && (member.transitioning || transitioning(member.child)))

@@ -331,6 +331,27 @@ for (const isZh of [false, true]) {
   })
 }
 
+test('an explicit low-risk preview has a usable confirmation while automatic approval stays hidden', async () => {
+  for (const previewBeforeActivation of [true, false]) {
+    const a = eventList('a')
+    a.call('edit', 'plugins.activate_revision')
+    a.add('approval.requested', {
+      turnId, toolCallId: assistantToolCallId('edit'), approvalId: assistantApprovalId('preview'),
+      pluginId: 'example', revisionId: 'new', summary: '试用', risk: 'low', permissions: [],
+      previewBeforeActivation,
+      permissionReview: {
+        currentRevisionId: 'old', enabled: true, added: [], sensitiveAdded: [], retained: ['ui.notify@1'], removed: []
+      },
+      scope: { kind: 'workspace', workspaceId: 'workspace' }, expiresAt: '2099-01-01T00:00:00Z'
+    })
+    a.result('edit', 'awaiting-approval')
+    await withConversation({ sessions: { a: a.events }, isZh: true }, async ({ transcript }) => {
+      assert.equal(!!transcript.querySelector('.assistant-approval .plugin-trial-trigger'), previewBeforeActivation)
+      assert.equal(!!transcript.querySelector('.assistant-approval .primary-button'), previewBeforeActivation)
+    })
+  }
+})
+
 test('sensitive approval shows the host diff, then removes the controls after a rejection', async () => {
   const a = eventList('a')
   const approvalId = assistantApprovalId('permission-review')
@@ -352,6 +373,7 @@ test('sensitive approval shows the host diff, then removes the controls after a 
     assert.match(approval.textContent!, /新增敏感权限.*修改已有笔记.*documents.update@1/)
     assert.match(approval.textContent!, /其他新增.*ui.notify@1.*保留权限.*documents.read@1.*移除权限.*ui.theme.write@1/)
     assert.equal(approval.querySelector('.primary-button')?.textContent, '授权并启用')
+    assert.equal(approval.querySelector('.plugin-trial-trigger')?.textContent, '试用')
   })
   a.add('approval.resolved', { approvalId, decision: 'rejected' })
   a.result('edit', 'failed', { status: 'rejected' })
@@ -771,6 +793,16 @@ test('a rollback tool outcome supplies a missing run terminal state while an alr
       assert.deepEqual(sent, []); assert.deepEqual(resolvedApprovals, []); assert.deepEqual(draftChanges, [])
     })
   }
+})
+
+test('preview first is an opt-in setting sent alongside the user message', async () => {
+  const a = eventList('a')
+  a.message('Earlier context')
+  await withConversation({ sessions: { a: a.events } }, async ({ document, sent }) => {
+    await act(async () => document.querySelector<HTMLInputElement>('.assistant-preview-choice input')!.click())
+    await act(async () => document.querySelector<HTMLButtonElement>('.assistant-composer button')!.click())
+    assert.deepEqual(sent, [{ sessionId: 'a', text: draft.trim(), mode: 'auto', previewBeforeActivation: true }])
+  })
 })
 
 test('sending from history resumes following but immediately returning to that reading position pauses later streaming again', async () => {

@@ -86,8 +86,23 @@ test('revision history reviews one exact successful target, shows access changes
   const target = { pluginId: 'reader', fromRevisionId: 'sha256:current', targetRevisionId: 'sha256:older' }
   const decisions: ResolvePluginV2RollbackInput[] = []
   const comparisons: ComparePluginV2RevisionsInput[] = []
+  const trials: string[] = []
   let counter = 0, reloads = 0
   Object.defineProperty(dom.window, 'knowbook', { value: {
+    previewPluginV2: async ({ revisionId, actions }: import('../src/shared/contracts').PreviewPluginV2Input) => {
+      trials.push(revisionId)
+      return {
+        revisionId, currentRevisionId: 'sha256:current', version: '1.0', name: 'Sample',
+        views: [{ slot: 'workspace.dashboard', id: 'card', root: {
+          type: 'button', action: { handler: 'run' }, label: 'Try ' + revisionId
+        } }],
+        documents: [], skipped: [], remaining: 5,
+        outcome: actions && {
+          notifications: ['<img src="unsafe">'], created: [{ title: 'Meeting', headings: ['A'] }],
+          updated: [], themes: [], capabilities: ['documents.create'], result: null
+        }
+      }
+    },
     comparePluginV2Revisions: async (input: ComparePluginV2RevisionsInput) => {
       comparisons.push(input)
       return {
@@ -114,7 +129,7 @@ test('revision history reviews one exact successful target, shows access changes
       allowRollback={allowRollback} onReload={() => { reloads++ }} />)
   })
   const click = (query: string) => act(async () => { document.querySelector<HTMLButtonElement>(query)!.click() })
-  const button = '.plugin-revision-list button'
+  const button = '.plugin-revision-list button[aria-label^="回滚到"]'
   const select = (side: string, name: string) => act(async () => {
     const element = document.querySelector<HTMLSelectElement>('.plugin-compare-' + side)!
     element.value = 'sha256:' + name
@@ -123,6 +138,16 @@ test('revision history reviews one exact successful target, shows access changes
   try {
     await render(false)
     assert.equal(document.querySelector(button), null)
+    assert.equal(document.querySelectorAll('.plugin-trial-trigger').length, 3)
+    await click('.plugin-trial-trigger[aria-label$="sha256:draft"]')
+    assert.deepEqual(trials, ['sha256:draft', 'sha256:current'])
+    assert.match(document.querySelector('.plugin-trial')!.textContent!, /Try sha256:draft.*Try sha256:current/)
+    await click('.plugin-trial .plugin-view button')
+    assert.match(document.querySelector('.plugin-trial-outcome')!.textContent!, /unsafe.*Meeting.*A.*documents\.create/)
+    assert.equal(document.querySelector('.plugin-trial img'), null)
+    await click('.plugin-trial > header button')
+    assert.equal(document.querySelector('.plugin-trial'), null)
+    assert.deepEqual(decisions, [])
     assert.match(document.querySelector('.plugin-revision-list')!.textContent!, /<i>current.*2026.*未启用草稿.*校验失败/)
     assert.equal(comparisons.length, 0)
     await select('from', 'draft')

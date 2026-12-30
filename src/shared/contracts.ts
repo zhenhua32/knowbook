@@ -762,6 +762,39 @@ export interface UpdatePluginV2RecipeInput {
   settings: PluginRecipeSettings
 }
 
+export interface PluginV2PreviewAction {
+  contributionId: string
+  slot: string
+  handler: string
+  arguments?: import('./plugin-platform').PluginJsonValue
+  control?: RunPluginUiActionInput['control']
+}
+
+export interface PreviewPluginV2Input {
+  pluginId: string
+  revisionId: string
+  actions?: PluginV2PreviewAction[]
+}
+
+export interface PluginV2Preview {
+  revisionId: string
+  currentRevisionId: string | null
+  name: string
+  version: string
+  views: Array<{ slot: string; id: string; root: import('./plugin-ui').PluginViewNode }>
+  documents: Array<{ id: string; handler: string; label: string }>
+  skipped: string[]
+  remaining: number
+  outcome?: {
+    notifications: string[]
+    created: Array<{ title: string; headings: string[] }>
+    updated: string[]
+    capabilities: string[]
+    themes: string[]
+    result: import('./plugin-platform').PluginJsonValue
+  }
+}
+
 export interface PreparePluginV2RollbackInput {
   pluginId: string
   fromRevisionId: string
@@ -1161,6 +1194,7 @@ export interface ElectronApi {
   runPluginUiAction: (input: RunPluginUiActionInput) => Promise<RunPluginUiActionResult>
   comparePluginV2Revisions: (input: ComparePluginV2RevisionsInput) => Promise<PluginV2RevisionComparison>
   getPluginV2Details: (input: GetPluginV2DetailsInput) => Promise<PluginV2Details>
+  previewPluginV2: (input: PreviewPluginV2Input) => Promise<PluginV2Preview>
   updatePluginV2Recipe: (input: UpdatePluginV2RecipeInput) => Promise<void>
   preparePluginV2Rollback: (input: PreparePluginV2RollbackInput) => Promise<PluginV2RollbackPreview>
   resolvePluginV2Rollback: (input: ResolvePluginV2RollbackInput) => Promise<void>

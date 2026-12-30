@@ -123,8 +123,30 @@ test('one recipe call edits and activates the exact bound revision without extra
   assert.equal(events.filter(e => e.type === 'plugin.run.succeeded').length, 1)
 })
 
+test('preview mode pauses a low-risk fast edit before activation and can also try the previous revision', async t => {
+  const { agent, script, pluginTarget, owner, platform } = await setup(t)
+  const sessionId = agent.createSession({ pluginTarget }).id
+  script.push(() => [call('plugins.define_recipe', { kind: recipe.kind, days: 30, activate: true })])
+  const result = await agent.sendMessage({ sessionId, text: '改成 30 天', previewBeforeActivation: true })
+  assert.equal(result.status, 'awaiting-approval')
+  const approval = agent.listEvents(sessionId).find(e => e.type === 'approval.requested')
+  assert.ok(approval)
+  const { pluginId, revisionId, approvalId, permissionReview } = approval.payload
+  assert.deepEqual(permissionReview?.sensitiveAdded, [])
+  const actions = [{ slot: 'workspace.dashboard', contributionId: 'card', handler: 'recipe.run' }]
+  const next = await platform.previewWorkspaceRevision({ pluginId, revisionId, actions })
+  assert.equal(next.currentRevisionId, pluginTarget.baseRevisionId)
+  assert.match(next.outcome!.notifications[0], /30/)
+  assert.equal(owner(pluginId)?.revisionId, pluginTarget.baseRevisionId)
+  assert.equal((await agent.resolveApproval({ sessionId, approvalId, decision: 'allowed-once' })).status, 'completed')
+  const old = await platform.previewWorkspaceRevision({ pluginId, revisionId: pluginTarget.baseRevisionId, actions })
+  assert.equal(old.currentRevisionId, revisionId)
+  assert.match(old.outcome!.notifications[0], /7/)
+  assert.equal(owner(pluginId)?.revisionId, revisionId)
+})
+
 test('fast recipe creation still waits for sensitive permission approval and respects rejection', async t => {
-  const { agent, script, requests, owner } = await setup(t)
+  const { agent, script, requests, owner, platform } = await setup(t)
   const sessionId = agent.createSession().id
   script.push(() => [call('plugins.define_recipe', {
     kind: 'note-template', name: 'Meeting', headings: ['Topics'], activate: true
@@ -135,6 +157,11 @@ test('fast recipe creation still waits for sensitive permission approval and res
   const { pluginId, approvalId, permissionReview, revisionPreview } = approval.payload
   assert.deepEqual(permissionReview?.sensitiveAdded, ['documents.create@1'])
   assert.ok(revisionPreview)
+  const trial = await platform.previewWorkspaceRevision({
+    pluginId, revisionId: approval.payload.revisionId,
+    actions: [{ slot: 'workspace.dashboard', contributionId: 'card', handler: 'recipe.run' }]
+  })
+  assert.deepEqual(trial.outcome?.created, [{ title: 'Meeting', headings: ['Topics'] }])
   assert.equal(owner(pluginId), null)
   assert.equal((await agent.resolveApproval({ sessionId, approvalId, decision: 'rejected' })).status, 'cancelled')
   assert.equal(requests.length, 1)

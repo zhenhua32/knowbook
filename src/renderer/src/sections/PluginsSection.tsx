@@ -14,6 +14,7 @@ import { PluginV2TechnicalDetails } from '../components/PluginV2TechnicalDetails
 import { SystemPluginResources } from '../components/SystemPluginResources'
 import { SystemPluginRuntimeStatus } from '../components/SystemPluginRuntimeStatus'
 import { getSystemPluginFailureStages } from '@shared/system-plugin-state'
+import { hasModalChild } from '../hooks/useDialogCloseFocus'
 import { trapFocusWithinDialog } from '../utils/dialogFocus'
 import { ConfirmationDialog } from '../components/ConfirmationDialog'
 import { usePluginSharing } from './PluginSharing'
@@ -399,6 +400,8 @@ export function PluginsSection({
       if (textarea) textarea.setSelectionRange(textarea.value.length, textarea.value.length)
     })
     const handleDialogKeyDown = (event: KeyboardEvent) => {
+      // A disabled preview action may move focus to body while its modal stays open.
+      if (hasModalChild(dialog)) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()

@@ -50,6 +50,7 @@ export interface CreateAssistantSessionRequest {
 export interface SendAssistantMessageRequest {
   sessionId: AssistantSessionId
   text: string
+  previewBeforeActivation?: boolean
   mode?: 'auto' | 'steer-current' | 'next-turn'
 }
 
@@ -104,11 +105,13 @@ export interface AssistantEventPayloadMap {
   'user.message': {
     turnId: AssistantTurnId
     text: string
+    previewBeforeActivation?: boolean
     attachments?: PluginJsonValue[]
   }
   'inbox.message': {
     messageId: string
     text: string
+    previewBeforeActivation?: boolean
     mode: 'steer-current' | 'next-turn'
     targetTurnId?: AssistantTurnId
   }
@@ -152,6 +155,7 @@ export interface AssistantEventPayloadMap {
     scope: PluginPlatformScope
     permissions: PluginJsonValue
     permissionReview?: AssistantPermissionReview
+    previewBeforeActivation?: boolean
     summary: string
     risk: 'low' | 'medium' | 'high'
     expiresAt: string

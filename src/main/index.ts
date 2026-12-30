@@ -74,6 +74,7 @@ import type {
   InvokeSystemPluginMainInput,
   PluginHomeData,
   PluginV2Details,
+  PreviewPluginV2Input,
   PreparePluginV2RollbackInput,
   ResolvePluginV2RollbackInput,
   MarketplacePluginInstallResult,
@@ -2147,6 +2148,9 @@ function registerIpcHandlers(): void {
       pluginMutationNotifier.notify()
     }
   })
+
+  ipcMain.handle('knowbook:preview-plugin-v2', (_event, input: PreviewPluginV2Input) =>
+    pluginPlatformV2.previewWorkspaceRevision(input))
 
   ipcMain.handle('knowbook:prepare-plugin-v2-rollback', (_event, input: PreparePluginV2RollbackInput) =>
     pluginPlatformV2.prepareWorkspaceRollback(input))

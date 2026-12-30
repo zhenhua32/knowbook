@@ -431,6 +431,7 @@ export class AssistantPluginAuthoringService {
     if (bound) this.assertCustomizationWrite(context.sessionId, manifest.id)
     const revision = this.plugins.createRevision({
       package: revisionPackage,
+      refreshDraftValidation: true,
       previousRevisionId,
       staticCheckStatus: validation.status,
       staticCheckDiagnostics: validation.diagnostics,
@@ -472,7 +473,9 @@ export class AssistantPluginAuthoringService {
     })
     return {
       ...recovery,
-      revision,
+      // An already activated revision keeps its historical checks. Always
+      // report this attempt's result to the model and the fast activation path.
+      revision: { ...revision, staticCheckStatus: validation.status, staticCheckDiagnostics: validation.diagnostics },
       diff: diffRevisionPackages(previousPackage, revisionPackage)
     }
   }
@@ -489,6 +492,14 @@ export class AssistantPluginAuthoringService {
         ? 'plugins.install_workspace'
         : 'plugins.activate_revision'
     const events = listAllEvents(this.sessions, context.sessionId)
+    // Only user requests consumed by this turn can opt it into manual review.
+    // A queued request must never change the approval policy of an earlier turn.
+    const previewInbox = new Set(events.flatMap(event =>
+      event.type === 'inbox.message' && event.payload.previewBeforeActivation ? [event.payload.messageId] : []))
+    const previewRequired = events.some(event =>
+      (event.type === 'user.message' && event.payload.turnId === context.turnId && event.payload.previewBeforeActivation)
+      || (event.type === 'inbox.message.consumed' && event.payload.turnId === context.turnId
+          && previewInbox.has(event.payload.messageId)))
     const toolCall = events.find((event) => (
       event.type === 'tool.call'
       && event.payload.toolCallId === context.toolCallId
@@ -546,7 +557,7 @@ export class AssistantPluginAuthoringService {
         throw new Error('Plugin rollback target must be a retained revision that activated successfully.')
       }
     }
-    if (revision.staticCheckStatus === 'failed') {
+    if (revision.staticCheckStatus === 'failed' || failedInTurn(events, context.turnId, revision.id)) {
       throw new Error('Plugin revision failed validation and cannot request activation.')
     }
     const availableCapabilities = new Set(
@@ -595,6 +606,7 @@ export class AssistantPluginAuthoringService {
         scope: input.scope,
         permissions,
         permissionReview,
+        ...(previewRequired ? { previewBeforeActivation: true } : {}),
         summary: normalizeSummary(input.summary),
         risk,
         expiresAt,
@@ -603,7 +615,7 @@ export class AssistantPluginAuthoringService {
     })
     return {
       status: 'awaiting-approval',
-      requiresConfirmation: permissionReview.sensitiveAdded.length > 0,
+      requiresConfirmation: previewRequired || permissionReview.sensitiveAdded.length > 0,
       operation,
       approvalId,
       runId,
@@ -664,6 +676,7 @@ export class AssistantPluginAuthoringService {
     const revision = decision === 'allowed-once' ? this.plugins.getRevision(request.payload.revisionId) : null
     if (decision !== 'allowed-once' || Date.parse(request.payload.expiresAt) <= this.now().getTime()
       || !revision || revision.pluginId !== request.payload.pluginId
+      || revision.staticCheckStatus === 'failed' || failedInTurn(events, request.payload.turnId, revision.id)
       || (permissionReview && !isDeepStrictEqual(permissionReview, this.reviewPermissions(revision, scope)))) {
       const finalDecision = decision === 'allowed-once' ? 'unavailable' : decision
       this.sessions.append(sessionId, {
@@ -1090,6 +1103,15 @@ function pluginApprovalTargetFingerprint(
   } catch {
     return null
   }
+}
+
+function failedInTurn(events: readonly AssistantEvent[], turnId: AssistantTurnId, revisionId: string): boolean {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]
+    if (event.type === 'plugin.validation.completed' && event.payload.turnId === turnId &&
+        event.payload.revisionId === revisionId) return event.payload.status === 'failed'
+  }
+  return false
 }
 
 function listAllEvents(
