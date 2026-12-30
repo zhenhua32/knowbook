@@ -19,8 +19,10 @@ import { hasModalChild } from '../hooks/useDialogCloseFocus'
 import { trapFocusWithinDialog } from '../utils/dialogFocus'
 import { ConfirmationDialog } from '../components/ConfirmationDialog'
 import { usePluginSharing } from './PluginSharing'
+import { PluginWorkflows } from './PluginWorkflows'
 import '../components/confirmation-dialog.css'
 import './plugins-section.css'
+import './plugin-workflows.css'
 
 type PluginFilter = 'all' | 'running' | 'disabled' | 'attention'
 // A colon is invalid in a real v2 plugin id, keeping creation drafts separate.
@@ -454,6 +456,7 @@ export function PluginsSection({
         </div>
       </header>
 
+      <PluginWorkflows zh={isZh} inventory={pluginV2Installations} />
       {sharing.modal}
       {sharing.result && <div className="plugin-share-feedback" role={sharing.result.error ? 'alert' : 'status'}>
         <span>{sharing.result.message}{importedPlugin && (isZh ? `「${importedPlugin.name}」` : ` “${importedPlugin.name}”`)}</span>

@@ -163,6 +163,9 @@ import { DocumentBlockMoveNeedsControlledWrite } from './database/document-block
 import { runDatabaseSavedViewForm } from './database/saved-view-form'
 import { createWorkspaceEventRecord, WorkspaceEventBus } from './event-bus'
 import { PluginPlatformV2Service } from './plugin-platform/platform-service'
+import { parseV2DocumentAction, parseV2DocumentActionResult, requireV2ContributionText } from './plugin-platform/document-actions'
+import { PluginWorkflowService } from './plugin-platform/workflows'
+import type { PluginWorkflowRef, RunPluginWorkflowInput, SavePluginWorkflowInput } from '@shared/plugin-workflow'
 import { QuickJsWasiPluginRuntimeFactory } from './plugin-platform/quickjs-runtime-client'
 import { PLUGIN_IFRAME_CSP } from './plugin-platform/ui-materializer'
 import { AssistantAgentService } from './assistant/agent-service'
@@ -372,7 +375,8 @@ const editorMutationChannels = new Set([
   'knowbook:reorder-database-saved-views', 'knowbook:delete-database-saved-view',
   'knowbook:create-database-entity', 'knowbook:update-database-entity', 'knowbook:update-database-entities',
   'knowbook:delete-database-entity', 'knowbook:delete-database-entities', 'knowbook:clip-web-page',
-  'knowbook:run-document-ai-automations', 'knowbook:run-plugin-document-action', 'knowbook:run-plugin-ui-action'
+  'knowbook:run-document-ai-automations', 'knowbook:run-plugin-document-action', 'knowbook:run-plugin-ui-action',
+  'knowbook:save-plugin-workflow', 'knowbook:remove-plugin-workflow', 'knowbook:run-plugin-workflow'
 ])
 const documentAiRequests = new AiRequestRegistry()
 const summaryGenerationRequests = new Map<string, {
@@ -509,6 +513,7 @@ let webClipper: WebClipperService
 let webClipExtractionWorker: WebClipExtractionWorkerRunner
 let webClipBridge: WebClipBridgeService
 let pluginPlatformV2: PluginPlatformV2Service
+let pluginWorkflows: PluginWorkflowService
 let systemPluginManager: SystemPluginManager<ReturnType<typeof createKnowbookFullTrustServices>>
 let assistantAgent: AssistantAgentService
 let appUpdateManager: AppUpdateManager
@@ -777,6 +782,7 @@ function initializeServices(emptyReceiver: boolean): void {
       }
     }
   )
+  pluginWorkflows = new PluginWorkflowService(store, pluginPlatformV2)
   const createFullTrustPluginServices = (
     bindings: Pick<FullTrustPluginContextFactoryBindings, 'plugin' | 'registerDisposable'>
   ) => {
@@ -1582,33 +1588,6 @@ function parseV2DashboardCard(value: Record<string, unknown>): { title: string; 
   }
 }
 
-function parseV2DocumentAction(value: Record<string, unknown>): {
-  label: string
-  description: string | null
-  handlerId: string
-} {
-  const description = value.description === undefined
-    ? null
-    : requireV2ContributionText(value.description, 'v2 document action description', 2_000)
-  const handlerId = requireV2ContributionText(value.handlerId, 'v2 document action handler id', 200)
-  if (!/^[a-z0-9][a-z0-9._:/-]*$/i.test(handlerId)) {
-    throw new Error('v2 document action handler id is invalid.')
-  }
-  return {
-    label: requireV2ContributionText(value.label, 'v2 document action label', 500),
-    description,
-    handlerId
-  }
-}
-
-function requireV2ContributionText(value: unknown, label: string, maxLength: number): string {
-  const normalized = typeof value === 'string' ? value.trim() : ''
-  if (!normalized || normalized.length > maxLength) {
-    throw new Error(`${label} is invalid.`)
-  }
-  return normalized
-}
-
 async function runV2DocumentAction(input: RunPluginDocumentActionInput): Promise<RunPluginDocumentActionResult> {
   const contribution = pluginPlatformV2
     .listExperienceContributions<Record<string, import('@shared/plugin-platform').PluginJsonValue>>('document.action')
@@ -1622,17 +1601,7 @@ async function runV2DocumentAction(input: RunPluginDocumentActionInput): Promise
     action.handlerId,
     { documentId: input.documentId }
   )
-  if (!rawResult || typeof rawResult !== 'object' || Array.isArray(rawResult)) {
-    throw new Error('v2 document action returned an invalid result.')
-  }
-  const result = rawResult as Record<string, unknown>
-  if (typeof result.refreshDocument !== 'boolean') {
-    throw new Error('v2 document action refreshDocument must be a boolean.')
-  }
-  return {
-    message: requireV2ContributionText(result.message, 'v2 document action message', 2_000),
-    refreshDocument: result.refreshDocument
-  }
+  return parseV2DocumentActionResult(rawResult)
 }
 
 function registerIpcHandlers(): void {
@@ -2123,6 +2092,14 @@ function registerIpcHandlers(): void {
     const result = await runDocumentAiAutomations(documentId)
     return result
   })
+
+  ipcMain.handle('knowbook:get-plugin-workflows', () => pluginWorkflows.get())
+  ipcMain.handle('knowbook:save-plugin-workflow', (_event, input: SavePluginWorkflowInput) => pluginWorkflows.save(input))
+  ipcMain.handle('knowbook:remove-plugin-workflow', (_event, input: PluginWorkflowRef) => pluginWorkflows.remove(input))
+  ipcMain.handle('knowbook:run-plugin-workflow', (event, input: RunPluginWorkflowInput) =>
+    pluginWorkflows.run(input, step => {
+      if (!event.sender.isDestroyed()) event.sender.send('knowbook:plugin-workflow-progress', step)
+    }))
 
   ipcMain.handle('knowbook:run-plugin-document-action', async (_event, input: RunPluginDocumentActionInput) => {
     const result: RunPluginDocumentActionResult = await runV2DocumentAction(input)

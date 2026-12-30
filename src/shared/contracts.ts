@@ -1,4 +1,5 @@
 import type { DocumentRenameAdmissionInput, DocumentRenameAdmissionResult } from './document-rename-admission'
+import type { PluginWorkflowApi } from './plugin-workflow'
 import type { OpenEditorRecoveryDraftInput, EditorRecoveryOpened, WriteEditorRecoveryDraftsInput, EditorRecoveryReceipt,
   EditorRecoveryPageInput, EditorRecoveryPage, EditorRecoveryExpected, EditorRecoveryCandidate,
   DecideEditorRecoveryDraftInput, EditorRecoveryRecord, RetireEditorRecoveryDraftInput,
@@ -1098,7 +1099,7 @@ export interface DocumentLinkCheck {
   issues: DocumentLinkIssue[]
 }
 
-export interface ElectronApi {
+export interface ElectronApi extends PluginWorkflowApi {
   onEditorCloseRequest: (listener: (request: EditorCloseRequest) => void) => () => void
   openEditorRecoveryDraft: (input: OpenEditorRecoveryDraftInput) => Promise<EditorRecoveryOpened>
   writeEditorRecoveryDrafts: (input: WriteEditorRecoveryDraftsInput) => Promise<EditorRecoveryReceipt>

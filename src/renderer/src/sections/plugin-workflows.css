@@ -1,0 +1,96 @@
+.plugin-workflows {
+  color: var(--kb-text);
+  background: var(--kb-canvas);
+  border: 1px solid var(--kb-line);
+  border-radius: 12px;
+}
+
+.plugin-workflows > summary {
+  padding: 14px 18px;
+  font-size: var(--kb-type-label);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.plugin-workflows > summary small {
+  margin-inline-start: 12px;
+  font-weight: 400;
+}
+
+.plugin-workflows small,
+.plugin-workflows p,
+.plugin-workflow-progress {
+  margin: 0;
+  font-size: var(--kb-type-caption);
+  color: var(--kb-text-muted);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.plugin-workflow-body,
+.plugin-workflows fieldset,
+.plugin-workflow-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.plugin-workflow-body {
+  padding: 0 18px 16px;
+}
+
+.plugin-workflow-step {
+  padding: 12px;
+  border: 1px solid var(--kb-line);
+  border-radius: 8px;
+  background: var(--kb-bg);
+}
+
+.plugin-workflow-row {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.plugin-workflows label {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  flex: 1 1 190px;
+  color: var(--kb-text-soft);
+  font-size: var(--kb-type-caption);
+}
+
+.plugin-workflows .plugin-workflow-pass {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+}
+
+.plugin-workflows :is(select, input:not([type='checkbox'])) {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  box-sizing: border-box;
+  border: 1px solid var(--kb-line);
+  border-radius: 6px;
+  padding-inline: 8px;
+  color: var(--kb-text);
+  background: var(--kb-canvas);
+  text-overflow: ellipsis;
+}
+
+.plugin-workflow-review {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-workflows [role='alert'],
+.plugin-workflow-progress:is([data-state='error'],[data-state='unavailable']) { color: var(--kb-danger, #ce4949); }
+.plugin-workflow-progress[data-state='success'] { color: var(--kb-text); }

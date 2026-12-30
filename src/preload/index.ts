@@ -151,6 +151,15 @@ ipcRenderer.on(EDITOR_CLOSE_CANCELLED_CHANNEL, (_event, request: EditorCloseCanc
 void ipcRenderer.invoke(EDITOR_CLOSE_READY_CHANNEL).catch(error => console.error('Editor close listener readiness failed.', error))
 
 const api: ElectronApi = {
+  getPluginWorkflows: () => ipcRenderer.invoke('knowbook:get-plugin-workflows'),
+  savePluginWorkflow: input => ipcRenderer.invoke('knowbook:save-plugin-workflow', input),
+  removePluginWorkflow: input => ipcRenderer.invoke('knowbook:remove-plugin-workflow', input),
+  runPluginWorkflow: input => ipcRenderer.invoke('knowbook:run-plugin-workflow', input),
+  onPluginWorkflowProgress: listener => {
+    const handler = (_event: Electron.IpcRendererEvent, step: Parameters<typeof listener>[0]) => listener(step)
+    ipcRenderer.on('knowbook:plugin-workflow-progress', handler)
+    return () => { ipcRenderer.removeListener('knowbook:plugin-workflow-progress', handler) }
+  },
   onEditorCloseRequest: listener => editorCloseDelivery.onRequest(listener),
   openEditorRecoveryDraft: input => ipcRenderer.invoke(EDITOR_RECOVERY_CHANNELS.open, input),
   writeEditorRecoveryDrafts: input => ipcRenderer.invoke(EDITOR_RECOVERY_CHANNELS.write, input),
