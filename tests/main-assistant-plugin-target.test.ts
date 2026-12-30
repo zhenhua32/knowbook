@@ -95,6 +95,79 @@ async function setup(t: TestContext) {
   }
 }
 
+test('one recipe call edits and activates the exact bound revision without extra model queries', async t => {
+  const { agent, requests, script, pluginTarget, other, owner, platform } = await setup(t)
+  const sessionId = agent.createSession({ pluginTarget }).id
+  script.push(() => [call('plugins.define_recipe', { kind: recipe.kind, days: 30, activate: true })])
+  const result = await agent.sendMessage({ sessionId, text: '改成 30 天，直接启用' })
+  assert.equal(result.status, 'completed')
+  assert.equal(requests.length, 2) // one model decision and one final answer
+  assert.match(requests[0].systemPrompt, /Verified recipe: writing-overview/)
+  const events = agent.listEvents(sessionId)
+  const calls = events.filter(e => e.type === 'tool.call')
+  assert.deepEqual(calls.map(e => e.payload.tool), ['plugins.define_recipe', 'plugins.activate_revision'])
+  assert.equal(calls[0].payload.stepId, calls[1].payload.stepId)
+  const revisionId = owner(pluginTarget.pluginId)?.revisionId
+  assert.ok(revisionId)
+  assert.notEqual(revisionId, pluginTarget.baseRevisionId)
+  assert.deepEqual(calls[0].payload.arguments, {
+    kind: recipe.kind, days: 30, activate: true,
+    pluginId: pluginTarget.pluginId, previousRevisionId: pluginTarget.baseRevisionId
+  })
+  const activation = calls[1].payload.arguments as Record<string, unknown>
+  assert.equal(activation.pluginId, pluginTarget.pluginId)
+  assert.equal(activation.revisionId, revisionId)
+  assert.deepEqual(activation.scope, platform.getWorkspaceScope())
+  assert.equal((platform.revisions.load(revisionId).views as Record<string, unknown>).days, 30)
+  assert.equal(owner(other.manifest.id)?.revisionId, other.revisionId)
+  assert.equal(events.filter(e => e.type === 'plugin.run.succeeded').length, 1)
+})
+
+test('fast recipe creation still waits for sensitive permission approval and respects rejection', async t => {
+  const { agent, script, requests, owner } = await setup(t)
+  const sessionId = agent.createSession().id
+  script.push(() => [call('plugins.define_recipe', {
+    kind: 'note-template', name: 'Meeting', headings: ['Topics'], activate: true
+  })])
+  assert.equal((await agent.sendMessage({ sessionId, text: '创建会议模板并启用' })).status, 'awaiting-approval')
+  const approval = agent.listEvents(sessionId).find(e => e.type === 'approval.requested')
+  assert.ok(approval?.type === 'approval.requested')
+  const { pluginId, approvalId, permissionReview, revisionPreview } = approval.payload
+  assert.deepEqual(permissionReview?.sensitiveAdded, ['documents.create@1'])
+  assert.ok(revisionPreview)
+  assert.equal(owner(pluginId), null)
+  assert.equal((await agent.resolveApproval({ sessionId, approvalId, decision: 'rejected' })).status, 'cancelled')
+  assert.equal(requests.length, 1)
+  assert.equal(owner(pluginId), null)
+})
+
+test('a failed recipe validation stops the shortcut before requesting activation', async t => {
+  const { agent, platform, script, pluginTarget, owner } = await setup(t)
+  const sessionId = agent.createSession({ pluginTarget }).id
+  const define = platform.authoring.defineRevision.bind(platform.authoring)
+  t.mock.method(platform.authoring, 'defineRevision',
+    (...[context, input]: Parameters<typeof define>) => define(context, { ...input, workerSource: 'export default )' }))
+  script.push(() => [call('plugins.define_recipe', { kind: recipe.kind, days: 14, activate: true })])
+  const result = await agent.sendMessage({ sessionId, text: '改为 14 天并启用' })
+  assert.equal(result.status, 'failed')
+  const events = agent.listEvents(sessionId)
+  assert.ok(events.some(e => e.type === 'plugin.validation.completed' && e.payload.status === 'failed'))
+  assert.ok(!events.some(e => e.type === 'plugin.run.requested'))
+  assert.equal(owner(pluginTarget.pluginId)?.revisionId, pluginTarget.baseRevisionId)
+})
+
+test('the recipe shortcut cannot redirect a bound session', async t => {
+  const { agent, script, pluginTarget, other, owner } = await setup(t)
+  const sessionId = agent.createSession({ pluginTarget }).id
+  script.push(() => [call('plugins.define_recipe', {
+    kind: recipe.kind, pluginId: other.manifest.id, previousRevisionId: other.revisionId, days: 14, activate: true
+  })])
+  await agent.sendMessage({ sessionId, text: '更新当前插件' })
+  assert.equal(owner(other.manifest.id)?.revisionId, other.revisionId)
+  assert.equal(owner(pluginTarget.pluginId)?.revisionId, pluginTarget.baseRevisionId)
+  assert.ok(!agent.listEvents(sessionId).some(e => e.type === 'plugin.run.requested'))
+})
+
 test('customization survives replacing the entire draft and restarting the agent, without changing user text', async t => {
   const { agent, requests, pluginTarget, other, restartAgent } = await setup(t)
   assert.throws(() => agent.createSession({ pluginTarget: { ...pluginTarget, baseRevisionId: other.revisionId } }))

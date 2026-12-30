@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { buildPluginRecipe, decodeRecipeViews } from './plugin-recipes'
+import { buildPluginRecipe, decodeRecipeViews, readEditableRecipe } from './plugin-recipes'
 import { normalizePluginV2Manifest } from '../plugin-platform/revision-package'
 import type {
   AssistantApprovalId,
@@ -344,6 +344,18 @@ export class AssistantPluginAuthoringService {
       runId: input.runId,
       operation: 'install-workspace'
     })
+  }
+
+  /** Only expose the host-known enum, never user text or code, in the system prompt. */
+  boundRecipeKind(target: AssistantPluginTarget): string | null {
+    try {
+      const pkg = this.revisions.load(target.baseRevisionId)
+      if (pkg.manifest.id !== target.pluginId) return null
+      const kind = readEditableRecipe(pkg)?.kind
+      return typeof kind === 'string' ? kind : null
+    } catch {
+      return null
+    }
   }
 
   async defineRecipe(context: PluginAuthoringContext, input: Record<string, PluginJsonValue>) {

@@ -42,6 +42,19 @@ export function decodeRecipeViews(raw: unknown): Record<string, PluginJsonValue>
   return parsed
 }
 
+/** Return the effective settings only when the whole installed recipe can be regenerated safely. */
+export function readEditableRecipe(previous: PluginRevisionPackage): Record<string, PluginJsonValue> | null {
+  try {
+    const old = decodeRecipeViews(previous.views) ?? previous.views
+    if (!old || typeof old !== 'object' || Array.isArray(old) || Object.keys(previous.assets).length ||
+        !RECIPE_KINDS.some(kind => kind === old.recipe)) return null
+    return { ...verifiedRecipeSettings(previous, old), name: previous.manifest.name }
+  } catch {
+    // Invalid or custom data must never enable the recipe shortcut.
+    return null
+  }
+}
+
 /** Only host-owned code is emitted. All model-controlled labels are data, never expressions. */
 export function buildPluginRecipe(
   input: Record<string, PluginJsonValue>,
@@ -59,12 +72,9 @@ export function buildPluginRecipe(
     if (previous.manifest.id !== input.pluginId || previous.revisionId !== input.previousRevisionId) {
       throw new Error('Recipe revision changed. Inspect the current version again.')
     }
-    const old = decodeRecipeViews(previous.views) ?? previous.views
-    if (!old || typeof old !== 'object' || Array.isArray(old) || old.recipe !== kind || Object.keys(previous.assets).length) {
-      throw new Error(customRecipeError)
-    }
-    const inherited = verifiedRecipeSettings(previous, old)
-    settings = { ...inherited, name: previous.manifest.name, ...input }
+    const inherited = readEditableRecipe(previous)
+    if (inherited?.kind !== kind) throw new Error(customRecipeError)
+    settings = { ...inherited, ...input }
   } else if (input.pluginId !== undefined || input.previousRevisionId !== undefined) {
     throw new Error('For a new recipe omit pluginId and previousRevisionId. For edits supply both.')
   }
