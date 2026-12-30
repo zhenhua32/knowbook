@@ -688,19 +688,22 @@ export function AssistantConversation({
           {busy ? (isZh ? '执行中' : 'Working') : (isZh ? '发送' : 'Send')}
         </button>
       </div>
-      <p className="assistant-composer-hint" id={promptHintId}>
+      <p className="assistant-composer-options">
         <label className="assistant-preview-choice">
           <input type="checkbox" checked={previewBeforeActivation} disabled={busy || !canSubmit}
             onChange={event => setPreviewBeforeActivation(event.currentTarget.checked)} />
           {isZh ? '先预览，确认后再启用插件' : 'Preview plugins before enabling'}
         </label>
-        {targetChanged
-        ? (isZh ? '插件版本已变化。请点击「新对话」，基于当前版本继续定制。'
-          : 'The plugin version has changed. Start a new session to customize the current version.')
-        : providerChanged
-        ? (isZh ? 'AI 服务商已切换。请点击「新对话」，或切回原服务商继续此对话。'
-          : 'AI provider changed. Start a new session or switch back to the original provider to continue.')
-        : (isZh ? 'Enter 换行 · Ctrl / ⌘ + Enter 发送' : 'Enter for a new line · Ctrl / ⌘ + Enter to send')}</p>
+        <span className="assistant-composer-hint" id={promptHintId}>
+          {targetChanged
+            ? (isZh ? '插件版本已变化。请点击「新对话」，基于当前版本继续定制。'
+              : 'The plugin version has changed. Start a new session to customize the current version.')
+            : providerChanged
+              ? (isZh ? 'AI 服务商已切换。请点击「新对话」，或切回原服务商继续此对话。'
+                : 'AI provider changed. Start a new session or switch back to the original provider to continue.')
+              : (isZh ? 'Enter 换行 · Ctrl / ⌘ + Enter 发送' : 'Enter for a new line · Ctrl / ⌘ + Enter to send')}
+        </span>
+      </p>
     </div>
   )
 }

@@ -121,6 +121,9 @@ for (const { name, init } of sendModifiers) {
         }
         assert.equal(prompt.getAttribute('aria-label'), isZh ? '扩展需求' : 'Extension request')
         assert.equal(sendButton.getAttribute('aria-keyshortcuts'), 'Control+Enter Meta+Enter')
+        const hint = document.querySelector('.assistant-composer-hint')!
+        assert.equal(prompt.getAttribute('aria-describedby'), hint.id)
+        assert.equal(hint.contains(document.querySelector('.assistant-preview-choice')), false)
         assert.equal(document.querySelector('.assistant-composer-hint')?.textContent,
           isZh ? 'Enter 换行 · Ctrl / ⌘ + Enter 发送' : 'Enter for a new line · Ctrl / ⌘ + Enter to send')
 
