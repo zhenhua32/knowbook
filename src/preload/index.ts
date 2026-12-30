@@ -154,6 +154,15 @@ void ipcRenderer.invoke(EDITOR_CLOSE_READY_CHANNEL).catch(error => console.error
 
 const api: ElectronApi = {
   getPluginWorkflows: () => ipcRenderer.invoke('knowbook:get-plugin-workflows'),
+  getWorkflowAutomation: input => ipcRenderer.invoke('knowbook:get-workflow-automation', input),
+  onWorkflowAutomationChanged: listener => {
+    const handler = (_event: Electron.IpcRendererEvent, id: string) => listener(id)
+    ipcRenderer.on('knowbook:workflow-automation-changed', handler)
+    return () => { ipcRenderer.removeListener('knowbook:workflow-automation-changed', handler) }
+  },
+  prepareWorkflowAuthorization: input => ipcRenderer.invoke('knowbook:prepare-workflow-authorization', input),
+  resolveWorkflowAuthorization: input => ipcRenderer.invoke('knowbook:resolve-workflow-authorization', input),
+  revokeWorkflowAuthorization: input => ipcRenderer.invoke('knowbook:revoke-workflow-authorization', input),
   savePluginWorkflow: input => ipcRenderer.invoke('knowbook:save-plugin-workflow', input),
   removePluginWorkflow: input => ipcRenderer.invoke('knowbook:remove-plugin-workflow', input),
   runPluginWorkflow: input => ipcRenderer.invoke('knowbook:run-plugin-workflow', input),

@@ -166,7 +166,7 @@ import { createWorkspaceEventRecord, WorkspaceEventBus } from './event-bus'
 import { PluginPlatformV2Service } from './plugin-platform/platform-service'
 import { parseV2DocumentAction, parseV2DocumentActionResult, requireV2ContributionText } from './plugin-platform/document-actions'
 import { PluginWorkflowService } from './plugin-platform/workflows'
-import type { PluginWorkflowRef, RunPluginWorkflowInput, SavePluginWorkflowInput } from '@shared/plugin-workflow'
+import type { PluginWorkflowRef, RunPluginWorkflowInput, SavePluginWorkflowInput, WorkflowTriggerInput } from '@shared/plugin-workflow'
 import { QuickJsWasiPluginRuntimeFactory } from './plugin-platform/quickjs-runtime-client'
 import { PLUGIN_IFRAME_CSP } from './plugin-platform/ui-materializer'
 import { AssistantAgentService } from './assistant/agent-service'
@@ -377,7 +377,8 @@ const editorMutationChannels = new Set([
   'knowbook:create-database-entity', 'knowbook:update-database-entity', 'knowbook:update-database-entities',
   'knowbook:delete-database-entity', 'knowbook:delete-database-entities', 'knowbook:clip-web-page',
   'knowbook:run-document-ai-automations', 'knowbook:run-plugin-document-action', 'knowbook:run-plugin-ui-action',
-  'knowbook:save-plugin-workflow', 'knowbook:remove-plugin-workflow', 'knowbook:run-plugin-workflow'
+  'knowbook:save-plugin-workflow', 'knowbook:remove-plugin-workflow', 'knowbook:run-plugin-workflow',
+  'knowbook:resolve-workflow-authorization', 'knowbook:revoke-workflow-authorization'
 ])
 const documentAiRequests = new AiRequestRegistry()
 const summaryGenerationRequests = new Map<string, {
@@ -426,6 +427,7 @@ const workspaceMutationNotifier = new CoalescedNotifier(() => {
 }, WORKSPACE_MUTATION_NOTIFY_DELAY_MS)
 
 const pluginMutationNotifier = new CoalescedNotifier(() => {
+  pluginWorkflows?.automation.refresh()
   BrowserWindow.getAllWindows().forEach((window) => {
     if (!window.webContents.isDestroyed()) {
       window.webContents.send(PLUGINS_MUTATED_CHANNEL)
@@ -783,7 +785,19 @@ function initializeServices(emptyReceiver: boolean): void {
       }
     }
   )
-  pluginWorkflows = new PluginWorkflowService(store, pluginPlatformV2)
+  pluginWorkflows = new PluginWorkflowService(store, pluginPlatformV2, {
+    approvalPath: join(userDataRoot, 'private', 'workflow-approvals-v1.json'),
+    changed: id => {
+      const sender = mainWindow?.webContents
+      if (sender && !sender.isDestroyed()) sender.send('knowbook:workflow-automation-changed', id)
+    },
+    available: () => !editorCloseBarrier.isShuttingDown() && !restoreWorkflowInProgress && !queuedBackupV3Restore,
+    admit: job => {
+      const sender = mainWindow?.webContents
+      if (!sender || sender.isDestroyed()) throw new Error('Editor unavailable.')
+      return editorCloseBarrier.runEditorMutation({ sender, senderFrame: sender.mainFrame }, job)
+    }
+  })
   const createFullTrustPluginServices = (
     bindings: Pick<FullTrustPluginContextFactoryBindings, 'plugin' | 'registerDisposable'>
   ) => {
@@ -1349,6 +1363,12 @@ function createWindow(): ElectronBrowserWindow {
 }
 
 function registerWorkspaceEventHandlers(restoredDatabaseSafeMode: boolean): void {
+  if (restoredDatabaseSafeMode) pluginWorkflows.automation.stop(true)
+  else workspaceEventBus.subscribe(event => {
+    if (event.type === 'document.created' || event.type === 'document.updated') {
+      pluginWorkflows.automation.handleEvent(event)
+    }
+  })
   workspaceEventBus.subscribe((event) => {
     const record = createWorkspaceEventRecord(event)
     store.recordWorkspaceEvent(record)
@@ -2098,6 +2118,13 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('knowbook:get-plugin-workflows', () => pluginWorkflows.get())
+  ipcMain.handle('knowbook:get-workflow-automation', (_event, ref: PluginWorkflowRef) => pluginWorkflows.automation.status(ref))
+  ipcMain.handle('knowbook:prepare-workflow-authorization', (_event, input: WorkflowTriggerInput) =>
+    pluginWorkflows.automation.prepare(input))
+  ipcMain.handle('knowbook:resolve-workflow-authorization', (_event, input: { requestId: string; decision: 'confirm' | 'cancel' }) =>
+    pluginWorkflows.automation.resolve(input))
+  ipcMain.handle('knowbook:revoke-workflow-authorization', (_event, ref: PluginWorkflowRef) =>
+    pluginWorkflows.automation.revoke(ref))
   ipcMain.handle('knowbook:save-plugin-workflow', (_event, input: SavePluginWorkflowInput) => pluginWorkflows.save(input))
   ipcMain.handle('knowbook:remove-plugin-workflow', (_event, input: PluginWorkflowRef) => pluginWorkflows.remove(input))
   ipcMain.handle('knowbook:run-plugin-workflow', (event, input: RunPluginWorkflowInput) =>
@@ -2631,6 +2658,12 @@ function registerIpcHandlers(): void {
             changes:snapshots.map(snapshot=>({groupId:snapshot.groupId,revision:snapshot.revision,topologyRevision:snapshot.topologyRevision,
               kind})),
             affectedInstanceIds:'affectedInstanceIds'in result?result.affectedInstanceIds:snapshots.flatMap(snapshot=>snapshot.instances.map(instance=>instance.instanceId))}
+          // A synced host save bypasses update-document. A retried acknowledgement must not run it twice.
+          if (result.status === 'applied' && 'hosts' in result && !result.replayed) {
+            for (const id of new Set(result.hosts.map(host => host.documentId))) {
+              pluginWorkflows.automation.handleEvent({ type: 'document.updated', documentId: id })
+            }
+          }
           event.sender.send('knowbook:synced-blocks-changed',changed)
           notifyWorkspaceMutation()
         }
@@ -3146,6 +3179,7 @@ async function shutdownServices(): Promise<void> {
     clearInterval(backupTimer)
     backupTimer = null
   }
+  pluginWorkflows.automation.stop()
   workspaceMutationNotifier.dispose()
   await webdavSync.stop()
   pluginMutationNotifier.dispose()
@@ -3449,7 +3483,11 @@ if (hasSingleInstanceLock && (databaseRestoreRequested || maintenanceArgumentErr
         const safeModeNextBoot = store.getSettingPublic(SYSTEM_PLUGIN_SAFE_MODE_NEXT_BOOT_KEY) === '1'
         if (safeModeNextBoot) store.deleteSetting(SYSTEM_PLUGIN_SAFE_MODE_NEXT_BOOT_KEY)
         void Promise.allSettled([
-          restoredDatabaseSafeMode ? Promise.resolve() : pluginPlatformV2.activateBuiltinPlugins(),
+          restoredDatabaseSafeMode ? Promise.resolve() : pluginPlatformV2.activateBuiltinPlugins().then(() => {
+            if (!editorCloseBarrier.isShuttingDown()) {
+              pluginWorkflows.automation.start(safeModeNextBoot || process.env['KNOWBOOK_SYSTEM_PLUGIN_SAFE_MODE'] === '1')
+            }
+          }),
           systemPluginManager.startup({
             safeMode: restoredDatabaseSafeMode || safeModeNextBoot || process.env['KNOWBOOK_SYSTEM_PLUGIN_SAFE_MODE'] === '1'
           })

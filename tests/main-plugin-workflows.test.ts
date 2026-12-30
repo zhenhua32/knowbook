@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -8,7 +8,7 @@ import { PluginPlatformV2Service } from '../src/main/plugin-platform/platform-se
 import { PluginWorkflowService } from '../src/main/plugin-platform/workflows'
 import type { NoNodePluginRuntimeFactory, PluginRuntimeContribution } from '../src/main/plugin-platform/activation-coordinator'
 import type { PluginJsonValue } from '../src/shared/plugin-platform'
-import type { PluginWorkflowStep } from '../src/shared/plugin-workflow'
+import type { PluginWorkflow, PluginWorkflowStep, WorkflowTrigger } from '../src/shared/plugin-workflow'
 
 async function setup(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'knowbook-plugin-workflow-'))
@@ -80,7 +80,8 @@ async function setup(t: TestContext) {
     actionId: actions.find(a => a.pluginId === pluginId)!.id, when: 'always', onError: 'stop', passResult: false, ...options
   })
   const documentId = store.createDocument(null)
-  return { store, service, flows, step, documentId, calls, publish, actions, beforeRead: (fn: () => Promise<void>) => { before = fn } }
+  return { root, store, service, flows, step, documentId, calls, publish, actions, runtimeFactory,
+    beforeRead: (fn: () => Promise<void>) => { before = fn } }
 }
 
 test('workflow pins only declared dynamic actions, persists multiple plans and passes results only by choice', async t => {
@@ -151,4 +152,189 @@ test('workflow preflights the whole plan and stops on mid-run changes even with 
   assert.equal(calls.length, 1)
   await service.removeWorkspacePlugin('sink')
   assert.equal(flows.get().actions.find(a => a.pluginId === 'sink'), undefined)
+})
+
+const settled = () => new Promise<void>(resolve => setImmediate(resolve))
+
+async function automated(t: TestContext) {
+  const fixture = await setup(t)
+  const { store, service, root, documentId } = fixture
+  let now = Date.now()
+  const open = () => {
+    const flows = new PluginWorkflowService(store, service, {
+      approvalPath: join(root, 'host', 'reviews.json'), now: () => now
+    })
+    flows.automation.start()
+    t.after(() => flows.automation.stop())
+    return flows
+  }
+  const flows = open()
+  const auto = flows.automation
+  const approve = (workflow: PluginWorkflow, trigger: WorkflowTrigger) => {
+    const { requestId } = auto.prepare({ ...workflow, trigger })
+    auto.resolve({ requestId, decision: 'confirm' })
+  }
+  const event = { type: 'document.updated' as const, createdAt: new Date().toISOString(), documentId,
+    documentTitle: 'Test', path: '/Test', affectedDocumentIds: [documentId], pathChanged: false }
+  return { ...fixture, flows, auto, advance: (ms: number) => { now += ms }, approve, event, open }
+}
+
+test('automatic workflows require a fresh one-use review, filter event scope, and revoke on edit', async t => {
+  const { flows, auto, event, advance, approve, step, calls, store } = await automated(t)
+  const workflow = flows.save({ name: 'Saved note', steps: [step('reader'), step('sink', { passResult: true })] })
+  const trigger = { type: 'document.updated' as const, documentId: event.documentId }
+  const preview = auto.prepare({ ...workflow, trigger })
+  assert.deepEqual(preview.actions[0].permissions, ['documents.read@1'])
+  assert.ok(preview.documentTitle)
+  auto.resolve({ requestId: preview.requestId, decision: 'cancel' })
+  assert.throws(() => auto.resolve({ requestId: preview.requestId, decision: 'confirm' }))
+  const expired = auto.prepare({ ...workflow, trigger })
+  advance(121_000)
+  assert.throws(() => auto.resolve({ requestId: expired.requestId, decision: 'confirm' }), /expired/)
+  auto.handleEvent(event)
+  await settled()
+  assert.equal(calls.length, 0)
+  approve(workflow, trigger)
+  auto.handleEvent({ ...event, documentId: store.createDocument(null) })
+  auto.handleEvent({ ...event, originPluginId: 'reader' })
+  await settled()
+  assert.equal(calls.length, 0)
+  auto.handleEvent(event)
+  auto.handleEvent(event)
+  await settled()
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0].input, { documentId: event.documentId })
+  assert.equal(auto.status(workflow).history[0].status, 'success')
+  assert.doesNotMatch(JSON.stringify(auto.status(workflow).history), /read output|result|Test/)
+  const updated = flows.save({ ...workflow, name: 'Changed' })
+  assert.equal(auto.status(updated).enabled, false)
+  auto.handleEvent(event)
+  await settled()
+  assert.equal(calls.length, 2)
+  await flows.run({ ...updated, confirmed: true, documentId: event.documentId })
+  assert.equal(auto.status(updated).history[0].source, 'manual')
+})
+
+test('safe mode exposes a paused approval without running it and revocation survives a locked approval file', async t => {
+  const { flows, root, service, auto, open, approve, step, calls, store, event } = await automated(t)
+  const workflow = flows.save({ name: 'Paused', steps: [step('reader')] })
+  approve(workflow, { type: 'document.updated' })
+  auto.stop()
+  const path = join(root, 'host', 'reviews.json')
+  const paused = new PluginWorkflowService(store, service, { approvalPath: path }).automation
+  paused.start(true)
+  assert.equal(paused.status(workflow).enabled, true)
+  assert.equal(paused.status(workflow).paused, true)
+  paused.handleEvent(event)
+  await settled()
+  assert.equal(calls.length, 0)
+  renameSync(path, path + '.saved')
+  mkdirSync(path)
+  paused.revoke(workflow)
+  assert.equal(paused.status(workflow).enabled, false)
+  paused.stop()
+  rmSync(path, { recursive: true })
+  renameSync(path + '.saved', path)
+  assert.equal(open().automation.status(workflow).enabled, false)
+})
+
+test('timer restores reviewed scope locally, skips missed ticks and rejects restored or edited settings', async t => {
+  const { flows, auto, open, advance, approve, step, calls, store, documentId } = await automated(t)
+  const workflow = flows.save({ name: 'Runs', steps: [step('reader')] })
+  const trigger = { type: 'interval' as const, minutes: 1, documentId }
+  assert.throws(() => approve(workflow, { type: 'interval', minutes: 1 }))
+  assert.throws(() => approve(workflow, { ...trigger, minutes: 0 }))
+  approve(workflow, trigger)
+  const key = 'plugins.workflows.v1.local.approval.' + workflow.id
+  const original = store.getSettingPublic(key)!
+  auto.stop()
+  const resumed = open().automation
+  assert.equal(resumed.status(workflow).enabled, true)
+  advance(59_999)
+  resumed.tick()
+  await settled()
+  assert.equal(calls.length, 0)
+  advance(120_001)
+  resumed.tick()
+  await settled()
+  assert.equal(calls.length, 1)
+  resumed.revoke(workflow)
+  resumed.stop()
+  store.saveSetting(key, original)
+  const restored = open().automation
+  assert.equal(restored.status(workflow).enabled, false)
+  const review = restored.prepare({ ...workflow, trigger })
+  restored.resolve({ requestId: review.requestId, decision: 'confirm' })
+  store.saveSetting(key, original.replace('"minutes":1', '"minutes":2'))
+  assert.equal(restored.status(workflow).enabled, false)
+  assert.equal(restored.status(workflow).history[0].status, 'invalidated')
+})
+
+test('workflow authorization checks the whole plan, active revision, grant and revocation between steps', async t => {
+  const { auto, approve, event, calls, flows, step, publish, store, beforeRead } = await automated(t)
+  const trigger = { type: 'document.created' as const }
+  const created = { ...event, type: 'document.created' as const, parentId: null }
+  const workflow = flows.save({ name: 'New note', steps: [step('reader'), step('sink')] })
+  approve(workflow, trigger)
+  beforeRead(async () => {
+    auto.handleEvent({ ...created, originPluginId: 'reader' })
+    auto.revoke(workflow)
+  })
+  auto.handleEvent(created)
+  await settled()
+  assert.equal(calls.length, 1)
+  assert.equal(auto.status(workflow).history[0].status, 'interrupted')
+  approve(workflow, trigger)
+  await publish('sink', '2.0.0')
+  auto.handleEvent(created)
+  await settled()
+  assert.equal(calls.length, 1)
+  assert.equal(auto.status(workflow).enabled, false)
+  const next = flows.save({ ...workflow, steps: [step('reader')] })
+  approve(next, trigger)
+  store.pluginPlatform.revokeGrantSet('grant-reader-1.0.0')
+  auto.handleEvent(created)
+  await settled()
+  assert.equal(calls.length, 1)
+  assert.equal(auto.status(next).enabled, false)
+})
+
+test('workflow records bounded failure locations without storing outputs and rejects a modified plan', async t => {
+  const { auto, approve, event, calls, flows, step, store } = await automated(t)
+  const workflow = flows.save({ name: 'Read', steps: [step('denied')] })
+  approve(workflow, { type: 'document.updated' })
+  auto.handleEvent(event)
+  await settled()
+  const result = auto.status(workflow).history[0]
+  assert.equal(result.status, 'failed')
+  assert.equal(result.reason, 'permission')
+  assert.equal(result.step, 1)
+  assert.doesNotMatch(JSON.stringify(result), /granted|documents\.read/)
+  store.saveSetting('plugins.workflows.v1.local', JSON.stringify([{ ...workflow, steps: [{ ...workflow.steps[0], onError: 'continue' }] }]))
+  auto.handleEvent(event)
+  await settled()
+  assert.equal(calls.length, 1)
+  assert.equal(auto.status(workflow).enabled, false)
+})
+
+test('fresh plugin runs can resume an exact approval, recovery mode clears the local review', async t => {
+  const { root, store, service, flows, auto, approve, step, runtimeFactory, calls, event } = await automated(t)
+  const workflow = flows.save({ name: 'Restart', steps: [step('reader')] })
+  approve(workflow, { type: 'document.updated' })
+  auto.stop()
+  await service.destroy()
+  const next = new PluginPlatformV2Service(store, join(root, 'revisions'), { workspaceId: 'local', runtimeFactory })
+  try {
+    await next.restoreWorkspaceInstallations()
+    const resumed = new PluginWorkflowService(store, next, { approvalPath: join(root, 'host', 'reviews.json') }).automation
+    resumed.start()
+    assert.equal(resumed.status(workflow).enabled, true)
+    resumed.handleEvent(event)
+    await settled()
+    assert.equal(calls.length, 1)
+    resumed.stop(true)
+    resumed.start()
+    assert.equal(resumed.status(workflow).enabled, false)
+    resumed.stop()
+  } finally { await next.destroy() }
 })

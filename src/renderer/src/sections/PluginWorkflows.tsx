@@ -4,6 +4,7 @@ import type {
   PluginWorkflow, PluginWorkflowAction, PluginWorkflowProgress, PluginWorkflowStep, SavePluginWorkflowInput
 } from '@shared/plugin-workflow'
 import { ConfirmationDialog } from '../components/ConfirmationDialog'
+import { WorkflowAutomationPanel } from './WorkflowAutomation'
 
 function newStep(): PluginWorkflowStep {
   return { actionId: '', when: 'always', onError: 'stop', passResult: false }
@@ -141,7 +142,7 @@ export function PluginWorkflows({ zh, inventory }: { zh: boolean; inventory: Wor
   }
 
   return <details className="plugin-workflows" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{tr('插件工作流', 'Plugin workflows')} <small>{tr('手动串联多个插件动作', 'Run plugin actions in sequence')}</small></summary>
+    <summary>{tr('插件工作流', 'Plugin workflows')} <small>{tr('手动运行或授权自动触发', 'Manual runs and approved automation')}</small></summary>
     {open && <div className="plugin-workflow-body">
       <p>{tr('仅显示已启用的动态插件按钮和文档动作。更新后需重新选择动作并保存。每个工作流最多 12 步，最多保存 50 个。',
         'Choose active dynamic plugin buttons and document actions. Reselect changed versions before saving. Up to 12 steps and 50 workflows.')}</p>
@@ -246,6 +247,8 @@ export function PluginWorkflows({ zh, inventory }: { zh: boolean; inventory: Wor
           </button>}
         </div>
       </fieldset>
+      {selected && <WorkflowAutomationPanel key={selected.id + selected.version} workflow={selected}
+        zh={zh} disabled={dirty || busy || loading || !ready} needsDocument={needsDocument} catalogKey={catalogKey} />}
       {review && selected && <ConfirmationDialog
         tone={review === 'run' ? 'warning' : 'danger'}
         title={(review === 'run' ? tr('运行工作流', 'Run workflow') : tr('删除工作流', 'Delete workflow')) + ' · ' + selected.name}

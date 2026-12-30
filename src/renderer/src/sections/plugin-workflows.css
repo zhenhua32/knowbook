@@ -94,3 +94,44 @@
 .plugin-workflows [role='alert'],
 .plugin-workflow-progress:is([data-state='error'],[data-state='unavailable']) { color: var(--kb-danger, #ce4949); }
 .plugin-workflow-progress[data-state='success'] { color: var(--kb-text); }
+
+.plugin-automation-step {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--kb-bg);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.plugin-automation-step small { color: var(--kb-text-muted); }
+
+.plugin-workflow-automation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  border-top: 1px solid var(--kb-line);
+  padding-top: 14px;
+  font-size: var(--kb-type-label);
+}
+
+.plugin-workflow-authorization {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.plugin-workflow-history {
+  max-height: 190px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--kb-bg);
+}
+
+.plugin-workflow-history summary { cursor: pointer; }
+.plugin-workflow-history p { margin-top: 6px; }
+.plugin-workflow-history [data-state='failed'] { color: var(--kb-danger, #ce4949); }

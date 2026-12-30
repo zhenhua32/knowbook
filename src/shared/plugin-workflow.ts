@@ -43,7 +43,45 @@ export interface PluginWorkflowProgress extends PluginWorkflowRef {
   preview?: string
 }
 
+export type WorkflowTrigger =
+  | { type: 'document.created' }
+  | { type: 'document.updated'; documentId?: string }
+  | { type: 'interval'; minutes: number; documentId?: string }
+
+export interface WorkflowTriggerInput extends PluginWorkflowRef {
+  trigger: WorkflowTrigger
+}
+
+export interface WorkflowAuthorizationReview extends WorkflowTriggerInput {
+  requestId: string
+  documentTitle?: string
+  actions: PluginWorkflowAction[]
+  steps: PluginWorkflowStep[]
+}
+
+export interface WorkflowRunRecord {
+  time: number
+  source: 'manual' | WorkflowTrigger['type']
+  status: 'success' | 'failed' | 'unavailable' | 'busy' | 'revoked' | 'invalidated' | 'interrupted'
+  step?: number
+  reason?: 'permission' | 'timeout'
+}
+
+export interface WorkflowAutomationStatus {
+  enabled: boolean
+  paused: boolean
+  trigger?: WorkflowTrigger
+  nextRunAt?: number
+  documentTitle?: string
+  history: WorkflowRunRecord[]
+}
+
 export interface PluginWorkflowApi {
+  getWorkflowAutomation: (input: PluginWorkflowRef) => Promise<WorkflowAutomationStatus>
+  onWorkflowAutomationChanged: (listener: (id: string) => void) => () => void
+  prepareWorkflowAuthorization: (input: WorkflowTriggerInput) => Promise<WorkflowAuthorizationReview>
+  resolveWorkflowAuthorization: (input: { requestId: string; decision: 'confirm' | 'cancel' }) => Promise<void>
+  revokeWorkflowAuthorization: (input: PluginWorkflowRef) => Promise<void>
   getPluginWorkflows: () => Promise<{ workflows: PluginWorkflow[]; actions: PluginWorkflowAction[] }>
   savePluginWorkflow: (input: SavePluginWorkflowInput) => Promise<PluginWorkflow>
   removePluginWorkflow: (input: PluginWorkflowRef) => Promise<void>

@@ -24,7 +24,20 @@ test('workflow editor saves a chain, explicitly reviews data sharing and blocks 
   }))
   const runs: RunPluginWorkflowInput[] = []
   let update: ((step: PluginWorkflowProgress) => void) | undefined
+  let enabled = false
+  const decisions: string[] = []
   const api: PluginWorkflowApi = {
+    getWorkflowAutomation: async () => ({ enabled, paused: false, history: enabled
+      ? [{ time: Date.now(), source: 'document.created', status: 'success' }] : [],
+      trigger: enabled ? { type: 'document.created' } : undefined }),
+    onWorkflowAutomationChanged: () => () => {},
+    prepareWorkflowAuthorization: async input => ({ ...input, actions, steps: workflows[0].steps, requestId: 'review' }),
+    resolveWorkflowAuthorization: async input => {
+      assert.equal(input.requestId, 'review')
+      decisions.push(input.decision)
+      enabled = input.decision === 'confirm'
+    },
+    revokeWorkflowAuthorization: async () => { enabled = false },
     getPluginWorkflows: async () => ({ actions: [...actions], workflows: [...workflows] }),
     savePluginWorkflow: async input => {
       const saved = { name: input.name, id: 'one', version: 'v1', steps: input.steps.map(s => ({ ...s, label: s.actionId })) }
@@ -76,6 +89,20 @@ test('workflow editor saves a chain, explicitly reviews data sharing and blocks 
     assert.match(get('.plugin-workflow-body').textContent!, /工作流已保存/)
     assert.equal(workflows[0].steps[1].when, 'hasResult')
     assert.equal(workflows[0].steps[1].passResult, true)
+    await click('.plugin-workflow-authorize')
+    assert.match(get('dialog').textContent!, /所有文档.*ui\.notify@1.*私人内容/)
+    assert.match(get('dialog').textContent!, /sha256:writer.*上一步有返回值.*失败后停止/)
+    await click('dialog .secondary-button')
+    assert.equal(enabled, false)
+    await click('.plugin-workflow-authorize')
+    await click('dialog .primary-button')
+    assert.deepEqual(decisions, ['cancel', 'confirm'])
+    assert.match(get('.plugin-workflow-authorization').textContent!, /已授权/)
+    assert.match(get('.plugin-workflow-history').textContent!, /新建文档.*成功/)
+    await click('.plugin-workflow-revoke')
+    assert.equal(enabled, false)
+    await select('.plugin-workflow-trigger', 'interval')
+    assert.equal((get('.plugin-workflow-minutes') as HTMLInputElement).min, '1')
     await click('.plugin-workflow-run')
     assert.match(get('dialog').textContent!, /不会自动撤销.*ui\.notify@1.*可能包含私人内容/)
     await click('dialog .secondary-button')

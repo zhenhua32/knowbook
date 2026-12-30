@@ -8,8 +8,10 @@ import type {
 import type { KnowbookStore } from '../database/store'
 import { parseV2DocumentAction, parseV2DocumentActionResult } from './document-actions'
 import type { PluginPlatformV2Service } from './platform-service'
+import { WorkflowAutomation, type WorkflowAutomationOptions } from './workflow-automation'
 
 type Action = {
+  grantSetId: string
   info: PluginWorkflowAction
   invoke: (documentId: string | undefined, previous: PluginJsonValue | undefined) => Promise<PluginJsonValue>
 }
@@ -49,13 +51,32 @@ function preview(value: PluginJsonValue) {
   return text.slice(0, end) + '…'
 }
 
-/** Manual only. A saved workflow never stores a run, a grant, a document or a handler payload. */
+/** Both modes execute the same declared actions under each plugin's existing grant. */
 export class PluginWorkflowService {
   private running = false
   private readonly key: string
+  readonly automation: WorkflowAutomation
 
-  constructor(private readonly store: KnowbookStore, private readonly platform: PluginPlatformV2Service) {
+  constructor(private readonly store: KnowbookStore, private readonly platform: PluginPlatformV2Service,
+    options?: WorkflowAutomationOptions) {
     this.key = 'plugins.workflows.v1.' + platform.getWorkspaceScope().workspaceId
+    this.automation = new WorkflowAutomation(store, this.key, {
+      plan: ref => {
+        const workflows = this.read()
+        const workflow = workflows[this.index(workflows, ref)]
+        const actions = this.actions()
+        const items = workflow.steps.map(step => {
+          const action = actions.get(step.actionId)
+          if (!action) throw new Error('Unavailable workflow action.')
+          return action
+        })
+        return { workflow, actions: items.map(item => item.info), grants: items.map(item => item.grantSetId) }
+      },
+      busy: () => this.running,
+      hasGrant: (pluginId, grantId) =>
+        this.platform.kernel.getActiveOwner(pluginId, this.platform.getWorkspaceScope())?.grantSetId === grantId,
+      execute: (ref, documentId, valid) => this.execute(ref, documentId, () => {}, valid)
+    }, options)
   }
 
   get() {
@@ -81,6 +102,7 @@ export class PluginWorkflowService {
       return { actionId, when, passResult, onError, label }
     })
     const workflow = { id: workflows[index]?.id ?? randomUUID(), version: randomUUID(), name: input.name.trim(), steps }
+    if (!creating) this.automation.invalidate(workflow.id)
     workflows[index] = workflow
     this.store.saveSetting(this.key, JSON.stringify(workflows))
     return workflow
@@ -89,15 +111,24 @@ export class PluginWorkflowService {
   remove(input: PluginWorkflowRef) {
     if (this.running) throw new Error('A workflow is running.')
     const workflows = this.read()
-    workflows.splice(this.index(workflows, input), 1)
+    const index = this.index(workflows, input)
+    this.automation.invalidate(workflows[index].id, true)
+    workflows.splice(index, 1)
     this.store.saveSetting(this.key, JSON.stringify(workflows))
   }
 
   async run(input: RunPluginWorkflowInput, update: (step: PluginWorkflowProgress) => void = () => {}) {
     if (this.running || input?.confirmed !== true) throw new Error('Confirm a single workflow before running.')
+    const progress = await this.execute(input, input.documentId, update, () => true)
+    this.automation.recordResult(input.id, 'manual', progress)
+    return progress
+  }
+
+  private async execute(input: PluginWorkflowRef, documentId: string | undefined,
+    update: (step: PluginWorkflowProgress) => void, valid: () => boolean) {
+    if (this.running) throw new Error('A workflow is running.')
     const workflows = this.read()
     const { id, version, steps } = workflows[this.index(workflows, input)]
-    const documentId = input.documentId
     const available = this.actions()
     const items = steps.map(step => available.get(step.actionId))
     // Check the entire plan before any effects, then re-resolve immediately before every invocation.
@@ -114,7 +145,8 @@ export class PluginWorkflowService {
       for (const [index, step] of steps.entries()) {
         const current = { id, version, index }
         let entry: PluginWorkflowProgress
-        if (stopped) {
+        if (stopped || !valid()) {
+          stopped = true
           entry = { ...current, state: 'stopped' }
         } else if (!shouldRun(step.when, result.at(-1), previous)) {
           entry = { ...current, state: 'skipped' }
@@ -154,7 +186,9 @@ export class PluginWorkflowService {
     const workflows: PluginWorkflow[] = JSON.parse(this.store.getSettingPublic(this.key) ?? '[]')
     if (!Array.isArray(workflows) || workflows.length > 50) throw new Error('Invalid workflow list.')
     for (const w of workflows) {
-      if (!w.id || !w.version || !Array.isArray(w.steps) || !w.steps.length || w.steps.length > 12) {
+      if (typeof w?.id !== 'string' || !w.id || typeof w.version !== 'string' || !w.version ||
+          typeof w.name !== 'string' || !Array.isArray(w.steps) || !w.steps.length || w.steps.length > 12 ||
+          w.steps.some(step => typeof step?.label !== 'string')) {
         throw new Error('Invalid workflow.')
       }
       w.steps.forEach(checkStep)
@@ -188,7 +222,7 @@ export class PluginWorkflowService {
             installation.id, installation.createdAt, pluginId, revisionId, slot, item.id, label, declaration, grant.grants
           ])).digest('hex')
           const info = { id, pluginId, pluginName, revisionId, version, label, permissions, needsDocument: slot === 'document.action' }
-          actions.set(id, { info, invoke })
+          actions.set(id, { info, invoke, grantSetId })
         }
         try {
           if (slot === 'document.action') {
