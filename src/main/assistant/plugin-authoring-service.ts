@@ -373,10 +373,17 @@ export class AssistantPluginAuthoringService {
       }
       previous = this.revisions.load(id)
     }
+    const recipe = buildPluginRecipe(input, previous)
     const result = await this.defineRevision(context, {
-      ...buildPluginRecipe(input, previous), previousRevisionId: previous?.revisionId ?? null
+      ...recipe, previousRevisionId: previous?.revisionId ?? null
     }, true)
-    return { ...result, pluginId: result.revision.pluginId, revisionId: result.revision.id }
+    return {
+      ...result, pluginId: result.revision.pluginId, revisionId: result.revision.id,
+      recipeNumbers: {
+        before: previous ? recipeNumbers(previous.views) : null,
+        after: recipeNumbers(recipe.views)
+      }
+    }
   }
 
   async defineRevision(
@@ -921,6 +928,19 @@ function withInstalledName(
 ): PluginDefinitionRecord {
   const current = revisions.find(revision => revision.id === revisionId)
   return current ? { ...definition, name: current.manifest.name } : definition
+}
+
+// Fast edits do not send the old source or arbitrary user text back to the model.
+// Report the effective numeric settings of the exact verified base and its replacement.
+function recipeNumbers(raw: unknown) {
+  const views = decodeRecipeViews(raw) ?? raw
+  if (views && typeof views === 'object' && !Array.isArray(views)) {
+    if ('days' in views && typeof views.days === 'number') return { days: views.days }
+    if ('wordsPerMinute' in views && typeof views.wordsPerMinute === 'number') {
+      return { wordsPerMinute: views.wordsPerMinute }
+    }
+  }
+  return null
 }
 
 function diffRevisionPackages(

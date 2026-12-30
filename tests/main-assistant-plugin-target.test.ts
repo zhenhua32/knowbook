@@ -154,6 +154,8 @@ test('one recipe call edits and activates the exact bound revision without extra
   assert.equal(result.status, 'completed')
   assert.equal(requests.length, 2) // one model decision and one final answer
   assert.match(requests[0].systemPrompt, /Verified recipe: writing-overview/)
+  const response = requests[1].messages.find(m => m.role === 'tool' && m.content.includes('recipeNumbers'))
+  assert.deepEqual(JSON.parse(response!.content.split('\n')[1]).recipeNumbers, { before: { days: 7 }, after: { days: 30 } })
   const events = agent.listEvents(sessionId)
   const calls = events.filter(e => e.type === 'tool.call')
   assert.deepEqual(calls.map(e => e.payload.tool), ['plugins.define_recipe', 'plugins.activate_revision'])
@@ -284,6 +286,19 @@ test('a customization session cannot mutate a different copy or create a new plu
   assert.equal(repo.listRevisions(pluginId).length, 2)
   assert.deepEqual(owner(pluginId), originalOwner)
   assert.equal(owner(pluginTarget.pluginId)?.revisionId, pluginTarget.baseRevisionId)
+})
+
+test('a second fast edit reports the actual non-default base, without a model inspection call', async t => {
+  const { agent, requests, script, owner, pluginTarget } = await setup(t)
+  const sessionId = agent.createSession({ pluginTarget }).id
+  for (const days of [14, 30]) {
+    script.push(() => [call('plugins.define_recipe', { kind: recipe.kind, days, activate: true })])
+    assert.equal((await agent.sendMessage({ sessionId, text: '改为 ' + days + ' 天' })).status, 'completed')
+  }
+  assert.equal(requests.length, 4)
+  assert.notEqual(owner(pluginTarget.pluginId)?.revisionId, pluginTarget.baseRevisionId)
+  const messages = requests.at(-1)!.messages.filter(m => m.role === 'tool' && m.content.includes('recipeNumbers'))
+  assert.deepEqual(JSON.parse(messages.at(-1)!.content.split('\n')[1]).recipeNumbers, { before: { days: 14 }, after: { days: 30 } })
 })
 
 test('a failed draft leaves the base intact and successful activation advances it for the next message', async t => {
